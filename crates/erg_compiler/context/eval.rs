@@ -1197,6 +1197,17 @@ impl Context {
                     elems.push(elem);
                 }
             }
+            _ => {
+                return Err((
+                    ValueObj::Failure,
+                    EvalErrors::from(EvalError::not_const_expr(
+                        self.cfg.input.clone(),
+                        line!() as usize,
+                        tuple.loc(),
+                        self.caused_by(),
+                    )),
+                ));
+            }
         }
         let tuple = ValueObj::Tuple(ArcArray::from(elems));
         if errs.is_empty() {

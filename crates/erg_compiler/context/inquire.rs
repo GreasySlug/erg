@@ -1904,7 +1904,15 @@ impl Context {
         let var = Str::ever("_v");
         match (lo, hi) {
             (None, None) => None,
-            (Some(a), Some(b)) if a <= b => Some(closed_range(base, in_i32(a)?, in_i32(b)?)),
+            // a single-value interval `[a, a]` is the singleton `{a}`
+            // (`{_v: T | _v == a}`), which displays as `{a}` instead of the verbose
+            // `{_v: T | _v >= a and _v <= a}`.
+            (Some(a), Some(b)) if a == b => Some(refinement(
+                var.clone(),
+                base,
+                Predicate::eq(var, TyParam::value(in_i32(a)?)),
+            )),
+            (Some(a), Some(b)) if a < b => Some(closed_range(base, in_i32(a)?, in_i32(b)?)),
             (Some(a), None) => Some(refinement(
                 var.clone(),
                 base,

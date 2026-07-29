@@ -783,7 +783,11 @@ impl Input {
             // VFS cache is already set inside resolve_pyi
             return Some(resolved);
         }
-        if PYTHON_MODE && let Ok(resolved) = self.resolve_py(path) {
+        // decls_from_py: `.py` sources are treated as declaration sources
+        // (their annotations are converted to Erg declarations at parse time)
+        if (PYTHON_MODE || cfg.decls_from_py)
+            && let Ok(resolved) = self.resolve_py(path)
+        {
             return Some(resolved);
         }
         // Don't cache None here: resolve_py may find a .py file for untyped pyimport later

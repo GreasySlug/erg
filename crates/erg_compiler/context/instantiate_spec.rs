@@ -2956,13 +2956,15 @@ impl Context {
         &self,
         spec: &VisModifierSpec,
     ) -> TyCheckResult<VisibilityModifier> {
-        // .pyi files: all symbols are public (Python has no private/public visibility)
+        // .pyi files (and .py files converted to declarations by
+        // `decls_from_py`): all symbols are public (Python has no
+        // private/public visibility)
         if self
             .cfg
             .input
             .path()
             .extension()
-            .is_some_and(|ext| ext == "pyi")
+            .is_some_and(|ext| ext == "pyi" || (ext == "py" && self.cfg.decls_from_py))
         {
             return Ok(VisibilityModifier::Public);
         }

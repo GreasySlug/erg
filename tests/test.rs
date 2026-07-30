@@ -499,6 +499,11 @@ fn exec_subtyping() -> Result<(), ()> {
 
 #[test]
 fn exec_sym_op() -> Result<(), ()> {
+#[test]
+fn exec_structural_trait() -> Result<(), ()> {
+    expect_success("tests/should_ok/structural_trait.er", 0)
+}
+
     expect_success("tests/should_ok/sym_op.er", 0)
 }
 
@@ -639,10 +644,10 @@ fn exec_default_param_err() -> Result<(), ()> {
 
 #[test]
 fn exec_dependent_err() -> Result<(), ()> {
-    #[test]
-    fn exec_cyclic_type_def_err() -> Result<(), ()> {
-        expect_compile_failure("tests/should_err/cyclic_type_def.er", 0, 5)
-    }
+#[test]
+fn exec_cyclic_type_def_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/cyclic_type_def.er", 0, 5)
+}
 
     expect_compile_failure("tests/should_err/dependent.er", 0, 5)
 }
@@ -765,12 +770,14 @@ fn exec_side_effect_test() -> Result<(), ()> {
 
 #[test]
 fn exec_structural_err() -> Result<(), ()> {
-    #[test]
-    fn exec_recursive_const_err() -> Result<(), ()> {
-        expect_compile_failure("tests/should_err/recursive_const.er", 0, 2)
-    }
+#[test]
+fn exec_recursive_const_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/recursive_const.er", 0, 2)
+}
 
-    expect_compile_failure("tests/should_err/structural.er", 1, 11)
+#[test]
+fn exec_structural_trait_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/structural_trait.er", 0, 5)
 }
 
 #[test]

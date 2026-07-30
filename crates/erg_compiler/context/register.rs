@@ -13,14 +13,14 @@ use erg_common::python_util::BUILTIN_PYTHON_MODS;
 use erg_common::set::Set;
 use erg_common::traits::{Locational, Stream, StructuralEq};
 use erg_common::triple::Triple;
-use erg_common::{get_hash, log, set, unique_in_place, Str};
+use erg_common::{Str, get_hash, log, set, unique_in_place};
 
 use ast::{
     ConstIdentifier, Decorator, DefId, Identifier, OperationKind, PolyTypeSpec, PreDeclTypeSpec,
     VarName,
 };
-use erg_parser::ast::{self, ClassAttr, RecordAttrOrIdent, TypeSpecWithOp};
 use erg_parser::Parser;
+use erg_parser::ast::{self, ClassAttr, RecordAttrOrIdent, TypeSpecWithOp};
 
 use crate::ty::constructors::{
     func, func0, func1, module, proc, py_module, ref_, ref_mut, str_dict_t, subr_t, tp_enum,
@@ -38,10 +38,10 @@ use crate::build_package::CheckStatus;
 use crate::context::{
     ClassDefType, Context, ContextKind, DefaultInfo, ModuleContext, RegistrationMode,
 };
-use crate::error::{concat_result, readable_name, Failable};
 use crate::error::{
     CompileError, CompileErrors, CompileResult, TyCheckError, TyCheckErrors, TyCheckResult,
 };
+use crate::error::{Failable, concat_result, readable_name};
 use crate::hir::Literal;
 use crate::varinfo::{AbsLocation, AliasInfo, Mutability, VarInfo, VarKind};
 use crate::{feature_error, hir, unreachable_error};
@@ -273,11 +273,7 @@ impl Context {
             )))
         } else {
             self.decls.insert(sig.ident.name.clone(), vi);
-            if errs.is_empty() {
-                Ok(())
-            } else {
-                Err(errs)
-            }
+            if errs.is_empty() { Ok(()) } else { Err(errs) }
         }
     }
 
@@ -413,12 +409,15 @@ impl Context {
             if let Err(es) = self.sub_unify(spec_t, &self_t, name, Some(name.inspect())) {
                 errs.extend(es);
             }
-            if let Some(sig_t) = sig_t && sig_t.return_t.has_no_unbound_var() && !sig_t.return_t.contains_type(spec_t) {
-                    // spec_t == self_t
-                    if let Err(es) = self.sub_unify(&self_t, spec_t, name, Some(name.inspect())) {
-                        errs.extend(es);
-                    }
+            if let Some(sig_t) = sig_t
+                && sig_t.return_t.has_no_unbound_var()
+                && !sig_t.return_t.contains_type(spec_t)
+            {
+                // spec_t == self_t
+                if let Err(es) = self.sub_unify(&self_t, spec_t, name, Some(name.inspect())) {
+                    errs.extend(es);
                 }
+            }
         } else {
             log!(err "self_t is None");
         }
@@ -470,11 +469,7 @@ impl Context {
                 );
                 sig.vi = vi.clone();
                 self.params.push((Some(VarName::from_static("_")), vi));
-                if errs.is_empty() {
-                    Ok(())
-                } else {
-                    Err(errs)
-                }
+                if errs.is_empty() { Ok(()) } else { Err(errs) }
             }
             ast::ParamPattern::VarName(name) => {
                 // A parameter introduces a fresh binding in its own scope and may shadow any
@@ -530,11 +525,7 @@ impl Context {
                     self.index().register(name.inspect().clone(), &vi);
                     sig.vi = vi.clone();
                     self.params.push((Some(name.clone()), vi));
-                    if errs.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(errs)
-                    }
+                    if errs.is_empty() { Ok(()) } else { Err(errs) }
                 }
             }
             ast::ParamPattern::Ref(name) => {
@@ -583,11 +574,7 @@ impl Context {
                     );
                     sig.vi = vi.clone();
                     self.params.push((Some(name.clone()), vi));
-                    if errs.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(errs)
-                    }
+                    if errs.is_empty() { Ok(()) } else { Err(errs) }
                 }
             }
             ast::ParamPattern::RefMut(name) => {
@@ -636,11 +623,7 @@ impl Context {
                     );
                     sig.vi = vi.clone();
                     self.params.push((Some(name.clone()), vi));
-                    if errs.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(errs)
-                    }
+                    if errs.is_empty() { Ok(()) } else { Err(errs) }
                 }
             }
             other => {
@@ -754,10 +737,12 @@ impl Context {
                     errs.extend(es);
                 }
             }
-            if let Some(var_params) = &mut params.var_params && let Err(es) =
-                    self.assign_param(var_params, None, None, tmp_tv_cache, ParamKind::VarParams) {
-                    errs.extend(es);
-                }
+            if let Some(var_params) = &mut params.var_params
+                && let Err(es) =
+                    self.assign_param(var_params, None, None, tmp_tv_cache, ParamKind::VarParams)
+            {
+                errs.extend(es);
+            }
             for default in params.defaults.iter_mut() {
                 if let Err(es) = self.assign_param(
                     &mut default.sig,
@@ -769,21 +754,19 @@ impl Context {
                     errs.extend(es);
                 }
             }
-            if let Some(kw_var_params) = &mut params.kw_var_params && let Err(es) = self.assign_param(
+            if let Some(kw_var_params) = &mut params.kw_var_params
+                && let Err(es) = self.assign_param(
                     kw_var_params,
                     None,
                     None,
                     tmp_tv_cache,
                     ParamKind::KwVarParams,
-                ) {
-                    errs.extend(es);
-                }
+                )
+            {
+                errs.extend(es);
+            }
         }
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs)
-        }
+        if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 
     fn unify_params_t(
@@ -864,11 +847,7 @@ impl Context {
             );
             errs.extend(es);
         }
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs)
-        }
+        if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 
     /// ## Errors
@@ -1081,7 +1060,7 @@ impl Context {
                                         ),
                                         None,
                                     )),
-                                ))
+                                ));
                             }
                         };
                         let class = match self.instantiate_typespec_full(
@@ -1292,9 +1271,11 @@ impl Context {
                     if let Err(errs) = self.register_def(def) {
                         total_errs.extend(errs);
                     }
-                    if def.def_kind().is_import() && let Err(errs) = self.pre_import(def) {
-                            total_errs.extend(errs);
-                        }
+                    if def.def_kind().is_import()
+                        && let Err(errs) = self.pre_import(def)
+                    {
+                        total_errs.extend(errs);
+                    }
                 }
                 ast::Expr::ClassDef(class_def) => {
                     if let Err(errs) = self.register_def(&class_def.def) {
@@ -1313,9 +1294,11 @@ impl Context {
                                 }
                             };
                         // assume the class has implemented the trait, regardless of whether the implementation is correct
-                        if let Some((trait_, trait_loc)) = &impl_trait && let Err(errs) = self.register_trait_impl(&class, trait_, *trait_loc) {
-                                total_errs.extend(errs);
-                            }
+                        if let Some((trait_, trait_loc)) = &impl_trait
+                            && let Err(errs) = self.register_trait_impl(&class, trait_, *trait_loc)
+                        {
+                            total_errs.extend(errs);
+                        }
                         let kind =
                             ContextKind::MethodDefs(impl_trait.as_ref().map(|(t, _)| t.clone()));
                         self.grow(&class.local_name(), kind, vis.clone(), None);
@@ -1327,10 +1310,12 @@ impl Context {
                                     }
                                 }
                                 ClassAttr::Decl(decl) => {
-                                    if let Some(ident) = decl.expr.as_ident() && let Err((_, errs)) =
-                                            self.declare_var(ident, &decl.t_spec) {
-                                            total_errs.extend(errs);
-                                        }
+                                    if let Some(ident) = decl.expr.as_ident()
+                                        && let Err((_, errs)) =
+                                            self.declare_var(ident, &decl.t_spec)
+                                    {
+                                        total_errs.extend(errs);
+                                    }
                                 }
                                 _ => {}
                             }
@@ -1364,9 +1349,11 @@ impl Context {
                     if !self.kind.is_module() {
                         continue;
                     }
-                    if let Some(ident) = tasc.expr.as_ident() && let Err((_, errs)) = self.declare_var(ident, &tasc.t_spec) {
-                            total_errs.extend(errs);
-                        }
+                    if let Some(ident) = tasc.expr.as_ident()
+                        && let Err((_, errs)) = self.declare_var(ident, &tasc.t_spec)
+                    {
+                        total_errs.extend(errs);
+                    }
                 }
                 ast::Expr::Call(call) if PYTHON_MODE => {
                     if let Err(errs) = self.register_control_defs(call) {
@@ -1497,37 +1484,37 @@ impl Context {
                     let trait_ = ValueObj::Type(TypeObj::Generated(trait_));
                     self.register_gen_const(ident, trait_, Some(call), false)
                 }
+                // `T = Structural Trait {...}`: pre-register the inner trait so that `Self`
+                // can be resolved while instantiating the requirement record.
+                // `Structural` applied to anything else is a mere type alias, so it is skipped.
+                "Structural" => {
+                    let Some(ast::Expr::Call(inner)) = call.args.get_left_or_key("Type") else {
+                        return Ok(());
+                    };
+                    if inner.obj.get_name().map(|n| &n[..]) != Some("Trait") {
+                        return Ok(());
+                    }
+                    let ident = var.ident().unwrap();
+                    // Skip preregistration for polymorphic traits - they will be registered in register_def
+                    if !var.bounds.is_empty() {
+                        return Ok(());
+                    }
+                    let t = Type::Mono(format!("{}{ident}", self.name).into());
+                    let trait_ =
+                        GenTypeObj::trait_(t, TypeObj::builtin_type(Type::Failure), None, false);
+                    let structural = GenTypeObj::structural(
+                        trait_.typ().clone().structuralize(),
+                        TypeObj::Generated(trait_),
+                    );
+                    let structural = ValueObj::Type(TypeObj::Generated(structural));
+                    self.register_gen_const(ident, structural, Some(call), false)
+                }
                 _ => Ok(()),
             },
             _ => Ok(()),
         }
     }
 
-    pub(crate) fn register_def(&mut self, def: &ast::Def) -> TyCheckResult<()> {
-        let id = Some(def.body.id);
-        let __name__ = def.sig.ident().map(|i| i.inspect()).unwrap_or(UBAR);
-        let call = if let Some(ast::Expr::Call(call)) = &def.body.block.first() {
-            Some(call)
-        } else {
-            None
-        };
-        let mut errs = TyCheckErrors::empty();
-        match &def.sig {
-            ast::Signature::Subr(sig) => {
-                if sig.is_const() {
-                    // If the const subroutine has parameters, create a UserConstSubr
-                    // instead of evaluating the body immediately
-                    if !sig.params.is_empty() {
-                        let obj =
-                            match self.register_const_subr(sig, &def.body.block, def.def_kind()) {
-                                Ok(obj) => obj,
-                                Err((obj, es)) => {
-                                    errs.extend(es);
-                                    obj
-                                }
-                            };
-                        if let Err(es) = self.register_gen_const(
-                            def.sig.ident().unwrap(),
     /// Detects cyclic class/trait definitions such as `C = Class D; D = Class C`.
     /// Since forward references are only possible for pre-registered types (classes/traits),
     /// it is sufficient to check the requirement (base) chains of the generated types.
@@ -1580,6 +1567,31 @@ impl Context {
         errs
     }
 
+    pub(crate) fn register_def(&mut self, def: &ast::Def) -> TyCheckResult<()> {
+        let id = Some(def.body.id);
+        let __name__ = def.sig.ident().map(|i| i.inspect()).unwrap_or(UBAR);
+        let call = if let Some(ast::Expr::Call(call)) = &def.body.block.first() {
+            Some(call)
+        } else {
+            None
+        };
+        let mut errs = TyCheckErrors::empty();
+        match &def.sig {
+            ast::Signature::Subr(sig) => {
+                if sig.is_const() {
+                    // If the const subroutine has parameters, create a UserConstSubr
+                    // instead of evaluating the body immediately
+                    if !sig.params.is_empty() {
+                        let obj =
+                            match self.register_const_subr(sig, &def.body.block, def.def_kind()) {
+                                Ok(obj) => obj,
+                                Err((obj, es)) => {
+                                    errs.extend(es);
+                                    obj
+                                }
+                            };
+                        if let Err(es) = self.register_gen_const(
+                            def.sig.ident().unwrap(),
                             obj,
                             call,
                             def.def_kind().is_other(),
@@ -1717,20 +1729,18 @@ impl Context {
                         }
                     }
                     self.pop();
-                    if let Some(ident) = sig.ident() && let Err(es) =
-                            self.register_gen_const(ident, obj, call, def.def_kind().is_other()) {
-                            errs.extend(es);
-                        }
+                    if let Some(ident) = sig.ident()
+                        && let Err(es) =
+                            self.register_gen_const(ident, obj, call, def.def_kind().is_other())
+                    {
+                        errs.extend(es);
+                    }
                 } else if let Err((_, es)) = self.pre_define_var(sig, id) {
                     errs.extend(es);
                 }
             }
         }
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs)
-        }
+        if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 
     /// e.g. .new
@@ -2270,9 +2280,62 @@ impl Context {
                     )
                 }
             }
+            // `T = Structural Trait {...}`
+            // The requirement record is nested inside the wrapped trait object,
+            // and the type itself is `Structural(Mono(T))`, so the context must be
+            // registered under the destructuralized (nominal) name in order for
+            // `fields(Structural(Mono(T)))` to find the declared attributes.
+            GenTypeObj::Structural(_) => {
+                if generator.typ().is_monomorphic() {
+                    let mut ctx = Self::mono_trait(
+                        generator.typ().destructuralize().qual_name(),
+                        self.cfg.clone(),
+                        self.shared.clone(),
+                        2,
+                        self.level,
+                    );
+                    // for better error locations, point at the inner `Trait {...}` call
+                    let req_call = call
+                        .and_then(|call| match call.args.get_left_or_key("Type") {
+                            Some(ast::Expr::Call(inner)) => Some(inner),
+                            _ => None,
+                        })
+                        .or(call);
+                    let res = match generator.base_or_sup() {
+                        Some(TypeObj::Generated(inner)) => {
+                            if let Some(TypeObj::Builtin {
+                                t: Type::Record(req),
+                                ..
+                            }) = inner.base_or_sup()
+                            {
+                                self.register_instance_attrs(&mut ctx, req, req_call)
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        Some(TypeObj::Builtin {
+                            t: Type::Record(req),
+                            ..
+                        }) => self.register_instance_attrs(&mut ctx, req, req_call),
+                        _ => Ok(()),
+                    };
+                    let res2 = self.register_gen_mono_type(ident, generator, ctx, Const);
+                    concat_result(res, res2)
+                } else {
+                    feature_error!(
+                        CompileErrors,
+                        CompileError,
+                        self,
+                        ident.loc(),
+                        "polymorphic structural trait definition"
+                    )
+                }
+            }
             GenTypeObj::Subtrait(_) => {
                 if generator.typ().is_monomorphic() {
-                    let super_classes = generator.base_or_sup().map_or(vec![], |t| vec![t.typ().clone()]);
+                    let super_classes = generator
+                        .base_or_sup()
+                        .map_or(vec![], |t| vec![t.typ().clone()]);
                     // let super_traits = generator.impls.iter().map(|to| to.typ().clone()).collect();
                     let mut ctx = Self::mono_trait(
                         generator.typ().qual_name(),
@@ -2356,7 +2419,9 @@ impl Context {
     ) -> CompileResult<()> {
         let mut errs = CompileErrors::empty();
         if generator.typ().is_monomorphic() {
-            let super_classes = generator.base_or_sup().map_or(vec![], |t| vec![t.typ().clone()]);
+            let super_classes = generator
+                .base_or_sup()
+                .map_or(vec![], |t| vec![t.typ().clone()]);
             // let super_traits = generator.impls.iter().map(|to| to.typ().clone()).collect();
             let mut ctx = Self::mono_class(
                 generator.typ().qual_name(),
@@ -2417,9 +2482,11 @@ impl Context {
                             if let TypeObj::Builtin {
                                 t: Type::Record(rec),
                                 ..
-                            } = additional && let Err(es) = self.register_instance_attrs(&mut ctx, rec, call) {
-                                    errs.extend(es);
-                                }
+                            } = additional
+                                && let Err(es) = self.register_instance_attrs(&mut ctx, rec, call)
+                            {
+                                errs.extend(es);
+                            }
                             let param_t = if let Some(Type::Record(rec)) = param_t {
                                 let mut rec = rec.clone();
                                 rec.remove_entries(&invalid_fields);
@@ -2536,11 +2603,7 @@ impl Context {
                 if let Err(es) = self.register_gen_mono_type(ident, generator, ctx, Const) {
                     errs.extend(es);
                 }
-                if errs.is_empty() {
-                    Ok(())
-                } else {
-                    Err(errs)
-                }
+                if errs.is_empty() { Ok(()) } else { Err(errs) }
             } else {
                 let class_name = generator
                     .base_or_sup()
@@ -2594,21 +2657,24 @@ impl Context {
                 })
                 .unwrap_or_default();
             let varname = VarName::from_str(field.symbol.clone());
-            if let Some(sup_ctx) = sup_ctx && let Some(sup_vi) = sup_ctx.decls.get(&varname) && !self.subtype_of(sub_t, &sup_vi.t) {
-                        invalid_fields.insert(field.clone());
-                        errs.push(CompileError::type_mismatch_error(
-                            self.cfg.input.clone(),
-                            line!() as usize,
-                            loc,
-                            self.caused_by(),
-                            &field.symbol,
-                            None,
-                            &sup_vi.t,
-                            sub_t,
-                            None,
-                            None,
-                        ));
-                    }
+            if let Some(sup_ctx) = sup_ctx
+                && let Some(sup_vi) = sup_ctx.decls.get(&varname)
+                && !self.subtype_of(sub_t, &sup_vi.t)
+            {
+                invalid_fields.insert(field.clone());
+                errs.push(CompileError::type_mismatch_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    loc,
+                    self.caused_by(),
+                    &field.symbol,
+                    None,
+                    &sup_vi.t,
+                    sub_t,
+                    None,
+                    None,
+                ));
+            }
         }
         if errs.is_empty() {
             Ok(())
@@ -2666,11 +2732,7 @@ impl Context {
                 ));
             }
         }
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs)
-        }
+        if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 
     fn gen_class_new_method(
@@ -3015,39 +3077,41 @@ impl Context {
         } else {
             path.parent()
         };
-        if let Some(parent) = parent && DirKind::from(parent).is_erg_module() {
-                let parent = parent.join("__init__.er");
-                // `check_mod_vis` takes `&self`, so the parent `__init__.er` cannot be
-                // built here; it is expected to already be in the module cache by the
-                // time a submodule is imported. If it isn't cached, the visibility check
-                // is skipped (best-effort).
-                if let Some(parent_module) = self.get_mod_with_path(&parent) {
-                    let import_err = |line| {
-                        TyCheckErrors::from(TyCheckError::import_error(
-                            self.cfg.input.clone(),
-                            line as usize,
-                            format!("module `{__name__}` is not public"),
-                            loc.loc(),
-                            self.caused_by(),
-                            None,
-                            None,
-                        ))
-                    };
-                    let file_stem = if file_kind.is_init_er() {
-                        path.parent().and_then(|p| p.file_stem())
-                    } else {
-                        path.file_stem()
-                    };
-                    let mod_name = file_stem.unwrap_or_default().to_string_lossy();
-                    if let Some((_, vi)) = parent_module.get_var_info(&mod_name) {
-                        if !vi.vis.compatible(&ast::AccessModifier::Public, self) {
-                            return Err(import_err(line!()));
-                        }
-                    } else {
+        if let Some(parent) = parent
+            && DirKind::from(parent).is_erg_module()
+        {
+            let parent = parent.join("__init__.er");
+            // `check_mod_vis` takes `&self`, so the parent `__init__.er` cannot be
+            // built here; it is expected to already be in the module cache by the
+            // time a submodule is imported. If it isn't cached, the visibility check
+            // is skipped (best-effort).
+            if let Some(parent_module) = self.get_mod_with_path(&parent) {
+                let import_err = |line| {
+                    TyCheckErrors::from(TyCheckError::import_error(
+                        self.cfg.input.clone(),
+                        line as usize,
+                        format!("module `{__name__}` is not public"),
+                        loc.loc(),
+                        self.caused_by(),
+                        None,
+                        None,
+                    ))
+                };
+                let file_stem = if file_kind.is_init_er() {
+                    path.parent().and_then(|p| p.file_stem())
+                } else {
+                    path.file_stem()
+                };
+                let mod_name = file_stem.unwrap_or_default().to_string_lossy();
+                if let Some((_, vi)) = parent_module.get_var_info(&mod_name) {
+                    if !vi.vis.compatible(&ast::AccessModifier::Public, self) {
                         return Err(import_err(line!()));
                     }
+                } else {
+                    return Err(import_err(line!()));
                 }
             }
+        }
         Ok(())
     }
 
@@ -3242,13 +3306,15 @@ impl Context {
                     return Some(*guard.to.clone());
                 }
                 // { r.x in Int } =>  { r in Structural { .x = Int } }
-                else if let ast::Expr::Accessor(ast::Accessor::Attr(attr)) = target && attr.obj.as_ref() == expr {
-                        let mut rec = Dict::new();
-                        let vis = self.instantiate_vis_modifier(&attr.ident.vis).ok()?;
-                        let field = Field::new(vis, attr.ident.inspect().clone());
-                        rec.insert(field, *guard.to.clone());
-                        return Some(Type::Record(rec).structuralize());
-                    }
+                else if let ast::Expr::Accessor(ast::Accessor::Attr(attr)) = target
+                    && attr.obj.as_ref() == expr
+                {
+                    let mut rec = Dict::new();
+                    let vis = self.instantiate_vis_modifier(&attr.ident.vis).ok()?;
+                    let field = Field::new(vis, attr.ident.inspect().clone());
+                    rec.insert(field, *guard.to.clone());
+                    return Some(Type::Record(rec).structuralize());
+                }
             }
         }
         None
@@ -3498,20 +3564,26 @@ impl Context {
     ) -> bool {
         let mut res = false;
         for param in params.non_defaults.iter() {
-            if let Some(expr) = param.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
-                    res = true;
-                }
+            if let Some(expr) = param.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)
+                && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
+            {
+                res = true;
+            }
         }
         if let Some(expr) = params
             .var_params
             .as_ref()
-            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
+            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr))
+            && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
+        {
+            res = true;
+        }
+        for param in params.defaults.iter() {
+            if let Some(expr) = param.sig.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)
+                && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
+            {
                 res = true;
             }
-        for param in params.defaults.iter() {
-            if let Some(expr) = param.sig.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
-                    res = true;
-                }
             if self.inc_ref_expr(&param.default_val, namespace, tmp_tv_cache) {
                 res = true;
             }
@@ -3519,9 +3591,11 @@ impl Context {
         if let Some(expr) = params
             .kw_var_params
             .as_ref()
-            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
-                res = true;
-            }
+            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr))
+            && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
+        {
+            res = true;
+        }
         res
     }
 
@@ -3552,9 +3626,11 @@ impl Context {
                         res = true;
                     }
                 }
-                if let Some(arg) = call.args.var_args() && self.inc_ref_expr(&arg.expr, namespace, tmp_tv_cache) {
-                        res = true;
-                    }
+                if let Some(arg) = call.args.var_args()
+                    && self.inc_ref_expr(&arg.expr, namespace, tmp_tv_cache)
+                {
+                    res = true;
+                }
                 for arg in call.args.kw_args() {
                     if self.inc_ref_expr(&arg.expr, namespace, tmp_tv_cache) {
                         res = true;
@@ -3623,9 +3699,11 @@ impl Context {
                         res = true;
                     }
                 }
-                if let Some(guard) = &comp.guard && self.inc_ref_expr(guard, namespace, tmp_tv_cache) {
-                        res = true;
-                    }
+                if let Some(guard) = &comp.guard
+                    && self.inc_ref_expr(guard, namespace, tmp_tv_cache)
+                {
+                    res = true;
+                }
                 res
             }
             ast::Expr::Dict(ast::Dict::Normal(dict)) => {
@@ -3647,9 +3725,11 @@ impl Context {
                         res = true;
                     }
                 }
-                if let Some(guard) = &comp.guard && self.inc_ref_expr(guard, namespace, tmp_tv_cache) {
-                        res = true;
-                    }
+                if let Some(guard) = &comp.guard
+                    && self.inc_ref_expr(guard, namespace, tmp_tv_cache)
+                {
+                    res = true;
+                }
                 res
             }
             ast::Expr::TypeAscription(ascription) => {

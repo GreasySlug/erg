@@ -10,21 +10,21 @@ use erg_common::dict;
 use erg_common::dict::Dict;
 use erg_common::error::{Location, MultiErrorDisplay};
 use erg_common::fresh::FreshNameGenerator;
-use erg_common::pathutil::{mod_name, NormalizedPathBuf};
+use erg_common::pathutil::{NormalizedPathBuf, mod_name};
 use erg_common::set;
 use erg_common::set::Set;
 use erg_common::traits::New;
 use erg_common::traits::OptionalTranspose;
 use erg_common::traits::{ExitStatus, Locational, NoTypeDisplay, Runnable, Stream};
 use erg_common::triple::Triple;
-use erg_common::{fmt_option, fn_name, log, switch_lang, Str};
+use erg_common::{Str, fmt_option, fn_name, log, switch_lang};
 
+use erg_parser::Parser;
 use erg_parser::ast::{self, AscriptionKind, DefId, InlineModule, VisModifierSpec};
-use erg_parser::ast::{OperationKind, TypeSpecWithOp, VarName, AST};
+use erg_parser::ast::{AST, OperationKind, TypeSpecWithOp, VarName};
 use erg_parser::build_ast::{ASTBuildable, ASTBuilder as DefaultASTBuilder};
 use erg_parser::desugar::Desugarer;
 use erg_parser::token::{Token, TokenKind};
-use erg_parser::Parser;
 
 use crate::artifact::{BuildRunnable, Buildable, CompleteArtifact, IncompleteArtifact};
 use crate::build_package::CheckStatus;
@@ -52,8 +52,8 @@ use crate::hir;
 use crate::hir::HIR;
 use crate::link_ast::ASTLinker;
 use crate::varinfo::{VarInfo, VarKind};
-use crate::{feature_error, unreachable_error};
 use crate::{AccessKind, GenericHIRBuilder};
+use crate::{feature_error, unreachable_error};
 
 use VisibilityModifier::*;
 
@@ -300,9 +300,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 self.module.context.caused_by(),
             )
         })?;
-        if let Some(expect) = expect && let Err(_errs) = self.module.context.sub_unify(&lit.t(), expect, &loc, None) {
-                // self.errs.extend(errs);
-            }
+        if let Some(expect) = expect
+            && let Err(_errs) = self.module.context.sub_unify(&lit.t(), expect, &loc, None)
+        {
+            // self.errs.extend(errs);
+        }
         Ok(lit)
     }
 
@@ -595,9 +597,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             .context
             .grow("<record>", ContextKind::Dummy, Private, None);
         for attr in record.attrs.iter() {
-            if attr.sig.is_const() && let Err(es) = self.module.context.register_def(attr) {
-                    errs.extend(es);
-                }
+            if attr.sig.is_const()
+                && let Err(es) = self.module.context.register_def(attr)
+            {
+                errs.extend(es);
+            }
         }
         for attr in record.attrs.into_iter() {
             let expect =
@@ -987,12 +991,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                         VarInfo::ILLEGAL
                     }
                 };
-                if let Some(expect) = expect && let Err(_errs) =
+                if let Some(expect) = expect
+                    && let Err(_errs) =
                         self.module
                             .context
-                            .sub_unify(&vi.t, expect, &attr.ident.loc(), None) {
-                        // self.errs.extend(errs);
-                    }
+                            .sub_unify(&vi.t, expect, &attr.ident.loc(), None)
+                {
+                    // self.errs.extend(errs);
+                }
                 let ident = hir::Identifier::new(attr.ident, None, vi);
                 let acc = hir::Accessor::Attr(hir::Attribute::new(obj, ident));
                 // debug_assert!(acc.ref_t().has_no_qvar(), "{acc} has qvar");
@@ -1078,12 +1084,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             )
         };
         self.inc_ref(ident.inspect(), &vi, &ident.name);
-        if let Some(expect) = expect && let Err(_errs) = self
+        if let Some(expect) = expect
+            && let Err(_errs) = self
                 .module
                 .context
-                .sub_unify(&vi.t, expect, &ident.loc(), None) {
-                // self.errs.extend(errs);
-            }
+                .sub_unify(&vi.t, expect, &ident.loc(), None)
+        {
+            // self.errs.extend(errs);
+        }
         let ident = hir::Identifier::new(ident, __name__, vi);
         if !ident.vi.is_toplevel()
             && ident.vi.def_namespace() != &self.module.context.name
@@ -1350,16 +1358,21 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             if let Some(refined) = self
                 .module
                 .context
-                .refine_num_binop(bin.op.kind, &l_t, &r_t) && let Some(return_t) = vi.t.mut_return_t() && self.module.context.subtype_of(&refined, return_t) {
-                        *return_t = refined;
-                    }
+                .refine_num_binop(bin.op.kind, &l_t, &r_t)
+                && let Some(return_t) = vi.t.mut_return_t()
+                && self.module.context.subtype_of(&refined, return_t)
+            {
+                *return_t = refined;
+            }
         }
-        if let Some(expect) = expect && let Err(_errs) =
+        if let Some(expect) = expect
+            && let Err(_errs) =
                 self.module
                     .context
-                    .sub_unify(vi.t.return_t().unwrap(), expect, &args, None) {
-                // self.errs.extend(errs);
-            }
+                    .sub_unify(vi.t.return_t().unwrap(), expect, &args, None)
+        {
+            // self.errs.extend(errs);
+        }
         let mut args = args.into_iter();
         let lhs = args.next().unwrap().expr;
         let rhs = args.next().unwrap().expr;
@@ -1394,12 +1407,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 errors.extend(errs);
                 VarInfo::ILLEGAL
             });
-        if let Some(expect) = expect && let Err(_errs) =
+        if let Some(expect) = expect
+            && let Err(_errs) =
                 self.module
                     .context
-                    .sub_unify(vi.t.return_t().unwrap(), expect, &args, None) {
-                // self.errs.extend(errs);
-            }
+                    .sub_unify(vi.t.return_t().unwrap(), expect, &args, None)
+        {
+            // self.errs.extend(errs);
+        }
         let mut args = args.into_iter();
         let expr = args.next().unwrap().expr;
         let unary = hir::UnaryOp::new(unary.op, expr, vi);
@@ -1586,12 +1601,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             .ok()
             .and_then(|vi| <&SubrType>::try_from(&vi.t).ok());
         if let Some((subr_return_t, expect)) =
-            expect_subr.map(|subr| subr.return_t.as_ref()).zip(expect) && let Err(_errs) = self
+            expect_subr.map(|subr| subr.return_t.as_ref()).zip(expect)
+            && let Err(_errs) = self
                 .module
                 .context
-                .sub_unify(subr_return_t, expect, &(), None) {
-                // self.errs.extend(errs);
-            }
+                .sub_unify(subr_return_t, expect, &(), None)
+        {
+            // self.errs.extend(errs);
+        }
         let mut hir_args = self.lower_args(call.args, expect_subr, &mut errs);
         let mut vi = match self.module.context.get_call_t(
             &obj,
@@ -1630,9 +1647,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             Some(hir::Identifier::new(attr_name, None, vi))
         } else {
             if let hir::Expr::Call(call) = &obj {
-                if call.return_t().is_some() && let Some(ref_mut_t) = obj.ref_mut_t() {
-                        *ref_mut_t = vi.t;
-                    }
+                if call.return_t().is_some()
+                    && let Some(ref_mut_t) = obj.ref_mut_t()
+                {
+                    *ref_mut_t = vi.t;
+                }
             } else if let Some(ref_mut_t) = obj.ref_mut_t() {
                 *ref_mut_t = vi.t;
             }
@@ -1642,15 +1661,19 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         if let Some((found, expect)) = call
             .signature_t()
             .and_then(|sig| sig.return_t())
-            .zip(expect) && let Err(_errs) = self.module.context.sub_unify(found, expect, &call, None) {
-                // self.errs.extend(errs);
-            }
+            .zip(expect)
+            && let Err(_errs) = self.module.context.sub_unify(found, expect, &call, None)
+        {
+            // self.errs.extend(errs);
+        }
         if pushed {
             self.module.context.higher_order_caller.pop();
         }
-        if errs.is_empty() && let Err(es) = self.exec_additional_op(&mut call) {
-                errs.extend(es);
-            }
+        if errs.is_empty()
+            && let Err(es) = self.exec_additional_op(&mut call)
+        {
+            errs.extend(es);
+        }
         if errs.is_empty() {
             Ok(call)
         } else {
@@ -1864,24 +1887,26 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                             continue;
                         }
                     };
-                    if let Some(expect) = expect.and_then(|subr| subr.default_params.get(n)) && !self
+                    if let Some(expect) = expect.and_then(|subr| subr.default_params.get(n))
+                        && !self
                             .module
                             .context
-                            .subtype_of(default_val.ref_t(), expect.typ()) {
-                            let err = LowerError::type_mismatch_error(
-                                self.cfg.input.clone(),
-                                line!() as usize,
-                                default_val.loc(),
-                                self.module.context.caused_by(),
-                                sig.inspect().unwrap_or(&"_".into()),
-                                None,
-                                expect.typ(),
-                                default_val.ref_t(),
-                                None,
-                                None,
-                            );
-                            errs.push(err);
-                        }
+                            .subtype_of(default_val.ref_t(), expect.typ())
+                    {
+                        let err = LowerError::type_mismatch_error(
+                            self.cfg.input.clone(),
+                            line!() as usize,
+                            default_val.loc(),
+                            self.module.context.caused_by(),
+                            sig.inspect().unwrap_or(&"_".into()),
+                            None,
+                            expect.typ(),
+                            default_val.ref_t(),
+                            None,
+                            None,
+                        );
+                        errs.push(err);
+                    }
                     hir_defaults.push(hir::DefaultParamSignature::new(sig, default_val));
                 }
                 Err((_default, es)) => errs.extend(es),
@@ -2320,15 +2345,17 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 if let Some(expect_body_t) = expect_body_t {
                     // TODO: expect_body_t is smaller for constants
                     // TODO: 定数の場合、expect_body_tのほうが小さくなってしまう
-                    if !sig.is_const() && let Err(e) = self.var_result_t_check(
+                    if !sig.is_const()
+                        && let Err(e) = self.var_result_t_check(
                             &sig,
                             ident.inspect(),
                             &expect_body_t,
                             found_body_t,
-                        ) {
-                            errors.push(e);
-                            no_reassign = true;
-                        }
+                        )
+                    {
+                        errors.push(e);
+                        no_reassign = true;
+                    }
                 }
                 let found_body_t = if sig.is_phi() {
                     self.module
@@ -2432,16 +2459,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
 
     fn lower_glob(&mut self, token: Token, body: hir::DefBody) -> LowerResult<hir::Def> {
         let names = vec![];
-        if let Some(path) = body.ref_t().module_path() && let Some(module) = self.module.context.get_mod_with_path(&path) {
-                for (name, vi) in module.local_dir().cloned() {
-                    self.module
-                        .context
-                        .get_mut_outer()
-                        .unwrap()
-                        .locals
-                        .insert(name, vi);
-                }
+        if let Some(path) = body.ref_t().module_path()
+            && let Some(module) = self.module.context.get_mod_with_path(&path)
+        {
+            for (name, vi) in module.local_dir().cloned() {
+                self.module
+                    .context
+                    .get_mut_outer()
+                    .unwrap()
+                    .locals
+                    .insert(name, vi);
             }
+        }
         let vis = VisibilityModifier::Public;
         let sig = hir::Signature::Glob(hir::GlobSignature::new(token, vis, names, body.t()));
         Ok(hir::Def::new(sig, body))
@@ -2778,20 +2807,22 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             for attr in methods.attrs.iter() {
                 match attr {
                     ast::ClassAttr::Def(def) => {
-                        if let Some(ident) = def.sig.ident() && self
+                        if let Some(ident) = def.sig.ident()
+                            && self
                                 .module
                                 .context
                                 .get_instance_attr(ident.inspect())
-                                .is_some() {
-                                self.warns
-                                    .push(CompileWarning::same_name_instance_attr_warning(
-                                        self.cfg.input.clone(),
-                                        line!() as usize,
-                                        ident.loc(),
-                                        self.module.context.caused_by(),
-                                        ident.inspect(),
-                                    ));
-                            }
+                                .is_some()
+                        {
+                            self.warns
+                                .push(CompileWarning::same_name_instance_attr_warning(
+                                    self.cfg.input.clone(),
+                                    line!() as usize,
+                                    ident.loc(),
+                                    self.module.context.caused_by(),
+                                    ident.inspect(),
+                                ));
+                        }
                     }
                     ast::ClassAttr::Decl(_) | ast::ClassAttr::Doc(_) => {}
                 }
@@ -2832,9 +2863,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 .module
                 .context
                 .get_mut_nominal_type_ctx(&class)
-                .map(|ctx| &mut ctx.methods_list) && let Some(idx) = methods_idx {
-                    methods_list.remove(idx);
-                }
+                .map(|ctx| &mut ctx.methods_list)
+                && let Some(idx) = methods_idx
+            {
+                methods_list.remove(idx);
+            }
             if let Err(errs) = self.module.context.check_decls() {
                 errors.extend(errs);
             }
@@ -2878,9 +2911,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 Some(hir::Expr::Call(call)) => Some(call),
                 _ => None,
             };
-            if let Some(sup_type) = call.and_then(|call| call.args.get_left_or_key("Super")) && let Err(err) = self.check_inheritable(&type_obj, sup_type, &sig) {
-                    errors.extend(err);
-                }
+            if let Some(sup_type) = call.and_then(|call| call.args.get_left_or_key("Super"))
+                && let Err(err) = self.check_inheritable(&type_obj, sup_type, &sig)
+            {
+                errors.extend(err);
+            }
         }
         let constructor = class_ctx
             .and_then(|ctx| {
@@ -2909,20 +2944,45 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     fn lower_patch_def(&mut self, class_def: ast::PatchDef) -> FailableOption<hir::PatchDef> {
         log!(info "entered {}({class_def})", fn_name!());
         let mut errors = LowerErrors::empty();
-        let base_t = {
+        let (base_t, impl_trait) = {
             let Some(ast::Expr::Call(call)) = class_def.def.body.block.get(0) else {
                 return unreachable_error!(LowerErrors, LowerError, self)
                     .map_err(|errs| (None, errors.concat(errs)));
             };
             let base_t_expr = call.args.get_left_or_key("Base").unwrap();
             let spec = Parser::expr_to_type_spec(base_t_expr.clone()).unwrap();
-            match self.module.context.instantiate_typespec(&spec) {
+            let base_t = match self.module.context.instantiate_typespec(&spec) {
                 Ok(t) => t,
                 Err((t, errs)) => {
                     errors.extend(errs);
                     t
                 }
-            }
+            };
+            // glue patch: `P = Patch Base, Impl := Trait`
+            let impl_t_expr = call
+                .args
+                .pos_args
+                .get(1)
+                .map(|a| &a.expr)
+                .or_else(|| call.args.get_with_key("Impl"));
+            let impl_trait = impl_t_expr.and_then(|impl_t_expr| {
+                let spec = Parser::expr_to_type_spec(impl_t_expr.clone()).ok()?;
+                let t = match self.module.context.instantiate_typespec(&spec) {
+                    Ok(t) => t,
+                    Err((t, errs)) => {
+                        errors.extend(errs);
+                        t
+                    }
+                };
+                let op = Token::new(
+                    TokenKind::SubtypeOf,
+                    "<:",
+                    impl_t_expr.ln_begin().unwrap_or(0),
+                    impl_t_expr.col_begin().unwrap_or(0),
+                );
+                Some((t, TypeSpecWithOp::new(op, spec, impl_t_expr.clone())))
+            });
+            (base_t, impl_trait)
         };
         let mut hir_def = match self.lower_def(class_def.def, None) {
             Ok(def) => def,
@@ -2999,6 +3059,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             self.push_patch(methods.id);
         }
+        if let Some((impl_trait, t_spec)) = &impl_trait {
+            self.check_patch_trait_impl(impl_trait, t_spec, &base_t, hir_def.sig.ident().inspect());
+        }
         let patch = hir::PatchDef::new(hir_def.sig, base, hir_methods);
         if errors.is_empty() {
             Ok(patch)
@@ -3071,12 +3134,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 if let Some(attr_t) = attr.ref_mut_t() {
                     *attr_t = sup.clone();
                 }
-                if let Some(ident) = attr.as_ident() && let Some(vi) = self
+                if let Some(ident) = attr.as_ident()
+                    && let Some(vi) = self
                         .module
                         .context
-                        .rec_get_mut_var_info(&ident.raw, AccessKind::Name) {
-                        vi.t = sup;
-                    }
+                        .rec_get_mut_var_info(&ident.raw, AccessKind::Name)
+                {
+                    vi.t = sup;
+                }
                 return true;
             }
         }
@@ -3101,9 +3166,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     }
                 }
             }
-            if let Some(impls) = gen_type.impls() && impls.contains_intersec(&mono("InheritableType")) {
-                    return Ok(());
-                }
+            if let Some(impls) = gen_type.impls()
+                && impls.contains_intersec(&mono("InheritableType"))
+            {
+                return Ok(());
+            }
             return Err(LowerError::inheritance_error(
                 self.cfg.input.clone(),
                 line!() as usize,
@@ -3129,9 +3196,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 ) {
                     if let Some(sup_vi) = sup.get_current_scope_var(method_name) {
                         // must `@Override`
-                        if let Some(decos) = &vi.comptime_decos && decos.contains("Override") {
-                                continue;
-                            }
+                        if let Some(decos) = &vi.comptime_decos
+                            && decos.contains("Override")
+                        {
+                            continue;
+                        }
                         if sup_vi.impl_of() != impl_trait {
                             continue;
                         }
@@ -3301,6 +3370,141 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
         implemented.insert(trait_type.clone());
         (unverified_names, errors)
+    }
+
+    /// Check that a glue patch (`P = Patch C, Impl := T`) provides all the members
+    /// required by the trait `T`. Members already implemented by the base type or
+    /// given a default implementation by the trait need not be re-implemented.
+    /// cf. `check_trait_impl` (the class methods version)
+    fn check_patch_trait_impl(
+        &mut self,
+        impl_trait: &Type,
+        t_spec: &TypeSpecWithOp,
+        base: &Type,
+        patch_name: &str,
+    ) {
+        let mut errors = CompileErrors::empty();
+        let context = &self.module.context;
+        let impl_trait = impl_trait.clone().normalize();
+        if let Some(mut sups) = context.get_super_traits(&impl_trait) {
+            let trait_ctx = context.get_nominal_type_ctx(&impl_trait);
+            let external_trait = trait_ctx.is_none_or(|tr| !tr.name.starts_with(&context.name[..]));
+            if sups.any(|t| t == mono("Sealed")) && external_trait {
+                self.errs.push(LowerError::sealed_trait_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    t_spec.loc(),
+                    context.caused_by(),
+                    &impl_trait.qual_name(),
+                ));
+                return;
+            }
+        }
+        let Some(TypeContext {
+            typ: trait_type,
+            ctx: trait_ctx,
+        }) = context.get_nominal_type_ctx(&impl_trait)
+        else {
+            self.errs.push(LowerError::no_type_error(
+                self.cfg.input.clone(),
+                line!() as usize,
+                t_spec.loc(),
+                context.caused_by(),
+                &impl_trait.qual_name(),
+                context.get_similar_name(&impl_trait.local_name()),
+            ));
+            return;
+        };
+        // collect the members required by the trait (and its super traits);
+        // members implemented in the (super) traits themselves are not requirements
+        let mut super_impls: Set<&VarName> = set! {};
+        let retained_decls = |ctx: &Context, super_impls: &Set<&VarName>| {
+            ctx.decls.clone().retained(|k, _| {
+                let implemented_in_super = super_impls.contains(k);
+                let class_decl = ctx.kind.is_class();
+                !implemented_in_super && !class_decl
+            })
+        };
+        let tys_decls = if context.is_class(trait_type) {
+            vec![(impl_trait.clone(), retained_decls(trait_ctx, &super_impls))]
+        } else if let Some(sups) = context.get_super_types(trait_type) {
+            sups.map(|sup| {
+                let decls = context
+                    .get_nominal_type_ctx(&sup)
+                    .map_or(Dict::new(), |ctx| {
+                        super_impls.extend(ctx.locals.keys());
+                        for methods in &ctx.methods_list {
+                            super_impls.extend(methods.locals.keys());
+                        }
+                        retained_decls(ctx, &super_impls)
+                    });
+                (sup, decls)
+            })
+            .collect::<Vec<_>>()
+        } else {
+            vec![(impl_trait.clone(), retained_decls(trait_ctx, &super_impls))]
+        };
+        // implementations are provided by the patch itself
+        // (members the base type already implements are not re-verified here)
+        let patch_ctx = context.rec_get_patch(patch_name);
+        let base_ctx = context.get_nominal_type_ctx(base);
+        let find_impl = |name: &str| -> Option<(&VarName, &VarInfo)> {
+            patch_ctx.and_then(|patch| {
+                patch.locals.get_key_value(name).or_else(|| {
+                    patch
+                        .methods_list
+                        .iter()
+                        .find_map(|methods| methods.locals.get_key_value(name))
+                })
+            })
+        };
+        let base_provides = |name: &str| -> bool {
+            base_ctx.is_some_and(|base_ctx| {
+                base_ctx.locals.contains_key(name)
+                    || base_ctx
+                        .methods_list
+                        .iter()
+                        .any(|methods| methods.locals.contains_key(name))
+            })
+        };
+        for (impl_trait, decls) in tys_decls {
+            for (decl_name, decl_vi) in decls {
+                if let Some((name, vi)) = find_impl(decl_name.inspect()) {
+                    let def_t = &vi.t;
+                    let replaced_decl_t = decl_vi
+                        .t
+                        .clone()
+                        .replace(trait_type, &impl_trait)
+                        .replace(&impl_trait, base);
+                    if !context.supertype_of(&replaced_decl_t, def_t) {
+                        let hint = context.get_simple_type_mismatch_hint(&replaced_decl_t, def_t);
+                        errors.push(LowerError::trait_member_type_error(
+                            self.cfg.input.clone(),
+                            line!() as usize,
+                            name.loc(),
+                            context.caused_by(),
+                            name.inspect(),
+                            &impl_trait,
+                            &decl_vi.t,
+                            &vi.t,
+                            hint,
+                        ));
+                    }
+                } else if !base_provides(decl_name.inspect()) {
+                    errors.push(LowerError::trait_member_not_defined_error(
+                        self.cfg.input.clone(),
+                        line!() as usize,
+                        context.caused_by(),
+                        decl_name.inspect(),
+                        &impl_trait,
+                        base,
+                        None,
+                        t_spec.loc(),
+                    ));
+                }
+            }
+        }
+        self.errs.extend(errors);
     }
 
     fn check_collision_and_push(&mut self, id: DefId, class: Type, impl_trait: Option<Type>) {
@@ -3683,9 +3887,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             let intersec = self.module.context.intersection(expr.ref_t(), &casted);
             // bad narrowing: C and Structural { foo = Foo }
             if (expr.ref_t().is_proj()
-                || (intersec != Type::Never && intersec.ands().iter().all(|t| !t.is_structural()))) && let Some(ref_mut_t) = expr.ref_mut_t() {
-                    *ref_mut_t = intersec;
-                }
+                || (intersec != Type::Never && intersec.ands().iter().all(|t| !t.is_structural())))
+                && let Some(ref_mut_t) = expr.ref_mut_t()
+            {
+                *ref_mut_t = intersec;
+            }
         }
         // debug_assert!(expr.ref_t().has_no_qvar(), "{expr} has qvar");
         Ok(expr)
@@ -3917,6 +4123,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         if let Err(errs) = self.module.context.register_defs(ast.module.block()) {
             self.errs.extend(errs);
         }
+        let cyclic_errs = self.module.context.check_cyclic_definitions();
+        if !cyclic_errs.is_empty() {
+            self.errs.extend(cyclic_errs);
+        }
         for chunk in ast.module.into_iter() {
             match self.lower_chunk(chunk, None) {
                 Ok(chunk) => {
@@ -3975,7 +4185,3 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 }
-        let cyclic_errs = self.module.context.check_cyclic_definitions();
-        if !cyclic_errs.is_empty() {
-            self.errs.extend(cyclic_errs);
-        }

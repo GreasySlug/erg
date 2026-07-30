@@ -7,8 +7,8 @@ use erg_common::dict::Dict;
 use erg_common::set::Set;
 use erg_common::style::colors::DEBUG_ERROR;
 use erg_common::traits::StructuralEq;
-use erg_common::{assume_unreachable, fmt_vec, log, set, set_recursion_limit};
 use erg_common::{Str, Triple};
+use erg_common::{assume_unreachable, fmt_vec, log, set, set_recursion_limit};
 
 use crate::context::eval::UndoableLinkedList;
 use crate::context::initialize::const_func::sub_tpdict_get;
@@ -35,8 +35,8 @@ pub enum Credibility {
 
 use Credibility::*;
 
-use super::eval::Substituter;
 use super::ContextKind;
+use super::eval::Substituter;
 
 impl Context {
     pub(crate) fn eq_tp(&self, lhs: &TyParam, rhs: &TyParam) -> bool {
@@ -80,10 +80,10 @@ impl Context {
                     && largs
                         .iter()
                         .zip(rargs.iter())
-                        .all(|(l, r)| self.eq_tp(l, r))
+                        .all(|(l, r)| self.eq_tp(l, r));
             }
             (TyParam::FreeVar(fv), other) | (other, TyParam::FreeVar(fv)) if fv.is_linked() => {
-                return self.eq_tp(&fv.get_linked().unwrap(), other)
+                return self.eq_tp(&fv.get_linked().unwrap(), other);
             }
             (TyParam::FreeVar(fv), other) | (other, TyParam::FreeVar(fv))
                 if fv.get_type().is_some() =>
@@ -247,6 +247,14 @@ impl Context {
         if let (Absolutely, judge) = self.traits_supertype_of(lhs, rhs) {
             return judge;
         }
+        // e.g. `StrReverse = Patch Str, Impl := Reverse` establishes `Str <: Reverse`
+        // (a glue patch can only make a non-trait type a subtype of a trait)
+        if self.is_trait(lhs)
+            && !self.is_trait(rhs)
+            && self.find_compatible_glue_patch(lhs, rhs).is_some()
+        {
+            return true;
+        }
         false
     }
 
@@ -259,19 +267,41 @@ impl Context {
         typ: &'a Type,
     ) -> impl Iterator<Item = &'a Context> {
         self.all_patches().into_iter().filter(move |ctx| {
-            if let ContextKind::Patch(base) = &ctx.kind {
-                return self.supertype_of(base, typ);
+            match &ctx.kind {
+                ContextKind::Patch(base) => self.supertype_of(base, typ),
+                // a glue patch method is also applicable to its base type
+                ContextKind::GluePatch(tr_impl) => self.supertype_of(&tr_impl.sub_type, typ),
+                _ => false,
             }
-            false
         })
     }
 
-    fn _find_compatible_glue_patch(&self, sup: &Type, sub: &Type) -> Option<&Context> {
+    /// Find a visible glue patch (`P = Patch C, Impl := T`) that establishes `sub <: sup`
+    /// (e.g. `StrReverse = Patch Str, Impl := Reverse` establishes `Str <: Reverse`).
+    fn find_compatible_glue_patch(&self, sup: &Type, sub: &Type) -> Option<&Context> {
+        // The `subtype_of` calls below can ask the very same question again
+        // (e.g. `OptionEq`'s base `(E or NoneType)` with `E <: Eq` re-asks `Eq :> C`
+        // when checking the bound of `E`), so nested scans are suppressed
+        thread_local! {
+            static SCANNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                SCANNING.with(|scanning| scanning.set(false));
+            }
+        }
+        if SCANNING.with(|scanning| scanning.replace(true)) {
+            return None;
+        }
+        let _guard = Guard;
         for patch in self.all_patches().into_iter() {
-            if let ContextKind::GluePatch(tr_impl) = &patch.kind && self.subtype_of(sub, &tr_impl.sub_type)
-                    && self.subtype_of(&tr_impl.sup_trait, sup) {
-                    return Some(patch);
-                }
+            if let ContextKind::GluePatch(tr_impl) = &patch.kind
+                && self.subtype_of(sub, &tr_impl.sub_type)
+                && self.subtype_of(&tr_impl.sup_trait, sup)
+            {
+                return Some(patch);
+            }
         }
         None
     }
@@ -560,9 +590,10 @@ impl Context {
                     args.clone(),
                     self.level,
                     &(),
-                ) && lhs != &evaled {
-                        return self.supertype_of(&evaled, rhs);
-                    }
+                ) && lhs != &evaled
+                {
+                    return self.supertype_of(&evaled, rhs);
+                }
                 // REVIEW: is this OK?
                 lhs.has_unbound_var()
             }
@@ -580,13 +611,11 @@ impl Context {
                     args.clone(),
                     self.level,
                     &(),
-                ) && &evaled != rhs {
-                        return self.supertype_of(lhs, &evaled);
-                    }
-                if rhs.has_unbound_var() {
-                    return true;
+                ) && &evaled != rhs
+                {
+                    return self.supertype_of(lhs, &evaled);
                 }
-                false
+                rhs.has_unbound_var()
             }
             // true if it can be a supertype, false if it cannot (due to type constraints)
             // No type constraints are imposed here, as subsequent type decisions are made according to the possibilities
@@ -828,9 +857,11 @@ impl Context {
             (Refinement(l), r) => {
                 if let Some(r) = r.to_singleton() {
                     return self.structural_supertype_of(lhs, &Type::Refinement(r));
-                } else if let Some(l) = self.refinement_to_poly(l) && &l != lhs {
-                        return self.supertype_of(&l, r);
-                    }
+                } else if let Some(l) = self.refinement_to_poly(l)
+                    && &l != lhs
+                {
+                    return self.supertype_of(&l, r);
+                }
                 if l.pred.mentions(&l.var) {
                     match l.pred.can_be_false() {
                         Some(true) => {
@@ -972,34 +1003,6 @@ impl Context {
         }
     }
 
-    /// ```erg
-    /// Int.fields() == { imag: Int, real: Int, abs: (self: Int) -> Nat, ... }
-    /// ?T(<: Int).fields() == Int.fields()
-    /// Structural({ .x = Int }).fields() == { x: Int }
-    /// ```
-    pub fn fields(&self, t: &Type) -> Dict<Field, Type> {
-        match t {
-            Type::FreeVar(fv) if fv.is_linked() => self.fields(&fv.unwrap_linked()),
-            Type::Record(fields) => fields.clone(),
-            Type::NamedTuple(fields) => fields.iter().cloned().collect(),
-            Type::Refinement(refine) => self.fields(&refine.t),
-            Type::Structural(t) => self.fields(t),
-            Type::Or(tys) => {
-                let or_fields = tys.iter().map(|t| self.fields(t)).collect::<Set<_>>();
-                let field_names = or_fields
-                    .iter()
-                    .flat_map(|fs| fs.keys())
-                    .collect::<Set<_>>();
-                let mut fields = Dict::new();
-                for (name, tys) in field_names
-                    .iter()
-                    .map(|&name| (name, or_fields.iter().filter_map(|fields| fields.get(name))))
-                {
-                    let union = tys.fold(Never, |acc, ty| self.union(&acc, ty));
-                    fields.insert(name.clone(), union);
-                }
-                fields
-            }
     /// The required fields of the requirement type of a structural type,
     /// with `Self` substituted by `subject`.
     ///
@@ -1036,6 +1039,34 @@ impl Context {
             .collect()
     }
 
+    /// ```erg
+    /// Int.fields() == { imag: Int, real: Int, abs: (self: Int) -> Nat, ... }
+    /// ?T(<: Int).fields() == Int.fields()
+    /// Structural({ .x = Int }).fields() == { x: Int }
+    /// ```
+    pub fn fields(&self, t: &Type) -> Dict<Field, Type> {
+        match t {
+            Type::FreeVar(fv) if fv.is_linked() => self.fields(&fv.unwrap_linked()),
+            Type::Record(fields) => fields.clone(),
+            Type::NamedTuple(fields) => fields.iter().cloned().collect(),
+            Type::Refinement(refine) => self.fields(&refine.t),
+            Type::Structural(t) => self.fields(t),
+            Type::Or(tys) => {
+                let or_fields = tys.iter().map(|t| self.fields(t)).collect::<Set<_>>();
+                let field_names = or_fields
+                    .iter()
+                    .flat_map(|fs| fs.keys())
+                    .collect::<Set<_>>();
+                let mut fields = Dict::new();
+                for (name, tys) in field_names
+                    .iter()
+                    .map(|&name| (name, or_fields.iter().filter_map(|fields| fields.get(name))))
+                {
+                    let union = tys.fold(Never, |acc, ty| self.union(&acc, ty));
+                    fields.insert(name.clone(), union);
+                }
+                fields
+            }
             other => {
                 let Some(ctx) = self.get_nominal_type_ctx(other) else {
                     return Dict::new();
@@ -1241,9 +1272,11 @@ impl Context {
                     }
                 }
                 if let Some((sup_var, sub_var)) =
-                    sup_l.var_params.as_ref().zip(sub_l.var_params.as_ref()) && !self.subtype_of(sup_var.typ(), sub_var.typ()) {
-                        return false;
-                    }
+                    sup_l.var_params.as_ref().zip(sub_l.var_params.as_ref())
+                    && !self.subtype_of(sup_var.typ(), sub_var.typ())
+                {
+                    return false;
+                }
                 for (sup_d, sub_d) in sup_l.d_params.iter().zip(sub_l.d_params.iter()) {
                     if !self.subtype_of(sup_d.typ(), sub_d.typ()) {
                         return false;
@@ -1252,9 +1285,11 @@ impl Context {
                 if let Some((sup_kw_var, sub_kw_var)) = sup_l
                     .kw_var_params
                     .as_ref()
-                    .zip(sub_l.kw_var_params.as_ref()) && !self.subtype_of(sup_kw_var.typ(), sub_kw_var.typ()) {
-                        return false;
-                    }
+                    .zip(sub_l.kw_var_params.as_ref())
+                    && !self.subtype_of(sup_kw_var.typ(), sub_kw_var.typ())
+                {
+                    return false;
+                }
                 true
             }
             (TyParam::FreeVar(fv), _) if fv.is_unbound() => {
@@ -1332,16 +1367,20 @@ impl Context {
             }
             (TyParam::ProjCall { obj, attr, args }, _) => {
                 if let Ok(evaled) =
-                    self.eval_proj_call(obj.as_ref().clone(), attr.clone(), args.clone(), &()) && sup_p != &evaled {
-                        return self.supertype_of_tp(&evaled, sub_p, variance);
-                    }
+                    self.eval_proj_call(obj.as_ref().clone(), attr.clone(), args.clone(), &())
+                    && sup_p != &evaled
+                {
+                    return self.supertype_of_tp(&evaled, sub_p, variance);
+                }
                 false
             }
             (_, TyParam::ProjCall { obj, attr, args }) => {
                 if let Ok(evaled) =
-                    self.eval_proj_call(obj.as_ref().clone(), attr.clone(), args.clone(), &()) && sub_p != &evaled {
-                        return self.supertype_of_tp(sup_p, &evaled, variance);
-                    }
+                    self.eval_proj_call(obj.as_ref().clone(), attr.clone(), args.clone(), &())
+                    && sub_p != &evaled
+                {
+                    return self.supertype_of_tp(sup_p, &evaled, variance);
+                }
                 false
             }
             _ => {
@@ -1784,8 +1823,8 @@ impl Context {
             if self.supertype_of(&t, elem) {
                 return union.clone();
             } /* else if ors.contains(&t) && self.subtype_of(&t, elem) {
-                return constructors::ors(ors.exclude(&t).include(elem.clone()));
-              } */
+            return constructors::ors(ors.exclude(&t).include(elem.clone()));
+            } */
         }
         or(union.clone(), elem.clone())
     }

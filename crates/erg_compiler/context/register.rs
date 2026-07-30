@@ -13,14 +13,14 @@ use erg_common::python_util::BUILTIN_PYTHON_MODS;
 use erg_common::set::Set;
 use erg_common::traits::{Locational, Stream, StructuralEq};
 use erg_common::triple::Triple;
-use erg_common::{Str, get_hash, log, set, unique_in_place};
+use erg_common::{get_hash, log, set, unique_in_place, Str};
 
 use ast::{
     ConstIdentifier, Decorator, DefId, Identifier, OperationKind, PolyTypeSpec, PreDeclTypeSpec,
     VarName,
 };
-use erg_parser::Parser;
 use erg_parser::ast::{self, ClassAttr, RecordAttrOrIdent, TypeSpecWithOp};
+use erg_parser::Parser;
 
 use crate::ty::constructors::{
     func, func0, func1, module, proc, py_module, ref_, ref_mut, str_dict_t, subr_t, tp_enum,
@@ -38,10 +38,10 @@ use crate::build_package::CheckStatus;
 use crate::context::{
     ClassDefType, Context, ContextKind, DefaultInfo, ModuleContext, RegistrationMode,
 };
+use crate::error::{concat_result, readable_name, Failable};
 use crate::error::{
     CompileError, CompileErrors, CompileResult, TyCheckError, TyCheckErrors, TyCheckResult,
 };
-use crate::error::{Failable, concat_result, readable_name};
 use crate::hir::Literal;
 use crate::varinfo::{AbsLocation, AliasInfo, Mutability, VarInfo, VarKind};
 use crate::{feature_error, hir, unreachable_error};
@@ -273,7 +273,11 @@ impl Context {
             )))
         } else {
             self.decls.insert(sig.ident.name.clone(), vi);
-            if errs.is_empty() { Ok(()) } else { Err(errs) }
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                Err(errs)
+            }
         }
     }
 
@@ -409,15 +413,12 @@ impl Context {
             if let Err(es) = self.sub_unify(spec_t, &self_t, name, Some(name.inspect())) {
                 errs.extend(es);
             }
-            if let Some(sig_t) = sig_t
-                && sig_t.return_t.has_no_unbound_var()
-                && !sig_t.return_t.contains_type(spec_t)
-            {
-                // spec_t == self_t
-                if let Err(es) = self.sub_unify(&self_t, spec_t, name, Some(name.inspect())) {
-                    errs.extend(es);
+            if let Some(sig_t) = sig_t && sig_t.return_t.has_no_unbound_var() && !sig_t.return_t.contains_type(spec_t) {
+                    // spec_t == self_t
+                    if let Err(es) = self.sub_unify(&self_t, spec_t, name, Some(name.inspect())) {
+                        errs.extend(es);
+                    }
                 }
-            }
         } else {
             log!(err "self_t is None");
         }
@@ -469,7 +470,11 @@ impl Context {
                 );
                 sig.vi = vi.clone();
                 self.params.push((Some(VarName::from_static("_")), vi));
-                if errs.is_empty() { Ok(()) } else { Err(errs) }
+                if errs.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errs)
+                }
             }
             ast::ParamPattern::VarName(name) => {
                 // A parameter introduces a fresh binding in its own scope and may shadow any
@@ -525,7 +530,11 @@ impl Context {
                     self.index().register(name.inspect().clone(), &vi);
                     sig.vi = vi.clone();
                     self.params.push((Some(name.clone()), vi));
-                    if errs.is_empty() { Ok(()) } else { Err(errs) }
+                    if errs.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(errs)
+                    }
                 }
             }
             ast::ParamPattern::Ref(name) => {
@@ -574,7 +583,11 @@ impl Context {
                     );
                     sig.vi = vi.clone();
                     self.params.push((Some(name.clone()), vi));
-                    if errs.is_empty() { Ok(()) } else { Err(errs) }
+                    if errs.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(errs)
+                    }
                 }
             }
             ast::ParamPattern::RefMut(name) => {
@@ -623,7 +636,11 @@ impl Context {
                     );
                     sig.vi = vi.clone();
                     self.params.push((Some(name.clone()), vi));
-                    if errs.is_empty() { Ok(()) } else { Err(errs) }
+                    if errs.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(errs)
+                    }
                 }
             }
             other => {
@@ -737,12 +754,10 @@ impl Context {
                     errs.extend(es);
                 }
             }
-            if let Some(var_params) = &mut params.var_params
-                && let Err(es) =
-                    self.assign_param(var_params, None, None, tmp_tv_cache, ParamKind::VarParams)
-            {
-                errs.extend(es);
-            }
+            if let Some(var_params) = &mut params.var_params && let Err(es) =
+                    self.assign_param(var_params, None, None, tmp_tv_cache, ParamKind::VarParams) {
+                    errs.extend(es);
+                }
             for default in params.defaults.iter_mut() {
                 if let Err(es) = self.assign_param(
                     &mut default.sig,
@@ -754,19 +769,21 @@ impl Context {
                     errs.extend(es);
                 }
             }
-            if let Some(kw_var_params) = &mut params.kw_var_params
-                && let Err(es) = self.assign_param(
+            if let Some(kw_var_params) = &mut params.kw_var_params && let Err(es) = self.assign_param(
                     kw_var_params,
                     None,
                     None,
                     tmp_tv_cache,
                     ParamKind::KwVarParams,
-                )
-            {
-                errs.extend(es);
-            }
+                ) {
+                    errs.extend(es);
+                }
         }
-        if errs.is_empty() { Ok(()) } else { Err(errs) }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs)
+        }
     }
 
     fn unify_params_t(
@@ -847,7 +864,11 @@ impl Context {
             );
             errs.extend(es);
         }
-        if errs.is_empty() { Ok(()) } else { Err(errs) }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs)
+        }
     }
 
     /// ## Errors
@@ -1060,7 +1081,7 @@ impl Context {
                                         ),
                                         None,
                                     )),
-                                ));
+                                ))
                             }
                         };
                         let class = match self.instantiate_typespec_full(
@@ -1271,11 +1292,9 @@ impl Context {
                     if let Err(errs) = self.register_def(def) {
                         total_errs.extend(errs);
                     }
-                    if def.def_kind().is_import()
-                        && let Err(errs) = self.pre_import(def)
-                    {
-                        total_errs.extend(errs);
-                    }
+                    if def.def_kind().is_import() && let Err(errs) = self.pre_import(def) {
+                            total_errs.extend(errs);
+                        }
                 }
                 ast::Expr::ClassDef(class_def) => {
                     if let Err(errs) = self.register_def(&class_def.def) {
@@ -1294,11 +1313,9 @@ impl Context {
                                 }
                             };
                         // assume the class has implemented the trait, regardless of whether the implementation is correct
-                        if let Some((trait_, trait_loc)) = &impl_trait
-                            && let Err(errs) = self.register_trait_impl(&class, trait_, *trait_loc)
-                        {
-                            total_errs.extend(errs);
-                        }
+                        if let Some((trait_, trait_loc)) = &impl_trait && let Err(errs) = self.register_trait_impl(&class, trait_, *trait_loc) {
+                                total_errs.extend(errs);
+                            }
                         let kind =
                             ContextKind::MethodDefs(impl_trait.as_ref().map(|(t, _)| t.clone()));
                         self.grow(&class.local_name(), kind, vis.clone(), None);
@@ -1310,12 +1327,10 @@ impl Context {
                                     }
                                 }
                                 ClassAttr::Decl(decl) => {
-                                    if let Some(ident) = decl.expr.as_ident()
-                                        && let Err((_, errs)) =
-                                            self.declare_var(ident, &decl.t_spec)
-                                    {
-                                        total_errs.extend(errs);
-                                    }
+                                    if let Some(ident) = decl.expr.as_ident() && let Err((_, errs)) =
+                                            self.declare_var(ident, &decl.t_spec) {
+                                            total_errs.extend(errs);
+                                        }
                                 }
                                 _ => {}
                             }
@@ -1349,11 +1364,9 @@ impl Context {
                     if !self.kind.is_module() {
                         continue;
                     }
-                    if let Some(ident) = tasc.expr.as_ident()
-                        && let Err((_, errs)) = self.declare_var(ident, &tasc.t_spec)
-                    {
-                        total_errs.extend(errs);
-                    }
+                    if let Some(ident) = tasc.expr.as_ident() && let Err((_, errs)) = self.declare_var(ident, &tasc.t_spec) {
+                            total_errs.extend(errs);
+                        }
                 }
                 ast::Expr::Call(call) if PYTHON_MODE => {
                     if let Err(errs) = self.register_control_defs(call) {
@@ -1515,6 +1528,58 @@ impl Context {
                             };
                         if let Err(es) = self.register_gen_const(
                             def.sig.ident().unwrap(),
+    /// Detects cyclic class/trait definitions such as `C = Class D; D = Class C`.
+    /// Since forward references are only possible for pre-registered types (classes/traits),
+    /// it is sufficient to check the requirement (base) chains of the generated types.
+    /// Recursion through container types (e.g. `Node = Class { next = Node or NoneType }`)
+    /// is not flagged.
+    pub(crate) fn check_cyclic_definitions(&self) -> TyCheckErrors {
+        let mut errs = TyCheckErrors::empty();
+        // node: qual_name of the type, edge: qual_name of its requirement (base) type.
+        // Each node has at most one outgoing edge, so cycles can be found
+        // by simply following the chains.
+        let mut req_edges = Dict::new();
+        let mut nodes = vec![];
+        for (name, val) in self.consts.iter() {
+            let ValueObj::Type(TypeObj::Generated(generator)) = val else {
+                continue;
+            };
+            if !matches!(generator, GenTypeObj::Class(_) | GenTypeObj::Trait(_)) {
+                continue;
+            }
+            let Some(base) = generator.base_or_sup() else {
+                continue;
+            };
+            req_edges.insert(generator.typ().qual_name(), base.typ().qual_name());
+            nodes.push((name, generator.typ().qual_name()));
+        }
+        let local = |qn: &Str| qn.rsplit(&[':', '.'][..]).next().unwrap_or(qn).to_string();
+        for (name, start) in nodes.iter() {
+            let mut cur = start;
+            let mut path = vec![local(start)];
+            // The walk is bounded to guard against chains that fall into
+            // a cycle not containing `start`
+            for _ in 0..=req_edges.len() {
+                let Some(next) = req_edges.get(cur) else {
+                    break;
+                };
+                path.push(local(next));
+                if next == start {
+                    errs.push(TyCheckError::cyclic_definition_error(
+                        self.cfg.input.clone(),
+                        line!() as usize,
+                        name.loc(),
+                        self.caused_by(),
+                        &path.join(" -> "),
+                    ));
+                    break;
+                }
+                cur = next;
+            }
+        }
+        errs
+    }
+
                             obj,
                             call,
                             def.def_kind().is_other(),
@@ -1652,18 +1717,20 @@ impl Context {
                         }
                     }
                     self.pop();
-                    if let Some(ident) = sig.ident()
-                        && let Err(es) =
-                            self.register_gen_const(ident, obj, call, def.def_kind().is_other())
-                    {
-                        errs.extend(es);
-                    }
+                    if let Some(ident) = sig.ident() && let Err(es) =
+                            self.register_gen_const(ident, obj, call, def.def_kind().is_other()) {
+                            errs.extend(es);
+                        }
                 } else if let Err((_, es)) = self.pre_define_var(sig, id) {
                     errs.extend(es);
                 }
             }
         }
-        if errs.is_empty() { Ok(()) } else { Err(errs) }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs)
+        }
     }
 
     /// e.g. .new
@@ -2205,9 +2272,7 @@ impl Context {
             }
             GenTypeObj::Subtrait(_) => {
                 if generator.typ().is_monomorphic() {
-                    let super_classes = generator
-                        .base_or_sup()
-                        .map_or(vec![], |t| vec![t.typ().clone()]);
+                    let super_classes = generator.base_or_sup().map_or(vec![], |t| vec![t.typ().clone()]);
                     // let super_traits = generator.impls.iter().map(|to| to.typ().clone()).collect();
                     let mut ctx = Self::mono_trait(
                         generator.typ().qual_name(),
@@ -2291,9 +2356,7 @@ impl Context {
     ) -> CompileResult<()> {
         let mut errs = CompileErrors::empty();
         if generator.typ().is_monomorphic() {
-            let super_classes = generator
-                .base_or_sup()
-                .map_or(vec![], |t| vec![t.typ().clone()]);
+            let super_classes = generator.base_or_sup().map_or(vec![], |t| vec![t.typ().clone()]);
             // let super_traits = generator.impls.iter().map(|to| to.typ().clone()).collect();
             let mut ctx = Self::mono_class(
                 generator.typ().qual_name(),
@@ -2354,11 +2417,9 @@ impl Context {
                             if let TypeObj::Builtin {
                                 t: Type::Record(rec),
                                 ..
-                            } = additional
-                                && let Err(es) = self.register_instance_attrs(&mut ctx, rec, call)
-                            {
-                                errs.extend(es);
-                            }
+                            } = additional && let Err(es) = self.register_instance_attrs(&mut ctx, rec, call) {
+                                    errs.extend(es);
+                                }
                             let param_t = if let Some(Type::Record(rec)) = param_t {
                                 let mut rec = rec.clone();
                                 rec.remove_entries(&invalid_fields);
@@ -2475,7 +2536,11 @@ impl Context {
                 if let Err(es) = self.register_gen_mono_type(ident, generator, ctx, Const) {
                     errs.extend(es);
                 }
-                if errs.is_empty() { Ok(()) } else { Err(errs) }
+                if errs.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errs)
+                }
             } else {
                 let class_name = generator
                     .base_or_sup()
@@ -2529,24 +2594,21 @@ impl Context {
                 })
                 .unwrap_or_default();
             let varname = VarName::from_str(field.symbol.clone());
-            if let Some(sup_ctx) = sup_ctx
-                && let Some(sup_vi) = sup_ctx.decls.get(&varname)
-                && !self.subtype_of(sub_t, &sup_vi.t)
-            {
-                invalid_fields.insert(field.clone());
-                errs.push(CompileError::type_mismatch_error(
-                    self.cfg.input.clone(),
-                    line!() as usize,
-                    loc,
-                    self.caused_by(),
-                    &field.symbol,
-                    None,
-                    &sup_vi.t,
-                    sub_t,
-                    None,
-                    None,
-                ));
-            }
+            if let Some(sup_ctx) = sup_ctx && let Some(sup_vi) = sup_ctx.decls.get(&varname) && !self.subtype_of(sub_t, &sup_vi.t) {
+                        invalid_fields.insert(field.clone());
+                        errs.push(CompileError::type_mismatch_error(
+                            self.cfg.input.clone(),
+                            line!() as usize,
+                            loc,
+                            self.caused_by(),
+                            &field.symbol,
+                            None,
+                            &sup_vi.t,
+                            sub_t,
+                            None,
+                            None,
+                        ));
+                    }
         }
         if errs.is_empty() {
             Ok(())
@@ -2604,7 +2666,11 @@ impl Context {
                 ));
             }
         }
-        if errs.is_empty() { Ok(()) } else { Err(errs) }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs)
+        }
     }
 
     fn gen_class_new_method(
@@ -2949,41 +3015,39 @@ impl Context {
         } else {
             path.parent()
         };
-        if let Some(parent) = parent
-            && DirKind::from(parent).is_erg_module()
-        {
-            let parent = parent.join("__init__.er");
-            // `check_mod_vis` takes `&self`, so the parent `__init__.er` cannot be
-            // built here; it is expected to already be in the module cache by the
-            // time a submodule is imported. If it isn't cached, the visibility check
-            // is skipped (best-effort).
-            if let Some(parent_module) = self.get_mod_with_path(&parent) {
-                let import_err = |line| {
-                    TyCheckErrors::from(TyCheckError::import_error(
-                        self.cfg.input.clone(),
-                        line as usize,
-                        format!("module `{__name__}` is not public"),
-                        loc.loc(),
-                        self.caused_by(),
-                        None,
-                        None,
-                    ))
-                };
-                let file_stem = if file_kind.is_init_er() {
-                    path.parent().and_then(|p| p.file_stem())
-                } else {
-                    path.file_stem()
-                };
-                let mod_name = file_stem.unwrap_or_default().to_string_lossy();
-                if let Some((_, vi)) = parent_module.get_var_info(&mod_name) {
-                    if !vi.vis.compatible(&ast::AccessModifier::Public, self) {
+        if let Some(parent) = parent && DirKind::from(parent).is_erg_module() {
+                let parent = parent.join("__init__.er");
+                // `check_mod_vis` takes `&self`, so the parent `__init__.er` cannot be
+                // built here; it is expected to already be in the module cache by the
+                // time a submodule is imported. If it isn't cached, the visibility check
+                // is skipped (best-effort).
+                if let Some(parent_module) = self.get_mod_with_path(&parent) {
+                    let import_err = |line| {
+                        TyCheckErrors::from(TyCheckError::import_error(
+                            self.cfg.input.clone(),
+                            line as usize,
+                            format!("module `{__name__}` is not public"),
+                            loc.loc(),
+                            self.caused_by(),
+                            None,
+                            None,
+                        ))
+                    };
+                    let file_stem = if file_kind.is_init_er() {
+                        path.parent().and_then(|p| p.file_stem())
+                    } else {
+                        path.file_stem()
+                    };
+                    let mod_name = file_stem.unwrap_or_default().to_string_lossy();
+                    if let Some((_, vi)) = parent_module.get_var_info(&mod_name) {
+                        if !vi.vis.compatible(&ast::AccessModifier::Public, self) {
+                            return Err(import_err(line!()));
+                        }
+                    } else {
                         return Err(import_err(line!()));
                     }
-                } else {
-                    return Err(import_err(line!()));
                 }
             }
-        }
         Ok(())
     }
 
@@ -3178,15 +3242,13 @@ impl Context {
                     return Some(*guard.to.clone());
                 }
                 // { r.x in Int } =>  { r in Structural { .x = Int } }
-                else if let ast::Expr::Accessor(ast::Accessor::Attr(attr)) = target
-                    && attr.obj.as_ref() == expr
-                {
-                    let mut rec = Dict::new();
-                    let vis = self.instantiate_vis_modifier(&attr.ident.vis).ok()?;
-                    let field = Field::new(vis, attr.ident.inspect().clone());
-                    rec.insert(field, *guard.to.clone());
-                    return Some(Type::Record(rec).structuralize());
-                }
+                else if let ast::Expr::Accessor(ast::Accessor::Attr(attr)) = target && attr.obj.as_ref() == expr {
+                        let mut rec = Dict::new();
+                        let vis = self.instantiate_vis_modifier(&attr.ident.vis).ok()?;
+                        let field = Field::new(vis, attr.ident.inspect().clone());
+                        rec.insert(field, *guard.to.clone());
+                        return Some(Type::Record(rec).structuralize());
+                    }
             }
         }
         None
@@ -3436,26 +3498,20 @@ impl Context {
     ) -> bool {
         let mut res = false;
         for param in params.non_defaults.iter() {
-            if let Some(expr) = param.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)
-                && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
-            {
-                res = true;
-            }
+            if let Some(expr) = param.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
+                    res = true;
+                }
         }
         if let Some(expr) = params
             .var_params
             .as_ref()
-            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr))
-            && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
-        {
-            res = true;
-        }
-        for param in params.defaults.iter() {
-            if let Some(expr) = param.sig.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)
-                && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
-            {
+            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
                 res = true;
             }
+        for param in params.defaults.iter() {
+            if let Some(expr) = param.sig.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
+                    res = true;
+                }
             if self.inc_ref_expr(&param.default_val, namespace, tmp_tv_cache) {
                 res = true;
             }
@@ -3463,11 +3519,9 @@ impl Context {
         if let Some(expr) = params
             .kw_var_params
             .as_ref()
-            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr))
-            && self.inc_ref_expr(expr, namespace, tmp_tv_cache)
-        {
-            res = true;
-        }
+            .and_then(|p| p.t_spec.as_ref().map(|ts| &ts.t_spec_as_expr)) && self.inc_ref_expr(expr, namespace, tmp_tv_cache) {
+                res = true;
+            }
         res
     }
 
@@ -3498,11 +3552,9 @@ impl Context {
                         res = true;
                     }
                 }
-                if let Some(arg) = call.args.var_args()
-                    && self.inc_ref_expr(&arg.expr, namespace, tmp_tv_cache)
-                {
-                    res = true;
-                }
+                if let Some(arg) = call.args.var_args() && self.inc_ref_expr(&arg.expr, namespace, tmp_tv_cache) {
+                        res = true;
+                    }
                 for arg in call.args.kw_args() {
                     if self.inc_ref_expr(&arg.expr, namespace, tmp_tv_cache) {
                         res = true;
@@ -3571,11 +3623,9 @@ impl Context {
                         res = true;
                     }
                 }
-                if let Some(guard) = &comp.guard
-                    && self.inc_ref_expr(guard, namespace, tmp_tv_cache)
-                {
-                    res = true;
-                }
+                if let Some(guard) = &comp.guard && self.inc_ref_expr(guard, namespace, tmp_tv_cache) {
+                        res = true;
+                    }
                 res
             }
             ast::Expr::Dict(ast::Dict::Normal(dict)) => {
@@ -3597,11 +3647,9 @@ impl Context {
                         res = true;
                     }
                 }
-                if let Some(guard) = &comp.guard
-                    && self.inc_ref_expr(guard, namespace, tmp_tv_cache)
-                {
-                    res = true;
-                }
+                if let Some(guard) = &comp.guard && self.inc_ref_expr(guard, namespace, tmp_tv_cache) {
+                        res = true;
+                    }
                 res
             }
             ast::Expr::TypeAscription(ascription) => {

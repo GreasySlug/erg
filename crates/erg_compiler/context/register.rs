@@ -2525,8 +2525,17 @@ impl Context {
             }
             GenTypeObj::Patch(_) => {
                 if generator.typ().is_monomorphic() {
-                    let Some(TypeObj::Builtin { t: base, .. }) = generator.base_or_sup() else {
-                        todo!("{generator}")
+                    // The base is whatever `Patch` was applied to, and a user
+                    // class is as good a base as a builtin one -- take the type
+                    // out of either.
+                    let Some(base) = generator.base_or_sup().map(TypeObj::typ) else {
+                        return feature_error!(
+                            CompileErrors,
+                            CompileError,
+                            self,
+                            ident.loc(),
+                            "patch definition with no base type"
+                        );
                     };
                     // A patch with `Impl := Trait` is a glue patch,
                     // which retrofits the trait to the base type

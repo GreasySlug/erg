@@ -78,12 +78,11 @@ impl LowerError {
             "english" => format!("the evaluation result of the expression (: {}) is not used", expr.ref_t()),
         );
         let hint = switch_lang!(
-            "japanese" => "呼び出しの()を忘れていませんか?",
-            "simplified_chinese" => "忘记了调用的()吗?",
-            "traditional_chinese" => "忘記了調用的()嗎?",
-            "english" => "perhaps you forgot the () in the call?",
-        )
-        .to_string();
+            "japanese" => "呼び出しの()を忘れていませんか?".to_string(),
+            "simplified_chinese" => "忘记了调用的()吗?".to_string(),
+            "traditional_chinese" => "忘記了調用的()嗎?".to_string(),
+            "english" => "perhaps you forgot the () in the call?".to_string(),
+        );
         Self::new(
             ErrorCore::new(
                 vec![SubMessage::ambiguous_new(expr.loc(), vec![], Some(hint))],
@@ -1079,12 +1078,11 @@ impl LowerError {
             ErrorCore::new(
                 vec![SubMessage::only_loc(loc)],
                 switch_lang!(
-                    "japanese" => "型はトップレベルで定義されなければなりません",
-                    "simplified_chinese" => "类型必须在顶层定义",
-                    "traditional_chinese" => "類型必須在頂層定義",
-                    "english" => "types must be defined at the top level",
-                )
-                .to_string(),
+                    "japanese" => "型はトップレベルで定義されなければなりません".to_string(),
+                    "simplified_chinese" => "类型必须在顶层定义".to_string(),
+                    "traditional_chinese" => "類型必須在頂層定義".to_string(),
+                    "english" => "types must be defined at the top level".to_string(),
+                ),
                 errno,
                 TypeError,
                 loc,
@@ -1099,12 +1097,11 @@ impl LowerError {
             ErrorCore::new(
                 vec![SubMessage::only_loc(loc)],
                 switch_lang!(
-                    "japanese" => "d.erファイル内では宣言、別名定義のみが許可されています",
-                    "simplified_chinese" => "在d.er文件中只允许声明和别名定义",
-                    "traditional_chinese" => "在d.er文件中只允許聲明和別名定義",
-                    "english" => "declarations and alias definitions are only allowed in d.er files",
-                )
-                .to_string(),
+                    "japanese" => "d.erファイル内では宣言、別名定義のみが許可されています".to_string(),
+                    "simplified_chinese" => "在d.er文件中只允许声明和别名定义".to_string(),
+                    "traditional_chinese" => "在d.er文件中只允許聲明和別名定義".to_string(),
+                    "english" => "declarations and alias definitions are only allowed in d.er files".to_string(),
+                ),
                 errno,
                 SyntaxError,
                 loc,

@@ -1805,8 +1805,7 @@ impl Iterator for Lexer /*<'a>*/ {
                         "simplified_chinese" => "反引号(`)未关闭",
                         "traditional_chinese" => "反引號(`)未關閉",
                         "english" => "back quotes (`) not closed",
-                    )
-                    .to_string(),
+                    ),
                     None,
                 )))
             }

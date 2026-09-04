@@ -1316,9 +1316,7 @@ impl Context {
             // `Context::call` falls back to the caller when there is no defining
             // scope to look up. Since the name cannot leave the body, the frame
             // that defined it is always still on the chain.
-            if let Signature::Subr(subr) = &def.sig
-                && !subr.params.is_empty()
-            {
+            if let Signature::Subr(subr) = &def.sig {
                 let obj = match self.register_const_subr(subr, &def.body.block, def.def_kind()) {
                     Ok(obj) => obj,
                     Err((obj, es)) => {

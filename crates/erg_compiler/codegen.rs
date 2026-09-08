@@ -4256,10 +4256,16 @@ impl PyCodeGenerator {
             self.emit_store_instr(Identifier::static_public("__class_getitem__"), Name);
         }
         let mut methods = ClassDef::take_all_methods(class.methods_list);
-        let __init__ = methods
-            .get_def("__init__")
-            .or_else(|| methods.get_def("__init__!"))
-            .cloned();
+        // The body is written into the generated `__init__`. `__init__!` keeps its place
+        // among the methods too: its Python name is mangled, so it does not collide with
+        // the generated one, and `C::__init__! self` calls it by that name
+        // (examples/init_del.er). A plain `__init__` is written under that very name, so
+        // leaving it there stored it *after* the generated one and overrode it: the
+        // constructor then took no record and no field was ever assigned.
+        let __init__ = match methods.remove_def("__init__") {
+            Some(init) => Some(init),
+            None => methods.get_def("__init__!").cloned(),
+        };
         let is_subclass = matches!(class.obj.as_ref(), GenTypeObj::Subclass(_));
         self.emit_init_method(&class.sig, __init__, class.constructor.clone(), is_subclass);
         match class.gen_new {

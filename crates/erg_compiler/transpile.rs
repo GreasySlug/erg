@@ -1573,11 +1573,16 @@ impl PyScriptGenerator {
             out.push_str("__class_getitem__ = classmethod(GenericAlias)\n");
         }
         let mut methods = ClassDef::take_all_methods(classdef.methods_list);
-        // taken out, not copied: `write_init_method` writes the body into the generated
-        // `__init__`, and leaving it in `methods` wrote it a second time below
-        let user_init = methods
-            .remove_def("__init__")
-            .or_else(|| methods.remove_def("__init__!"));
+        // The body is written into the generated `__init__`. `__init__!` keeps its place
+        // among the methods too: its Python name is mangled, so it does not collide with
+        // the generated one, and `C::__init__! self` calls it by that name
+        // (examples/init_del.er). A plain `__init__` is written under that very name, so
+        // leaving it there stored it *after* the generated one and overrode it: the
+        // constructor then took no record and no field was ever assigned.
+        let user_init = match methods.remove_def("__init__") {
+            Some(init) => Some(init),
+            None => methods.get_def("__init__!").cloned(),
+        };
         self.write_init_method(
             &class_name,
             &classdef.constructor,

@@ -107,6 +107,37 @@ c = C.new {.x = 1}
 print! c.x
 ",
     ),
+    // `__init__!` keeps its place among the methods as well as being written into the
+    // generated `__init__`: a subclass calls the superclass's by name.
+    (
+        "explicit_super_init",
+        "\
+@Inheritable
+C = Class()
+C::[<: Self]
+    __init__! self =
+        print! \"c\"
+D = Inherit C, Additional := { x = Int }
+D::[<: Self]
+    @Override
+    __init__! self =
+        C::__init__! self
+        print! \"d\", self::x
+_ = D.new { x = 1 }
+",
+    ),
+    // A plain `__init__` is written under that very name, so it has to be taken out of
+    // the method list: left in, it was stored after the generated one and overrode it.
+    (
+        "plain_init",
+        "\
+C = Class {.x = Int}
+C.
+    __init__ self = self
+c = C.new {.x = 1}
+print! c.x
+",
+    ),
     // `*args` comes before the defaults: written the other way round, `f(1, 2, 3)`
     // bound `b = 2` and the sum came out 6 instead of 16.
     (

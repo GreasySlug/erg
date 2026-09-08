@@ -165,6 +165,18 @@ REPLでペースト機能を利用したい場合は`xsel`をインストール�
 
 ## インストール
 
+### ビルド済みバイナリのインストール
+
+各[リリース](https://github.com/erg-lang/erg/releases)に Linux (x86_64, aarch64, armv7)、macOS (x86_64, aarch64)、Windows (x86_64, i686) 向けのバイナリが添付されています。Rustツールチェーンは不要です。
+
+```sh
+curl -LO https://github.com/erg-lang/erg/releases/latest/download/erg-x86_64-unknown-linux-gnu.tar.gz
+tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
+./erg --version
+```
+
+アーカイブには`erg`実行ファイルと標準ライブラリ(`lib`)が並んで入っており、`erg`はそこを見ます。`PATH`の通った場所に置くときは2つを一緒に移動するか(`<prefix>/bin/erg`と`<prefix>/lib`の形でも動きます)、`lib`を含むディレクトリを`ERG_PATH`に指定してください。
+
 ### cargo(Rustパッケージマネージャ)によるインストール
 
 ```sh

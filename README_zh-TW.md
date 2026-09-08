@@ -163,6 +163,18 @@
 
 ## 安裝
 
+### 安裝預編譯的二進制文件
+
+每個[發布版本](https://github.com/erg-lang/erg/releases)都附帶 Linux (x86_64, aarch64, armv7)、macOS (x86_64, aarch64) 和 Windows (x86_64, i686) 的二進制文件。不需要 Rust 工具鏈。
+
+```sh
+curl -LO https://github.com/erg-lang/erg/releases/latest/download/erg-x86_64-unknown-linux-gnu.tar.gz
+tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
+./erg --version
+```
+
+壓縮包中`erg`可執行文件與標準庫(`lib`)並列存放，`erg`正是在那裡查找它。把`erg`放到`PATH`中時請將兩者一起移動（`<prefix>/bin/erg`配`<prefix>/lib`的形式同樣可用），或者把包含`lib`的目錄設置到`ERG_PATH`。
+
 ### 通過Cargo安裝（Rust 包管理器）
 
 ```sh

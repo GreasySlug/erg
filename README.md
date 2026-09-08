@@ -163,6 +163,18 @@ A [Python3 (3.7~3.14)](https://www.python.org/) interpreter is required. If it i
 
 ## Installation
 
+### Installing a prebuilt binary
+
+Every [release](https://github.com/erg-lang/erg/releases) carries a binary for Linux (x86_64, aarch64, armv7), macOS (x86_64, aarch64) and Windows (x86_64, i686). No Rust toolchain is needed.
+
+```sh
+curl -LO https://github.com/erg-lang/erg/releases/latest/download/erg-x86_64-unknown-linux-gnu.tar.gz
+tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
+./erg --version
+```
+
+The archive holds the `erg` executable and the standard library (`lib`) side by side, which is where `erg` looks for it. Move the two together when you put `erg` on your `PATH` (`<prefix>/bin/erg` with `<prefix>/lib` works as well), or set `ERG_PATH` to the directory that holds `lib`.
+
 ### Installing by cargo (Rust package manager)
 
 ```sh

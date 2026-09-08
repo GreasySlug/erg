@@ -13,32 +13,44 @@ fn fallback_erg_path() -> PathBuf {
     std::env::home_dir().map_or(PathBuf::from(".erg"), |path| path.join(".erg"))
 }
 
+/// Does this directory hold Erg's library? An unrelated `lib` that happens to sit
+/// beside the executable is not to be mistaken for it.
+fn holds_erg_lib(dir: &Path) -> bool {
+    dir.join("lib").join("core").is_dir()
+}
+
 /// The directory the running executable carries its library in: next to it (a release
 /// archive unpacks to `erg` and `lib/` side by side) or one level up (`prefix/bin/erg`
-/// with `prefix/lib/`). `None` when neither holds a `lib/core`, so an unrelated `lib`
-/// directory that happens to sit there is not mistaken for Erg's.
+/// with `prefix/lib/`).
 fn exe_relative_erg_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    // bound, not returned directly: the array is a temporary of the tail expression and
-    // would outlive `exe`, which `dir` borrows
-    let found = [Some(dir), dir.parent()]
-        .into_iter()
-        .flatten()
-        .find(|dir| dir.join("lib").join("core").is_dir())
-        .map(Path::to_path_buf);
-    found
+    for cand in [Some(dir), dir.parent()].into_iter().flatten() {
+        if holds_erg_lib(cand) {
+            return Some(cand.to_path_buf());
+        }
+    }
+    None
 }
 
 fn _erg_path() -> PathBuf {
-    let path = var("ERG_PATH").unwrap_or_else(|_| env!("CARGO_ERG_PATH").to_string());
-    if let Ok(path) = PathBuf::from(path).canonicalize() {
+    // `ERG_PATH` is the author's own answer and is taken as given.
+    if let Some(path) = var("ERG_PATH")
+        .ok()
+        .and_then(|path| PathBuf::from(path).canonicalize().ok())
+    {
         return path;
     }
-    // `CARGO_ERG_PATH` is the `.erg` of whatever machine built this binary, which is the
-    // right answer for one built here and no answer at all for a downloaded release --
-    // where the library sits next to the executable instead.
+    // The library that came with this executable is by definition the one that matches
+    // it, so it is preferred to `CARGO_ERG_PATH` -- the `.erg` of whatever machine built
+    // the binary, which is right for one built here and, on a machine that has both,
+    // can be another version's.
     if let Some(path) = exe_relative_erg_path().and_then(|path| path.canonicalize().ok()) {
+        return path;
+    }
+    if let Ok(path) = PathBuf::from(env!("CARGO_ERG_PATH")).canonicalize()
+        && holds_erg_lib(&path)
+    {
         return path;
     }
     let fallback = fallback_erg_path();
@@ -48,53 +60,57 @@ fn _erg_path() -> PathBuf {
     fallback
 }
 fn _erg_std_path() -> PathBuf {
-    _erg_path()
+    erg_path()
         .join("lib")
         .join("std")
         .canonicalize()
         .unwrap_or_else(|_| {
             eprintln!("{RED}[ERR] ERG_PATH/lib/std not found{RESET}");
-            fallback_erg_path().join("lib/std")
+            erg_path().join("lib/std")
         })
 }
 fn _erg_core_path() -> PathBuf {
-    _erg_path()
+    erg_path()
         .join("lib")
         .join("core")
         .canonicalize()
         .unwrap_or_else(|_| {
             eprintln!("{RED}[ERR] ERG_PATH/lib/core not found{RESET}");
-            fallback_erg_path().join("lib/core")
+            erg_path().join("lib/core")
         })
 }
 fn _erg_core_decl_path() -> PathBuf {
-    _erg_path()
+    erg_path()
         .join("lib")
         .join("core.d")
         .canonicalize()
         .unwrap_or_else(|_| {
             eprintln!("{RED}[ERR] ERG_PATH/lib/core.d not found {RESET}");
-            fallback_erg_path().join("lib/core.d")
+            erg_path().join("lib/core.d")
         })
 }
 fn _erg_pystd_path() -> PathBuf {
-    _erg_path()
+    erg_path()
         .join("lib")
         .join("pystd")
         .canonicalize()
         .unwrap_or_else(|_| {
             eprintln!("{RED}[ERR] ERG_PATH/lib/pystd not found {RESET}");
-            fallback_erg_path().join("lib/pystd")
+            erg_path().join("lib/pystd")
         })
 }
 fn _erg_pkgs_path() -> PathBuf {
-    _erg_path()
+    erg_path()
         .join("lib")
         .join("pkgs")
         .canonicalize()
         .unwrap_or_else(|_| {
+            // A release archive has no `pkgs` (`erg_compiler/build.rs` makes it in
+            // `~/.erg`), and the answer is still "under this root, empty" -- falling back
+            // to another root would look packages up in a tree that has nothing to do
+            // with the running binary.
             // eprintln!("{RED}[ERR] ERG_PATH/lib/pkgs not found {RESET}");
-            fallback_erg_path().join("lib/pkgs")
+            erg_path().join("lib/pkgs")
         })
 }
 fn _sys_path() -> impl Iterator<Item = PathBuf> {

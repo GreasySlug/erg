@@ -1741,6 +1741,25 @@ impl Block {
             _ => None,
         })
     }
+
+    /// The `__init__` the user wrote, whose body the generated `__init__` runs at the end
+    /// of its own.
+    ///
+    /// `__init__!` keeps its place among the methods as well: its Python name is mangled,
+    /// so it does not collide with the generated one, and a subclass calls the
+    /// superclass's by that name (`C::__init__! self`, examples/init_del.er). A plain
+    /// `__init__` is written under that very name, so left in it would be stored *after*
+    /// the generated one and override it: the constructor would then take no record and
+    /// no field would ever be assigned.
+    ///
+    /// Both backends have to agree on this, and they drifted apart once already, so the
+    /// rule lives here and not in either of them.
+    pub fn take_user_init(&mut self) -> Option<Def> {
+        match self.remove_def("__init__") {
+            Some(init) => Some(init),
+            None => self.get_def("__init__!").cloned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -1743,7 +1743,8 @@ impl Block {
     }
 
     /// The `__init__` the user wrote, whose body the generated `__init__` runs at the end
-    /// of its own.
+    /// of its own. Not named `take_`: it removes a plain `__init__` but leaves an
+    /// `__init__!` where it is, and returns a clone of it.
     ///
     /// `__init__!` keeps its place among the methods as well: its Python name is mangled,
     /// so it does not collide with the generated one, and a subclass calls the
@@ -1754,11 +1755,22 @@ impl Block {
     ///
     /// Both backends have to agree on this, and they drifted apart once already, so the
     /// rule lives here and not in either of them.
-    pub fn take_user_init(&mut self) -> Option<Def> {
+    pub fn user_init_to_inline(&mut self) -> Option<Def> {
         match self.remove_def("__init__") {
             Some(init) => Some(init),
             None => self.get_def("__init__!").cloned(),
         }
+    }
+
+    /// The `__del__` the user wrote, taken out and renamed to what Python calls it by.
+    /// Each backend emits it its own way; which definition it is, and its name, are the
+    /// part the two have to agree on.
+    pub fn take_user_del(&mut self) -> Option<Def> {
+        let mut del = self
+            .remove_def("__del__")
+            .or_else(|| self.remove_def("__del__!"))?;
+        del.sig.ident_mut().vi.py_name = Some(Str::ever("__del__"));
+        Some(del)
     }
 }
 

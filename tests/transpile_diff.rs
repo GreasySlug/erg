@@ -94,8 +94,9 @@ R = Inherit Q
 _ = R.new()
 ",
     ),
-    // The user's `__init__!` body goes into the generated `__init__`; it used to be
-    // left in the method list and written a second time under its mangled name.
+    // The user's `__init__!` body goes into the generated `__init__`. It stays among the
+    // methods as well -- `explicit_super_init` below is why -- so both backends write the
+    // body twice; only the generated one runs on construction.
     (
         "user_init",
         "\
@@ -124,6 +125,18 @@ D::[<: Self]
         C::__init__! self
         print! \"d\", self::x
 _ = D.new { x = 1 }
+",
+    ),
+    // The generated `__init__` names its parameter after the user's, because the user's
+    // body is spliced into it and refers to the receiver by that name.
+    (
+        "init_receiver_name",
+        "\
+C = Class {.x = Int}
+C.
+    __init__! me =
+        print! me.x
+_ = C.new {.x = 7}
 ",
     ),
     // A plain `__init__` is written under that very name, so it has to be taken out of

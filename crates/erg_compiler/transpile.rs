@@ -1573,7 +1573,7 @@ impl PyScriptGenerator {
             out.push_str("__class_getitem__ = classmethod(GenericAlias)\n");
         }
         let mut methods = ClassDef::take_all_methods(classdef.methods_list);
-        let user_init = methods.take_user_init();
+        let user_init = methods.user_init_to_inline();
         self.write_init_method(
             &class_name,
             &classdef.constructor,
@@ -1602,11 +1602,7 @@ impl PyScriptGenerator {
             }
         }
         // `__del__!` runs as Python's `__del__`
-        if let Some(mut del) = methods
-            .remove_def("__del__")
-            .or_else(|| methods.remove_def("__del__!"))
-        {
-            del.sig.ident_mut().vi.py_name = Some(Str::ever("__del__"));
+        if let Some(del) = methods.take_user_del() {
             methods.insert(0, Expr::Def(del));
         }
         // a private method is reached as an attribute, under the attribute's name

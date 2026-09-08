@@ -4256,7 +4256,7 @@ impl PyCodeGenerator {
             self.emit_store_instr(Identifier::static_public("__class_getitem__"), Name);
         }
         let mut methods = ClassDef::take_all_methods(class.methods_list);
-        let __init__ = methods.take_user_init();
+        let __init__ = methods.user_init_to_inline();
         let is_subclass = matches!(class.obj.as_ref(), GenTypeObj::Subclass(_));
         self.emit_init_method(&class.sig, __init__, class.constructor.clone(), is_subclass);
         match class.gen_new {
@@ -4270,11 +4270,7 @@ impl PyCodeGenerator {
                 }
             }
         }
-        let __del__ = methods
-            .remove_def("__del__")
-            .or_else(|| methods.remove_def("__del__!"));
-        if let Some(mut __del__) = __del__ {
-            __del__.sig.ident_mut().vi.py_name = Some(Str::from("__del__"));
+        if let Some(__del__) = methods.take_user_del() {
             self.emit_def(__del__);
         }
         if !methods.is_empty() {
@@ -4328,14 +4324,23 @@ impl PyCodeGenerator {
         let line = sig.ln_begin().unwrap_or(0);
         let class_name = sig.ident().inspect();
         let mut ident = Identifier::public_with_line(DOT, Str::ever("__init__"), line);
+        let def_loc = ident.vi.def_loc.clone();
         ident.vi.t = constructor.clone();
         let new_first_param = constructor.non_default_params().unwrap().first();
-        // NOTE: the receiver is named `self` whatever the user called theirs, and their
-        // body is spliced in as it is, so `__init__! me = print! me.x` dies at run time
-        // with `NameError`. Naming the parameter after the user does not fix it either:
-        // `escape_ident` recognises a receiver by the *name* `self` (there is no
-        // generator state at that call site), so the body's own reference then mangles
-        // to `::me`. The transpiler takes the name from the user and gets this right.
+        // The user's body is spliced into the generated `__init__` and refers to the
+        // receiver by the name their parameter got, so the generated parameter carries
+        // that name: `__init__! me = print! me.x` used to build `def __init__(self, ...)`
+        // and die with `NameError: name 'me' is not defined`. The transpiler already
+        // took the name from the user (`write_init_method`).
+        let self_name = __init__
+            .as_ref()
+            .and_then(|def| def.sig.params())
+            .and_then(|params| params.non_defaults.first())
+            .and_then(|param| match &param.raw.pat {
+                ParamPattern::VarName(name) => Some(name.inspect().clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| Str::ever("self"));
         // A subclass that adds no field of its own and has no `__init__!` body needs no
         // `__init__` at all: Python's inheritance already forwards to the superclass's.
         // The forwarder that used to be generated could not name the class it belongs to
@@ -4351,7 +4356,7 @@ impl PyCodeGenerator {
             // def __init__(self, *args, **kwargs):
             //     super(type(self), self).__init__(*args, **kwargs)
             //     <user __init__ body>
-            let self_param = VarName::from_str_and_line(Str::ever("self"), line);
+            let self_param = VarName::from_str_and_line(self_name.clone(), line);
             let vi = VarInfo::nd_parameter(
                 constructor.return_t().unwrap().clone(),
                 ident.vi.def_loc.clone(),
@@ -4395,7 +4400,7 @@ impl PyCodeGenerator {
             );
             let mut attrs = vec![];
             if let Some(__init__) = __init__ {
-                attrs.extend(__init__.body.block.clone());
+                attrs.extend(__init__.body.block);
             }
             let none = Token::new_fake(TokenKind::NoneLit, "None", line, 0, 0);
             attrs.push(Expr::Literal(Literal::new(ValueObj::None, none)));
@@ -4403,7 +4408,7 @@ impl PyCodeGenerator {
             let body = DefBody::new(EQUAL, block, DefId(0));
             self.emit_subclass_init_def(Some(class_name), sig.ident().clone(), subr_sig, body);
         } else {
-            let self_param = VarName::from_str_and_line(Str::ever("self"), line);
+            let self_param = VarName::from_str_and_line(self_name.clone(), line);
             let vi = VarInfo::nd_parameter(
                 constructor.return_t().unwrap().clone(),
                 ident.vi.def_loc.clone(),
@@ -4444,6 +4449,23 @@ impl PyCodeGenerator {
                 sig.t_spec_with_op().cloned(),
                 vec![],
             );
+            // `escape_ident` spells a name by its `VarInfo`, and rescues a bare private
+            // accessor only when it is literally `self`; these loads are of the parameter
+            // built above, so they say so and any name works
+            let self_vi = VarInfo::nd_parameter(
+                constructor.return_t().unwrap().clone(),
+                def_loc.clone(),
+                "?".into(),
+            );
+            let self_acc = || {
+                Expr::Accessor(Accessor::Ident(Identifier::new(
+                    erg_parser::ast::Identifier::private_from_token(Token::symbol_with_line(
+                        &self_name, line,
+                    )),
+                    None,
+                    self_vi.clone(),
+                )))
+            };
             let mut attrs = vec![];
             match new_first_param.map(|pt| pt.typ()) {
                 // namedtupleは仕様上::xなどの名前を使えない
@@ -4460,8 +4482,7 @@ impl PyCodeGenerator {
                         ));
                         let ident = erg_parser::ast::Identifier::public(field.symbol.clone());
                         let expr = obj.attr_expr(Identifier::bare(ident));
-                        let obj =
-                            Expr::Accessor(Accessor::private_with_line(Str::ever("self"), line));
+                        let obj = self_acc();
                         let dot = if field.vis.is_private() {
                             VisModifierSpec::Private
                         } else {
@@ -4480,7 +4501,7 @@ impl PyCodeGenerator {
                 Some(_) => {
                     let expr =
                         Expr::Accessor(Accessor::private_with_line(Str::from(&param_name), line));
-                    let obj = Expr::Accessor(Accessor::private_with_line(Str::ever("self"), line));
+                    let obj = self_acc();
                     let attr = obj.attr(Identifier::private_with_line(Str::ever("base"), line));
                     let redef = ReDef::new(attr, Block::new(vec![expr]));
                     attrs.push(Expr::ReDef(redef));
@@ -4488,7 +4509,7 @@ impl PyCodeGenerator {
                 None => {}
             }
             if let Some(__init__) = __init__ {
-                attrs.extend(__init__.body.block.clone());
+                attrs.extend(__init__.body.block);
             }
             let none = Token::new_fake(TokenKind::NoneLit, "None", line, 0, 0);
             attrs.push(Expr::Literal(Literal::new(ValueObj::None, none)));

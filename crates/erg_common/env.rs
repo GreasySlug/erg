@@ -13,10 +13,15 @@ fn fallback_erg_path() -> PathBuf {
     std::env::home_dir().map_or(PathBuf::from(".erg"), |path| path.join(".erg"))
 }
 
-/// Does this directory hold Erg's library? An unrelated `lib` that happens to sit
-/// beside the executable is not to be mistaken for it.
+/// Does this directory hold Erg's library? A directory *named* `lib/core` is not enough:
+/// an empty one beside the executable used to be taken for Erg's, and every program then
+/// died with `ModuleNotFoundError: _erg_std_prelude`. That file is what compilation
+/// starts from, so its presence is the question actually being asked.
 fn holds_erg_lib(dir: &Path) -> bool {
-    dir.join("lib").join("core").is_dir()
+    dir.join("lib")
+        .join("core")
+        .join("_erg_std_prelude.d.er")
+        .is_file()
 }
 
 /// The directory the running executable carries its library in: next to it (a release
@@ -34,12 +39,14 @@ fn exe_relative_erg_path() -> Option<PathBuf> {
 }
 
 fn _erg_path() -> PathBuf {
-    // `ERG_PATH` is the author's own answer and is taken as given.
-    if let Some(path) = var("ERG_PATH")
-        .ok()
-        .and_then(|path| PathBuf::from(path).canonicalize().ok())
-    {
-        return path;
+    // `ERG_PATH` is the author's own answer and is taken as given. When it does not
+    // resolve, say so: quietly using a different tree turns a typo into an opaque
+    // `ModuleNotFoundError` much later.
+    if let Ok(path) = var("ERG_PATH") {
+        match PathBuf::from(&path).canonicalize() {
+            Ok(path) => return path,
+            Err(_) => eprintln!("{RED}[ERR] ERG_PATH ({path}) not found{RESET}"),
+        }
     }
     // The library that came with this executable is by definition the one that matches
     // it, so it is preferred to `CARGO_ERG_PATH` -- the `.erg` of whatever machine built
@@ -48,9 +55,10 @@ fn _erg_path() -> PathBuf {
     if let Some(path) = exe_relative_erg_path().and_then(|path| path.canonicalize().ok()) {
         return path;
     }
-    if let Ok(path) = PathBuf::from(env!("CARGO_ERG_PATH")).canonicalize()
-        && holds_erg_lib(&path)
-    {
+    // no `holds_erg_lib` here: `CARGO_ERG_PATH` is the build machine's `~/.erg`, which is
+    // exactly what `fallback_erg_path` returns below, so rejecting it changes nothing but
+    // whether the answer went through `canonicalize`
+    if let Ok(path) = PathBuf::from(env!("CARGO_ERG_PATH")).canonicalize() {
         return path;
     }
     let fallback = fallback_erg_path();
@@ -100,26 +108,24 @@ fn _erg_pystd_path() -> PathBuf {
         })
 }
 fn _erg_pkgs_path() -> PathBuf {
-    erg_path()
-        .join("lib")
-        .join("pkgs")
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            // A release archive has no `pkgs` (`erg_compiler/build.rs` makes it in
-            // `~/.erg`), and the answer is still "under this root, empty" -- falling back
-            // to another root would look packages up in a tree that has nothing to do
-            // with the running binary.
-            // eprintln!("{RED}[ERR] ERG_PATH/lib/pkgs not found {RESET}");
-            erg_path().join("lib/pkgs")
-        })
+    if let Ok(path) = erg_path().join("lib").join("pkgs").canonicalize() {
+        return path;
+    }
+    // The one `lib/*` that may live under another root: packages are what the user
+    // installed, not part of what a distribution ships. A release archive has no `pkgs`
+    // at all (`erg_compiler/build.rs` makes it in `~/.erg`), and a binary that found its
+    // library beside itself should still see the packages the user has.
+    let installed = fallback_erg_path().join("lib/pkgs");
+    installed.canonicalize().unwrap_or(installed)
 }
+/// An entry that does not resolve -- a stale `.pth` target, a venv moved after it was
+/// made -- is dropped. It used to become Erg's package directory, which is not a Python
+/// path at all and put the same directory in the list once per bad entry.
 fn _sys_path() -> impl Iterator<Item = PathBuf> {
-    get_sys_path(None).unwrap_or_default().into_iter().map(|p| {
-        p.canonicalize().unwrap_or_else(|_| {
-            // eprintln!("{RED}[ERR] {} not found {RESET}", p.display());
-            fallback_erg_path().join("lib/pkgs")
-        })
-    })
+    get_sys_path(None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.canonicalize().ok())
 }
 fn _python_site_packages() -> impl Iterator<Item = PathBuf> {
     // a project-local venv/conda env takes precedence over the global sys.path
@@ -130,12 +136,7 @@ fn _python_site_packages() -> impl Iterator<Item = PathBuf> {
     paths
         .into_iter()
         .filter(|p| p.ends_with("site-packages"))
-        .map(|p| {
-            p.canonicalize().unwrap_or_else(|_| {
-                // eprintln!("{RED}[ERR] {} not found {RESET}", p.display());
-                fallback_erg_path().join("lib/pkgs")
-            })
-        })
+        .filter_map(|p| p.canonicalize().ok())
 }
 
 pub static ERG_PATH: OnceLock<PathBuf> = OnceLock::new();

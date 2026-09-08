@@ -149,6 +149,14 @@ pub static PYTHON_SYS_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 pub static PYTHON_SITE_PACKAGES: OnceLock<Vec<PathBuf>> = OnceLock::new();
 pub static PYTHON_PATH: OnceLock<Result<String, String>> = OnceLock::new();
 
+/// `~/.erg`: where this user's own files go (REPL history, the ELS log, installed
+/// packages). Not [`erg_path`], which is wherever the running binary found its library --
+/// for a release unpacked into an install prefix that is a directory the user may not be
+/// able to write, and would be shared with everyone else on the machine.
+pub fn erg_user_path() -> PathBuf {
+    fallback_erg_path()
+}
+
 /// == `Path::new("~/.erg")` if ERG_PATH is not set
 pub fn erg_path() -> &'static PathBuf {
     ERG_PATH.get_or_init(|| normalize_path(_erg_path())) // .with(|s| s.clone())

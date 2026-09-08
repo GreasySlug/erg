@@ -139,6 +139,18 @@ C.
 _ = C.new {.x = 7}
 ",
     ),
+    // The names the generated `__init__` makes up step aside for the user's receiver:
+    // `__init__! param__` used to write `def __init__(param__, param__)`.
+    (
+        "init_receiver_shadows_generated",
+        "\
+C = Class {.x = Int}
+C.
+    __init__! param__ =
+        print! param__.x
+_ = C.new {.x = 3}
+",
+    ),
     // A plain `__init__` is written under that very name, so it has to be taken out of
     // the method list: left in, it was stored after the generated one and overrode it.
     (

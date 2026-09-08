@@ -173,7 +173,7 @@ tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
 ./erg --version
 ```
 
-壓縮包中`erg`可執行文件與標準庫(`lib`)並列存放，`erg`正是在那裡查找它。把`erg`放到`PATH`中時請將兩者一起移動（`<prefix>/bin/erg`配`<prefix>/lib`的形式同樣可用），或者把包含`lib`的目錄設置到`ERG_PATH`。
+壓縮包中`erg`可執行文件與標準庫(`lib`)並列存放，`erg`正是在那裡查找它。把`erg`放到`PATH`中時請將兩者一起移動（`<prefix>/bin/erg`配`<prefix>/lib`的形式同樣可用），或者把包含`lib`的目錄設置到`ERG_PATH`。（在此發布之前的版本只讀取`ERG_PATH`，那種情況下必須設置。）
 
 ### 通過Cargo安裝（Rust 包管理器）
 

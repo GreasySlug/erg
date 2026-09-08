@@ -8,7 +8,7 @@ use std::process::Stdio;
 use crate::config::ErgConfig;
 use crate::consts::{EXPERIMENTAL_MODE, PYTHON_MODE};
 use crate::env::{
-    erg_path, erg_pkgs_path, erg_pystd_path, erg_std_path, python_site_packages, python_sys_path,
+    erg_pkgs_path, erg_pystd_path, erg_std_path, python_site_packages, python_sys_path,
 };
 use crate::pathutil::{add_postfix_foreach, remove_postfix};
 use crate::random::random;
@@ -970,7 +970,7 @@ impl Output {
 
 /// Log to `$ERG_PATH/els.log`
 pub fn lsp_log(file: &str, line: u32, msg: &str) {
-    let file_path = erg_path().join("els.log");
+    let file_path = crate::env::erg_user_path().join("els.log");
     let Ok(mut f) = (if file_path.exists() {
         File::options().append(true).open(file_path)
     } else {

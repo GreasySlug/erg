@@ -587,7 +587,7 @@ mod frontend {
                 .with_menu(ReedlineMenu::EngineCompleter(Box::new(menu)))
                 .with_edit_mode(Box::new(Emacs::new(keybindings)));
         }
-        let history_path = crate::env::erg_path().join("repl_history.txt");
+        let history_path = crate::env::erg_user_path().join("repl_history.txt");
         if let Ok(history) = FileBackedHistory::with_file(1000, history_path) {
             editor = editor.with_history(Box::new(history));
         }

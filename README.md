@@ -173,7 +173,7 @@ tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
 ./erg --version
 ```
 
-The archive holds the `erg` executable and the standard library (`lib`) side by side, which is where `erg` looks for it. Move the two together when you put `erg` on your `PATH` (`<prefix>/bin/erg` with `<prefix>/lib` works as well), or set `ERG_PATH` to the directory that holds `lib`.
+The archive holds the `erg` executable and the standard library (`lib`) side by side, which is where `erg` looks for it. Move the two together when you put `erg` on your `PATH` (`<prefix>/bin/erg` with `<prefix>/lib` works as well), or set `ERG_PATH` to the directory that holds `lib`. (Releases before this is published look only at `ERG_PATH`, so set it there.)
 
 ### Installing by cargo (Rust package manager)
 

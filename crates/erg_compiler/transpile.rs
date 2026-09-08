@@ -1662,22 +1662,33 @@ impl PyScriptGenerator {
                 _ => None,
             })
             .unwrap_or_else(|| "self".to_string());
+        // The receiver's name comes from the user, so the names made up here step aside:
+        // `__init__! param__` wrote `def __init__(param__, param__)`, a `SyntaxError`
+        // that made the whole module unloadable.
+        let distinct = |name: &str| {
+            let mut name = name.to_string();
+            while name == self_name {
+                name.push('_');
+            }
+            name
+        };
+        let (param__, args, kwargs) = (distinct("param__"), distinct("args"), distinct("kwargs"));
         let body_level = self.level + 2;
         let mut body = String::new();
         push_indent(out, self.level + 1);
         if is_subclass && first.is_none() {
-            writeln!(out, "def __init__({self_name}, *args, **kwargs):").unwrap();
+            writeln!(out, "def __init__({self_name}, *{args}, **{kwargs}):").unwrap();
             push_indent(&mut body, body_level);
             // the class being defined, not `type(self)`: the latter is the *instance's*
             // class, so a third class down the chain inherits this frame and calls it
             // again forever
             writeln!(
                 body,
-                "super({class_name}, {self_name}).__init__(*args, **kwargs)"
+                "super({class_name}, {self_name}).__init__(*{args}, **{kwargs})"
             )
             .unwrap();
         } else if let Some(param) = first {
-            writeln!(out, "def __init__({self_name}, param__):").unwrap();
+            writeln!(out, "def __init__({self_name}, {param__}):").unwrap();
             match param.typ() {
                 Type::Record(rec) => {
                     for field in rec.keys() {
@@ -1687,12 +1698,12 @@ impl PyScriptGenerator {
                             replace_non_symbolic(&field.symbol)
                         };
                         push_indent(&mut body, body_level);
-                        writeln!(body, "{self_name}.{name} = param__.{name}").unwrap();
+                        writeln!(body, "{self_name}.{name} = {param__}.{name}").unwrap();
                     }
                 }
                 _ => {
                     push_indent(&mut body, body_level);
-                    writeln!(body, "{self_name}.base__ = param__").unwrap();
+                    writeln!(body, "{self_name}.base__ = {param__}").unwrap();
                 }
             }
         } else {

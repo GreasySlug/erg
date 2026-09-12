@@ -9,7 +9,9 @@ import os, shutil, subprocess, sys, re
 from pathlib import Path
 
 MARKER = "<<<erg_transpile_survey>>>"
-WT = Path(sys.argv[1]); OUT = Path(sys.argv[2]); ERG = WT / "target/debug/erg"
+# resolved: every program is run with its own directory as the working directory, so a
+# relative worktree (`.`, as the docs give it) would name no executable from there
+WT = Path(sys.argv[1]).resolve(); OUT = Path(sys.argv[2]).resolve(); ERG = WT / "target/debug/erg"
 # The generated .py has to run under the interpreter `erg` compiled the bytecode
 # with, or the two backends are not being compared. Defaults to the one running
 # this script (inside a venv that is the venv's, which is what erg picks too).

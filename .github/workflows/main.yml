@@ -86,6 +86,18 @@ jobs:
         with:
           command: clippy
           args: --all --all-targets --verbose -- -D warnings
+      # The installers are what a new user runs first, and nothing else here ever
+      # executes them; a typo in one would be found by the people least able to work
+      # around it.
+      - name: check install.sh parses
+        run: sh -n install.sh
+      - name: check install.ps1 parses
+        shell: pwsh
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'install.ps1').Path, [ref]$null, [ref]$errors)
+          if ($errors) { $errors; exit 1 }
 
   publish-nightly:
     runs-on: ubuntu-latest

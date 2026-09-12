@@ -165,9 +165,35 @@ REPLでペースト機能を利用したい場合は`xsel`をインストール�
 
 ## インストール
 
-### ビルド済みバイナリのインストール
+ErgはPythonバイトコードにコンパイルされるため、どの方法でインストールする場合もPython 3.7以上のインタープリタが必要です。
 
-各[リリース](https://github.com/erg-lang/erg/releases)に Linux (x86_64, aarch64, armv7)、macOS (x86_64, aarch64)、Windows (x86_64, i686) 向けのバイナリが添付されています。Rustツールチェーンは不要です。
+### インストーラ(推奨)
+
+LinuxとmacOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/erg-lang/erg/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/erg-lang/erg/main/install.ps1 | iex
+```
+
+最新の[リリース](https://github.com/erg-lang/erg/releases)を`~/.erg`に展開し、`PATH`に追加すべき行を表示します。Rustツールチェーンは不要です。`ERG_INSTALL_DIR`で場所を、`ERG_VERSION`(例: `0.6.53`)でバージョンを指定できます。
+
+### cargo-binstallによるインストール
+
+```sh
+cargo binstall erg
+```
+
+ビルドせずに同じリリースバイナリを取得し、cargoが実行ファイルを置く場所に配置します。実行ファイルが標準ライブラリを内部に持っているので、他に何も配置する必要はありません。
+
+### ビルド済みバイナリを手動でインストール
+
+各[リリース](https://github.com/erg-lang/erg/releases)に Linux (x86_64, aarch64, armv7)、macOS (x86_64, aarch64)、Windows (x86_64, i686) 向けのバイナリが添付されています。
 
 ```sh
 curl -LO https://github.com/erg-lang/erg/releases/latest/download/erg-x86_64-unknown-linux-gnu.tar.gz
@@ -175,7 +201,7 @@ tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
 ./erg --version
 ```
 
-アーカイブには`erg`実行ファイルと標準ライブラリ(`lib`)が並んで入っており、`erg`はそこを見ます。`PATH`の通った場所に置くときは2つを一緒に移動するか(`<prefix>/bin/erg`と`<prefix>/lib`の形でも動きます)、`lib`を含むディレクトリを`ERG_PATH`に指定してください。(これが公開される前のリリースは`ERG_PATH`しか見ないので、その場合は指定が必要です。)
+アーカイブには`erg`実行ファイルと標準ライブラリ(`lib`)が並んで入っています。`erg`はライブラリを次の順で探します: `ERG_PATH`、実行ファイルの隣か1つ上(`<prefix>/bin/erg`と`<prefix>/lib`の形でも動きます)、最後に実行ファイル自身が持つコピー(`~/.erg/dist`に展開されます)。つまり実行ファイル単体で動きます。`lib`を一緒に移動するのは、ライブラリを書き換えたいときだけで構いません。(この節が書かれる前のリリースは`ERG_PATH`しか見ないので、その場合は指定が必要です。)
 
 ### cargo(Rustパッケージマネージャ)によるインストール
 

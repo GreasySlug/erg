@@ -163,9 +163,35 @@ A [Python3 (3.7~3.14)](https://www.python.org/) interpreter is required. If it i
 
 ## Installation
 
-### Installing a prebuilt binary
+Erg compiles to Python bytecode, so a Python 3.7+ interpreter has to be on the machine however you install Erg.
 
-Every [release](https://github.com/erg-lang/erg/releases) carries a binary for Linux (x86_64, aarch64, armv7), macOS (x86_64, aarch64) and Windows (x86_64, i686). No Rust toolchain is needed.
+### Installer (recommended)
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/erg-lang/erg/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/erg-lang/erg/main/install.ps1 | iex
+```
+
+This downloads the latest [release](https://github.com/erg-lang/erg/releases) into `~/.erg` and prints the line to add to your `PATH`. No Rust toolchain is needed. Set `ERG_INSTALL_DIR` to install elsewhere and `ERG_VERSION` (e.g. `0.6.53`) to pick a version.
+
+### Installing by cargo-binstall
+
+```sh
+cargo binstall erg
+```
+
+This fetches the same release binary instead of building it, and puts it wherever cargo installs binaries. The executable carries the standard library inside it, so nothing else has to be placed anywhere.
+
+### Installing a prebuilt binary by hand
+
+Every [release](https://github.com/erg-lang/erg/releases) carries a binary for Linux (x86_64, aarch64, armv7), macOS (x86_64, aarch64) and Windows (x86_64, i686).
 
 ```sh
 curl -LO https://github.com/erg-lang/erg/releases/latest/download/erg-x86_64-unknown-linux-gnu.tar.gz
@@ -173,7 +199,7 @@ tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
 ./erg --version
 ```
 
-The archive holds the `erg` executable and the standard library (`lib`) side by side, which is where `erg` looks for it. Move the two together when you put `erg` on your `PATH` (`<prefix>/bin/erg` with `<prefix>/lib` works as well), or set `ERG_PATH` to the directory that holds `lib`. (Releases before this is published look only at `ERG_PATH`, so set it there.)
+The archive holds the `erg` executable and the standard library (`lib`) side by side. `erg` looks for the library in three places, in this order: `ERG_PATH`, beside the executable or one level up (so `<prefix>/bin/erg` with `<prefix>/lib` works too), and finally the copy built into the executable itself, which it unpacks under `~/.erg/dist`. So the executable alone is enough; move `lib` along with it only if you want to edit the library. (A release published before this section was written looks only at `ERG_PATH`, so set it there.)
 
 ### Installing by cargo (Rust package manager)
 

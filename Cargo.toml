@@ -11,6 +11,22 @@ edition.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+# `cargo binstall erg` fetches the archive that .github/workflows/release.yml uploads
+# (taiki-e/upload-rust-binary-action: `erg-<target>.tar.gz`, `.zip` on Windows, contents at
+# the archive root) instead of building from source. It installs the executable and nothing
+# else -- which is why the executable carries its own copy of the standard library; see
+# `build.rs` and `erg_common::env::EmbeddedLib`.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.{ archive-format }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.i686-pc-windows-msvc]
+pkg-fmt = "zip"
+
 # These are checked by main.yml#publish-nightly
 [workspace]
 members = [

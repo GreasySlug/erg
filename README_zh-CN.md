@@ -163,9 +163,35 @@
 
 ## 安装
 
-### 安装预编译的二进制文件
+Erg 会编译成 Python 字节码，因此无论用哪种方式安装，机器上都需要 Python 3.7 以上的解释器。
 
-每个[发布版本](https://github.com/erg-lang/erg/releases)都附带 Linux (x86_64, aarch64, armv7)、macOS (x86_64, aarch64) 和 Windows (x86_64, i686) 的二进制文件。不需要 Rust 工具链。
+### 安装脚本（推荐）
+
+Linux 和 macOS：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/erg-lang/erg/main/install.sh | sh
+```
+
+Windows (PowerShell)：
+
+```powershell
+irm https://raw.githubusercontent.com/erg-lang/erg/main/install.ps1 | iex
+```
+
+它会把最新的[发布版本](https://github.com/erg-lang/erg/releases)安装到`~/.erg`，并打印需要加入`PATH`的那一行。不需要 Rust 工具链。可用`ERG_INSTALL_DIR`指定安装位置，用`ERG_VERSION`（例如`0.6.53`）指定版本。
+
+### 通过cargo-binstall安装
+
+```sh
+cargo binstall erg
+```
+
+它不编译，而是直接获取同一个发布二进制文件，并放到 cargo 安装可执行文件的位置。可执行文件自身带有标准库，因此无需再放置任何东西。
+
+### 手动安装预编译的二进制文件
+
+每个[发布版本](https://github.com/erg-lang/erg/releases)都附带 Linux (x86_64, aarch64, armv7)、macOS (x86_64, aarch64) 和 Windows (x86_64, i686) 的二进制文件。
 
 ```sh
 curl -LO https://github.com/erg-lang/erg/releases/latest/download/erg-x86_64-unknown-linux-gnu.tar.gz
@@ -173,7 +199,7 @@ tar xzf erg-x86_64-unknown-linux-gnu.tar.gz
 ./erg --version
 ```
 
-压缩包中`erg`可执行文件与标准库(`lib`)并列存放，`erg`正是在那里查找它。把`erg`放到`PATH`中时请将两者一起移动（`<prefix>/bin/erg`配`<prefix>/lib`的形式同样可用），或者把包含`lib`的目录设置到`ERG_PATH`。（在此发布之前的版本只读取`ERG_PATH`，那种情况下必须设置。）
+压缩包中`erg`可执行文件与标准库(`lib`)并列存放。`erg`按以下顺序查找标准库：`ERG_PATH`、可执行文件旁边或其上一级（`<prefix>/bin/erg`配`<prefix>/lib`的形式同样可用），最后是可执行文件自身携带的副本（会展开到`~/.erg/dist`）。所以只有可执行文件也能运行；只有在想修改标准库时才需要把`lib`一起移动。（在本节写成之前的版本只读取`ERG_PATH`，那种情况下必须设置。）
 
 ### 通过Cargo安装（Rust 包管理器）
 

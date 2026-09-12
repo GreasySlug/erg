@@ -3,6 +3,7 @@ extern crate erg_compiler;
 extern crate erg_parser;
 
 use erg_common::config::{ErgConfig, ErgMode::*};
+use erg_common::env::EmbeddedLib;
 use erg_common::spawn::exec_new_thread;
 use erg_common::traits::{ExitStatus, Runnable};
 
@@ -66,5 +67,10 @@ fn run() {
 }
 
 fn main() {
+    // before anything resolves a path, and so before anything is compiled
+    erg_common::env::set_embedded_lib(EmbeddedLib {
+        id: erg::embedded_lib::ID,
+        files: erg::embedded_lib::FILES,
+    });
     exec_new_thread(run, "erg");
 }

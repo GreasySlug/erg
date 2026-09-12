@@ -1,5 +1,6 @@
 use std::env::var;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::normalize_path;
@@ -38,6 +39,104 @@ fn exe_relative_erg_path() -> Option<PathBuf> {
     None
 }
 
+/// The standard library built into the running executable.
+///
+/// A release archive holds `erg` and `lib/` side by side, but only the executable
+/// survives being copied onto `PATH` -- which is what `cargo binstall`, a package
+/// manager, and a person with one file to move all do. So the executable carries its own
+/// copy. It is registered by the binary's `main` before anything is compiled; a program
+/// that embeds the compiler registers nothing and resolution goes on as it did.
+pub struct EmbeddedLib {
+    /// Identifies this copy of the library by its content.
+    pub id: &'static str,
+    /// Every file, by its path relative to the library's root (`core/...`, `pystd/...`).
+    pub files: &'static [(&'static str, &'static [u8])],
+}
+
+static EMBEDDED_LIB: OnceLock<EmbeddedLib> = OnceLock::new();
+
+/// Hand the library this executable carries to the path resolver. Only the first call
+/// counts, and it must come before anything is compiled.
+pub fn set_embedded_lib(lib: EmbeddedLib) {
+    let _ = EMBEDDED_LIB.set(lib);
+}
+
+fn unpack_embedded_lib(lib: &EmbeddedLib, dest: &Path) -> std::io::Result<()> {
+    for (rel, content) in lib.files {
+        // The paths are this build's own, so this rejects nothing in practice; it is here
+        // because a file written outside `dest` would be a silent disaster and the check
+        // costs nothing.
+        if Path::new(rel)
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            continue;
+        }
+        let path = dest.join("lib").join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, content)?;
+    }
+    Ok(())
+}
+
+/// The embedded library, unpacked where the compiler can read it: `~/.erg/dist/<id>`,
+/// which then holds `lib/` like any other Erg root.
+///
+/// `<id>` is the content of the copy, not the version. A version does not change while
+/// the library is being worked on, so a copy unpacked before an edit would go on being
+/// used after it; by content, an edited library simply unpacks as a new directory. Two
+/// installed versions do not collide either.
+fn embedded_erg_path() -> Option<PathBuf> {
+    let lib = EMBEDDED_LIB.get()?;
+    if lib.files.is_empty() {
+        return None;
+    }
+    let dist = erg_user_path().join("dist");
+    let root = dist.join(lib.id);
+    if !holds_erg_lib(&root) {
+        // Unpacked beside the destination and moved into place in one step: a copy left
+        // half-written by an interrupted run -- or being written by another process right
+        // now -- must not be picked up as though it were complete.
+        let tmp = dist.join(format!(".tmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        if let Err(err) = unpack_embedded_lib(lib, &tmp) {
+            eprintln!(
+                "{RED}[ERR] failed to unpack the standard library into {}: {err}{RESET}",
+                tmp.display()
+            );
+        } else if fs::rename(&tmp, &root).is_err() && !holds_erg_lib(&root) {
+            eprintln!(
+                "{RED}[ERR] failed to move the standard library into {}{RESET}",
+                root.display()
+            );
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    holds_erg_lib(&root).then(|| root.canonicalize().unwrap_or(root))
+}
+
+/// Nothing held a library. Say what was looked for: the failure otherwise surfaces much
+/// later as `ModuleNotFoundError: _erg_std_prelude`, which names neither the missing
+/// installation nor the way to supply one.
+fn report_missing_lib() {
+    eprintln!("{RED}[ERR] Erg's standard library was not found.{RESET}");
+    eprintln!("  Looked for a directory holding `lib/core/_erg_std_prelude.d.er`:");
+    match var("ERG_PATH") {
+        Ok(path) => eprintln!("    - $ERG_PATH ({path})"),
+        Err(_) => eprintln!("    - $ERG_PATH (not set)"),
+    }
+    match std::env::current_exe() {
+        Ok(exe) => eprintln!("    - beside {}, and one level up", exe.display()),
+        Err(_) => eprintln!("    - beside the executable, and one level up"),
+    }
+    eprintln!("    - {}", fallback_erg_path().display());
+    eprintln!("  Unpack a release archive and keep `erg` and `lib` together, run the");
+    eprintln!("  installer, or point ERG_PATH at the directory that contains `lib`:");
+    eprintln!("    https://github.com/erg-lang/erg#installation");
+}
+
 fn _erg_path() -> PathBuf {
     // `ERG_PATH` is the author's own answer and is taken as given. When it does not
     // resolve, say so: quietly using a different tree turns a typo into an opaque
@@ -55,6 +154,13 @@ fn _erg_path() -> PathBuf {
     if let Some(path) = exe_relative_erg_path().and_then(|path| path.canonicalize().ok()) {
         return path;
     }
+    // Before `CARGO_ERG_PATH` and `~/.erg`, which are whatever some earlier install left
+    // there: a `~/.erg` written by last year's `cargo install` is a library of another
+    // version, and taking it over the one this executable was built with is how a
+    // correctly downloaded binary ends up failing in ways that point nowhere.
+    if let Some(path) = embedded_erg_path() {
+        return path;
+    }
     // no `holds_erg_lib` here: `CARGO_ERG_PATH` is the build machine's `~/.erg`, which is
     // exactly what `fallback_erg_path` returns below, so rejecting it changes nothing but
     // whether the answer went through `canonicalize`
@@ -62,50 +168,36 @@ fn _erg_path() -> PathBuf {
         return path;
     }
     let fallback = fallback_erg_path();
-    if !fallback.exists() {
-        eprintln!("{RED}[ERR] ERG_PATH not found{RESET}");
+    if !holds_erg_lib(&fallback) {
+        report_missing_lib();
     }
     fallback
 }
+/// One of the library's directories, under whichever root [`erg_path`] settled on.
+fn erg_lib_subdir(name: &str) -> PathBuf {
+    let path = erg_path().join("lib").join(name);
+    path.canonicalize().unwrap_or_else(|_| {
+        // Only worth saying when the root does hold a library and this one directory is
+        // missing from it. When no root was found at all, `report_missing_lib` has said so
+        // in full already, and repeating it once per directory buries that message under
+        // four lines naming `ERG_PATH`, which in that case is usually not even set.
+        if holds_erg_lib(erg_path()) {
+            eprintln!("{RED}[ERR] {} not found{RESET}", path.display());
+        }
+        path
+    })
+}
 fn _erg_std_path() -> PathBuf {
-    erg_path()
-        .join("lib")
-        .join("std")
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            eprintln!("{RED}[ERR] ERG_PATH/lib/std not found{RESET}");
-            erg_path().join("lib/std")
-        })
+    erg_lib_subdir("std")
 }
 fn _erg_core_path() -> PathBuf {
-    erg_path()
-        .join("lib")
-        .join("core")
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            eprintln!("{RED}[ERR] ERG_PATH/lib/core not found{RESET}");
-            erg_path().join("lib/core")
-        })
+    erg_lib_subdir("core")
 }
 fn _erg_core_decl_path() -> PathBuf {
-    erg_path()
-        .join("lib")
-        .join("core.d")
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            eprintln!("{RED}[ERR] ERG_PATH/lib/core.d not found {RESET}");
-            erg_path().join("lib/core.d")
-        })
+    erg_lib_subdir("core.d")
 }
 fn _erg_pystd_path() -> PathBuf {
-    erg_path()
-        .join("lib")
-        .join("pystd")
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            eprintln!("{RED}[ERR] ERG_PATH/lib/pystd not found {RESET}");
-            erg_path().join("lib/pystd")
-        })
+    erg_lib_subdir("pystd")
 }
 fn _erg_pkgs_path() -> PathBuf {
     if let Ok(path) = erg_path().join("lib").join("pkgs").canonicalize() {

@@ -261,6 +261,73 @@ nix build
   * `features full`
 * 参见[这里](https://github.com/erg-lang/erg/blob/main/doc/zh_CN/dev_guide/build_features.md)了解更多标志。
 
+## 使用方法
+
+运行文件时，它会先被编译为Python字节码，然后执行：
+
+```sh
+erg examples/helloworld.er   # 编译并运行
+erg -c "print! 1 + 1"        # 运行单行代码
+erg                          # 启动REPL
+```
+
+输出是普通的`.pyc`文件，因此`python examples/helloworld.pyc`可以在没有Erg的机器上运行同一个程序。
+
+编译器的每个阶段也都是子命令：
+
+| 命令 | 作用 |
+| ---- | ---- |
+| `erg run <file>` | 编译并运行。这是默认模式，名称可以省略 |
+| `erg check <file>` | 做类型、副作用和所有权检查，不生成`.pyc` |
+| `erg compile <file>` | 生成`<file>.pyc`后结束 |
+| `erg transpile <file>` | 生成Python脚本而非字节码（尚未覆盖全部特性） |
+| `erg lint <file>` | 报告未使用的变量等问题 |
+| `erg fmt <file>` | 就地格式化；`--stdout`和`--check`不会改写文件 |
+| `erg read <file>.pyc` | 反汇编字节码 |
+| `erg server` | 启动语言服务器（需要`--features els`） |
+| `erg pack` | 运行包管理器（需要安装[poise](https://github.com/erg-lang/poise)） |
+| `erg lex` / `parse` / `desugar` / `typecheck` | 输出某一中间结果，用于调试编译器 |
+
+`erg`默认面向构建时检测到的解释器。若要面向另一个解释器，请用`--py-command`指定，
+生成的字节码就会面向该解释器的版本：
+
+```sh
+erg --py-command python3.12 examples/helloworld.er
+```
+
+选项要写在文件路径之前，路径之后的内容会作为参数传给程序。
+全部选项见[doc/EN/command_options.md](./doc/EN/command_options.md)。
+
+## 编辑器支持
+
+Erg语言服务器ELS就在本仓库中，启用`els`特性后会内置到`erg`里，所有发布的二进制文件都已启用：
+
+```sh
+cargo install erg --features els   # 仅自行构建时需要
+erg server                         # 编辑器启动的命令，通过标准输入输出使用LSP
+```
+
+它支持补全、诊断、悬停、跳转到定义、查找引用、重命名、内嵌提示、代码操作、调用层次和格式化。
+完整列表见[crates/els/README.md](./crates/els/README.md)。
+
+在VS Code中，[vscode-erg](https://github.com/erg-lang/vscode-erg)提供语法高亮并自动启动服务器。
+其他LSP客户端也可以通过运行`erg server`来使用。
+
+## 文档
+
+| 位置 | 内容 |
+| ---- | ---- |
+| [Erg Book](https://erg-lang.org/the-erg-book/zh_CN/) | 从基础开始介绍这门语言（[源文件](./doc/zh_CN/syntax/00_basic.md)） |
+| [API参考](./doc/zh_CN/API/index.md) | 内置类型与标准库 |
+| [从Python迁移](./doc/zh_CN/migration_from_py.md) | 哪些变了，哪些没变 |
+| [命令行选项](./doc/EN/command_options.md) | 全部子命令与标志 |
+| [工具](./doc/zh_CN/tools/index.md) | REPL、格式化工具、包管理器、测试 |
+| [FAQ](./doc/zh_CN/faq_general.md) | 综合、[语法](./doc/zh_CN/faq_syntax.md)与[技术](./doc/zh_CN/faq_technical.md)问题 |
+| [开发者指南](./doc/zh_CN/dev_guide/README.md) | 编译器内部结构与开发方式 |
+| [在线试用](https://erg-lang.org/web-ide/) | 无需安装，在浏览器中运行Erg |
+
+[examples/](./examples)中每个特性都有一个简短的示例程序，实现进度见[TODO.md](./TODO.md)。
+
 ## 贡献
 
 贡献永远受到欢迎

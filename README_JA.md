@@ -265,6 +265,76 @@ cargo install erg --features traditional_chinese
   * `--features full`
 * その他のフラグ・エイリアスは[こちら](https://github.com/erg-lang/erg/blob/main/.cargo/config.toml)をご覧ください。
 
+## 使い方
+
+ファイルを実行すると、Pythonバイトコードにコンパイルされてから実行されます。
+
+```sh
+erg examples/helloworld.er   # コンパイルして実行
+erg -c "print! 1 + 1"        # ワンライナーを実行
+erg                          # REPLを起動
+```
+
+出力は通常の`.pyc`なので、`python examples/helloworld.pyc`とすれば、Ergの無い環境でも同じ
+プログラムが動きます。
+
+コンパイラの各段階はサブコマンドとしても使えます。
+
+| コマンド | 内容 |
+| -------- | ---- |
+| `erg run <file>` | コンパイルして実行。デフォルトなので名前は省略可 |
+| `erg check <file>` | 型・副作用・所有権の検査を行う。`.pyc`は出力しない |
+| `erg compile <file>` | `<file>.pyc`を出力して終了 |
+| `erg transpile <file>` | バイトコードの代わりにPythonスクリプトを出力（未対応の機能あり） |
+| `erg lint <file>` | 未使用変数などを報告 |
+| `erg fmt <file>` | その場で整形。`--stdout`と`--check`はファイルを書き換えない |
+| `erg read <file>.pyc` | バイトコードを逆アセンブル |
+| `erg server` | 言語サーバーを起動（`--features els`が必要） |
+| `erg pack` | パッケージマネージャを実行（[poise](https://github.com/erg-lang/poise)のインストールが必要） |
+| `erg lex` / `parse` / `desugar` / `typecheck` | 中間結果を表示（コンパイラのデバッグ用） |
+
+`erg`はビルド時に検出したインタプリタを対象にします。別のものを対象にするには`--py-command`で
+指定します。バイトコードはそのインタプリタのバージョン向けに出力されます。
+
+```sh
+erg --py-command python3.12 examples/helloworld.er
+```
+
+オプションはファイルパスより前に置きます。パス以降はプログラムへの引数として渡されます。
+すべてのオプションは[doc/JA/command_options.md](./doc/JA/command_options.md)にあります。
+
+## エディタサポート
+
+Erg言語サーバーELSはこのリポジトリに含まれており、`els`フィーチャを有効にすると`erg`に
+組み込まれます。配布されているバイナリはすべて有効な状態でビルドされています。
+
+```sh
+cargo install erg --features els   # 自分でビルドする場合のみ必要
+erg server                         # エディタが起動するコマンド。標準入出力でLSPを話す
+```
+
+補完、診断、ホバー、定義ジャンプ、参照検索、リネーム、インレイヒント、コードアクション、
+呼び出し階層、フォーマットに対応しています。全機能は[crates/els/README.md](./crates/els/README.md)にあります。
+
+VS Codeでは[vscode-erg](https://github.com/erg-lang/vscode-erg)がシンタックスハイライトを
+追加し、サーバーの起動も行います。他のLSPクライアントでも`erg server`を実行すれば使えます。
+
+## ドキュメント
+
+| 場所 | 内容 |
+| ---- | ---- |
+| [Erg Book](https://erg-lang.org/the-erg-book/JA/) | 言語の解説（[ソース](./doc/JA/syntax/00_basic.md)） |
+| [APIリファレンス](./doc/JA/API/index.md) | 組み込み型と標準ライブラリ |
+| [Pythonからの移行](./doc/JA/migration_from_py.md) | 何が変わり、何が変わらないか |
+| [コマンドラインオプション](./doc/JA/command_options.md) | 全サブコマンドとフラグ |
+| [ツール](./doc/JA/tools/index.md) | REPL、フォーマッタ、パッケージマネージャ、テスト |
+| [FAQ](./doc/JA/faq_general.md) | 一般、[文法](./doc/JA/faq_syntax.md)、[技術](./doc/JA/faq_technical.md) |
+| [開発者ガイド](./doc/JA/dev_guide/README.md) | コンパイラの内部構造と開発方法 |
+| [プレイグラウンド](https://erg-lang.org/web-ide/) | インストール不要、ブラウザでErgを試す |
+
+機能ごとの短いプログラムが[examples/](./examples)にあり、実装状況は[TODO.md](./TODO.md)で
+追えます。
+
 ## コントリビューション
 
 コントリビューション(プロジェクトへの貢献、協力)はいつでも歓迎しています！始めたい方は[こちら](https://github.com/erg-lang/erg/blob/main/doc/CONTRIBUTING/CONTRIBUTING_JA.md)をお読みください。

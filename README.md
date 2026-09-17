@@ -263,6 +263,78 @@ Other flags:
   * `--features full`
 * See [here](https://github.com/erg-lang/erg/blob/main/doc/EN/dev_guide/build_features.md) for more flags.
 
+## Usage
+
+Running a file compiles it to Python bytecode and executes it:
+
+```sh
+erg examples/helloworld.er   # compile and run
+erg -c "print! 1 + 1"        # run a one-liner
+erg                          # start the REPL
+```
+
+The result is an ordinary `.pyc`, so `python examples/helloworld.pyc` runs the same
+program on a machine that has no Erg.
+
+Each stage of the compiler is also a subcommand:
+
+| Command | What it does |
+| ------- | ------------ |
+| `erg run <file>` | Compile and run. This is the default, so the name can be left out |
+| `erg check <file>` | Type, side-effect and ownership checks; no `.pyc` is written |
+| `erg compile <file>` | Write `<file>.pyc` and stop |
+| `erg transpile <file>` | Write a Python script instead of bytecode (not every feature is covered yet) |
+| `erg lint <file>` | Report unused variables and similar problems |
+| `erg fmt <file>` | Reformat in place; `--stdout` and `--check` leave the file alone |
+| `erg read <file>.pyc` | Disassemble bytecode |
+| `erg server` | Start the language server (needs `--features els`) |
+| `erg pack` | Run the package manager ([poise](https://github.com/erg-lang/poise) has to be installed) |
+| `erg lex` / `parse` / `desugar` / `typecheck` | Dump one intermediate result, for debugging the compiler |
+
+`erg` targets the interpreter it was built against. To target another one, name it with
+`--py-command`, and the bytecode is written for that interpreter's version:
+
+```sh
+erg --py-command python3.12 examples/helloworld.er
+```
+
+Options go before the file path; anything after it is passed to the program.
+[doc/EN/command_options.md](./doc/EN/command_options.md) lists every one of them.
+
+## Editor support
+
+ELS, the Erg language server, lives in this repository and is built into `erg` when the
+`els` feature is on, which is the case for every released binary:
+
+```sh
+cargo install erg --features els   # only needed if you build it yourself
+erg server                         # what an editor launches; speaks LSP over stdin/stdout
+```
+
+It answers completion, diagnostics, hover, go-to-definition, find references, rename,
+inlay hints, code actions, call hierarchy and formatting.
+[crates/els/README.md](./crates/els/README.md) has the full list.
+
+For VS Code, [vscode-erg](https://github.com/erg-lang/vscode-erg) adds syntax
+highlighting and starts the server for you. Any other LSP client works too, by running
+`erg server`.
+
+## Documentation
+
+| Where | What |
+| ----- | ---- |
+| [The Erg Book](https://erg-lang.org/the-erg-book/) | The language, from the basics ([source](./doc/EN/syntax/00_basic.md)) |
+| [API reference](./doc/EN/API/index.md) | Built-in and standard library types |
+| [Migrating from Python](./doc/EN/migration_from_py.md) | What changes, and what does not |
+| [Command line options](./doc/EN/command_options.md) | Every subcommand and flag |
+| [Tools](./doc/EN/tools/index.md) | REPL, formatter, package manager, tests |
+| [FAQ](./doc/EN/faq_general.md) | General, [syntax](./doc/EN/faq_syntax.md) and [technical](./doc/EN/faq_technical.md) questions |
+| [Developer guide](./doc/EN/dev_guide/README.md) | The compiler's internals and how to work on them |
+| [Playground](https://erg-lang.org/web-ide/) | Run Erg in a browser, nothing to install |
+
+[examples/](./examples) holds a short program per feature, and
+[TODO.md](./TODO.md) tracks what is implemented.
+
 ## Contribution
 
 Contributions are always welcome!

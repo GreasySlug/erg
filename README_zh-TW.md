@@ -261,6 +261,73 @@ nix build
   * `features full`
 * 參見[這裏](https://github.com/erg-lang/erg/blob/main/doc/zh_TW/dev_guide/build_features.md)了解更多標誌。
 
+## 使用方法
+
+執行檔案時，它會先被編譯為Python位元組碼，然後執行：
+
+```sh
+erg examples/helloworld.er   # 編譯並執行
+erg -c "print! 1 + 1"        # 執行單行程式碼
+erg                          # 啟動REPL
+```
+
+輸出是普通的`.pyc`檔案，因此`python examples/helloworld.pyc`可以在沒有Erg的機器上執行同一個程式。
+
+編譯器的每個階段也都是子命令：
+
+| 命令 | 作用 |
+| ---- | ---- |
+| `erg run <file>` | 編譯並執行。這是預設模式，名稱可以省略 |
+| `erg check <file>` | 做型別、副作用與所有權檢查，不產生`.pyc` |
+| `erg compile <file>` | 產生`<file>.pyc`後結束 |
+| `erg transpile <file>` | 產生Python腳本而非位元組碼（尚未涵蓋全部功能） |
+| `erg lint <file>` | 回報未使用的變數等問題 |
+| `erg fmt <file>` | 就地格式化；`--stdout`與`--check`不會改寫檔案 |
+| `erg read <file>.pyc` | 反組譯位元組碼 |
+| `erg server` | 啟動語言伺服器（需要`--features els`） |
+| `erg pack` | 執行套件管理器（需要安裝[poise](https://github.com/erg-lang/poise)） |
+| `erg lex` / `parse` / `desugar` / `typecheck` | 輸出某一中間結果，用於除錯編譯器 |
+
+`erg`預設針對建置時偵測到的直譯器。若要針對另一個直譯器，請用`--py-command`指定，
+產生的位元組碼就會針對該直譯器的版本：
+
+```sh
+erg --py-command python3.12 examples/helloworld.er
+```
+
+選項要寫在檔案路徑之前，路徑之後的內容會作為參數傳給程式。
+全部選項見[doc/EN/command_options.md](./doc/EN/command_options.md)。
+
+## 編輯器支援
+
+Erg語言伺服器ELS就在本儲存庫中，啟用`els`功能後會內建到`erg`裡，所有發布的二進位檔都已啟用：
+
+```sh
+cargo install erg --features els   # 僅自行建置時需要
+erg server                         # 編輯器啟動的命令，透過標準輸入輸出使用LSP
+```
+
+它支援補全、診斷、懸停、跳到定義、尋找參考、重新命名、內嵌提示、程式碼操作、呼叫階層與格式化。
+完整清單見[crates/els/README.md](./crates/els/README.md)。
+
+在VS Code中，[vscode-erg](https://github.com/erg-lang/vscode-erg)提供語法高亮並自動啟動伺服器。
+其他LSP用戶端也可以透過執行`erg server`來使用。
+
+## 文件
+
+| 位置 | 內容 |
+| ---- | ---- |
+| [Erg Book](https://erg-lang.org/the-erg-book/zh_TW/) | 從基礎開始介紹這門語言（[原始檔](./doc/zh_TW/syntax/00_basic.md)） |
+| [API參考](./doc/zh_TW/API/index.md) | 內建型別與標準函式庫 |
+| [從Python遷移](./doc/zh_TW/migration_from_py.md) | 哪些變了，哪些沒變 |
+| [命令列選項](./doc/EN/command_options.md) | 全部子命令與旗標 |
+| [工具](./doc/zh_TW/tools/index.md) | REPL、格式化工具、套件管理器、測試 |
+| [FAQ](./doc/zh_TW/faq_general.md) | 綜合、[語法](./doc/zh_TW/faq_syntax.md)與[技術](./doc/zh_TW/faq_technical.md)問題 |
+| [開發者指南](./doc/zh_TW/dev_guide/README.md) | 編譯器內部結構與開發方式 |
+| [線上試用](https://erg-lang.org/web-ide/) | 無需安裝，在瀏覽器中執行Erg |
+
+[examples/](./examples)中每個功能都有一個簡短的範例程式，實作進度見[TODO.md](./TODO.md)。
+
 ## 貢獻
 
 貢獻永遠受到歡迎

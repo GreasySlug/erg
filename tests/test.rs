@@ -543,6 +543,11 @@ fn exec_mut_cast() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_cast_var() -> Result<(), ()> {
+    expect_success("tests/should_ok/cast_var.er", 0)
+}
+
+#[test]
 fn exec_recursive_multi_arm() -> Result<(), ()> {
     expect_success("tests/should_ok/recursive_multi_arm.er", 0)
 }

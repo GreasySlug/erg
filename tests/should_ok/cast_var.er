@@ -1,0 +1,5 @@
+# `n as Int` mentions `n`: its definition is not eliminated as unused
+n = 1
+m = n as Int
+assert m == 1
+print! m

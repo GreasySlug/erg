@@ -4459,6 +4459,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     similar_info,
                 )
             })?;
+        // the declaration mentions the variable, and as an expression
+        // (`m = n as Int`) it loads it: without this, `n` was "not used" and its
+        // definition was eliminated, a NameError at run time
+        self.inc_ref(ident.inspect(), &ident_vi, &ident.name);
         match kind {
             AscriptionKind::TypeOf | AscriptionKind::AsCast => {
                 self.module.context.sub_unify(

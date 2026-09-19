@@ -9,7 +9,8 @@ assert xs == [1, 2, 3]
 n as Int! = !1
 n.update! x -> x - 5
 assert n == -4
-m = (!1) as Int!
+n2 = !1
+m = n2 as Int!
 m.update! x -> x - 5
 assert m == -4
 print! d, xs, n, m

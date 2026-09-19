@@ -210,6 +210,41 @@ pub(crate) fn expect_error_location_and_msg(
     }
 }
 
+/// The compilation fails with exactly `hints.len()` errors, and the `i`th error
+/// carries the `i`th hint (`None`: no hint). Styles are stripped before comparing.
+pub(crate) fn expect_error_hints(
+    file_path: &'static str,
+    hints: Vec<Option<&str>>,
+) -> Result<(), ()> {
+    match exec_compiler(file_path) {
+        Ok(_) => {
+            println!("err[{file_path}]: compilation should fail, but end with 0");
+            Err(())
+        }
+        Err(errs) => {
+            if errs.len() != hints.len() {
+                println!(
+                    "err[{file_path}]: {} errors expected, but got {}:\n{errs}",
+                    hints.len(),
+                    errs.len()
+                );
+                return Err(());
+            }
+            for (err, hint) in errs.into_iter().zip(hints) {
+                let found = err.core.get_hint().map(remove_style);
+                if found.as_deref() != hint {
+                    println!(
+                        "err[{file_path}]: the hint of the error at {} should be {hint:?}, but got {found:?}",
+                        err.core.loc
+                    );
+                    return Err(());
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 fn set_cfg(mut cfg: ErgConfig) -> ErgConfig {
     // NOTE: don't set `cfg.py_command` here: the magic number/target version below are
     // detected at build time via `which_python` (which prefers e.g. `.venv`), so the

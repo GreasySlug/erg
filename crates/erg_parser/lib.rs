@@ -11,6 +11,7 @@ pub mod desugar;
 pub mod error;
 pub mod lex;
 pub mod parse;
+pub mod show;
 pub mod token;
 pub mod typespec;
 pub mod visitor;

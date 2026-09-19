@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::mem;
 
 use erg_common::config::ErgConfig;
-use erg_common::error::Location;
+use erg_common::error::{Location, did_you_mean};
 use erg_common::io::{Input, InputKind};
 use erg_common::set::Set as HashSet;
 use erg_common::str::Str;
@@ -23,6 +23,7 @@ use crate::error::{
     ParserRunnerErrors,
 };
 use crate::lex::Lexer;
+use crate::show::SourceDisplay;
 use crate::token::{Token, TokenCategory, TokenKind, TokenStream};
 
 use TokenCategory as TC;
@@ -816,6 +817,32 @@ impl Parser {
         ParseError::invalid_chunk_error(Self::errno(), loc)
     }
 
+    /// The hint for `x: {x = Int}!`, a `!` after the closing brace or bracket of
+    /// the type of an ascription (the cursor is on the `!`). A type in braces or
+    /// brackets has no mutable version of its own: the element type does
+    /// (`{x = Int!}`, `{I: Int! | ...}`, `[Int!; 3]`), and that is what is suggested.
+    fn mutable_type_hint(expr: &Expr) -> Option<String> {
+        let Expr::TypeAscription(tasc) = expr else {
+            return None;
+        };
+        let suggestion = match &tasc.t_spec.t_spec {
+            TypeSpec::Record(rec) => {
+                let (name, ty) = rec.attrs.first()?;
+                let rest = if rec.attrs.len() > 1 { "; ..." } else { "" };
+                format!("{{{} = {}!{rest}}}", name.to_source(), ty.to_source())
+            }
+            TypeSpec::Refinement(refine) => format!(
+                "{{{}: {}! | {}}}",
+                refine.var.content,
+                refine.typ.to_source(),
+                refine.pred.to_source()
+            ),
+            TypeSpec::List(lis) => format!("[{}!; {}]", lis.ty.to_source(), lis.len.to_source()),
+            _ => return None,
+        };
+        Some(did_you_mean(suggestion))
+    }
+
     /// Fails because something other than a call follows the `|>` of the expression
     /// at `loc`; the rest of the expression is skipped.
     #[track_caller]
@@ -1092,7 +1119,14 @@ impl Parser {
                         ..ExprCtx::CHUNK
                     }) {
                         if !self.cur_is(EOF) && !self.cur_category_is(TC::Separator) {
-                            let err = self.skip_and_throw_invalid_chunk_err(expr.loc());
+                            let hint = self
+                                .cur_is(Mutate)
+                                .then(|| Self::mutable_type_hint(&expr))
+                                .flatten();
+                            let mut err = self.skip_and_throw_invalid_chunk_err(expr.loc());
+                            if let Some(hint) = hint {
+                                err.set_hint(hint);
+                            }
                             self.errs.push(err);
                         }
                         chunks.push(expr);
@@ -2465,8 +2499,11 @@ impl Parser {
                         }
                         _ => t_spec_as_expr,
                     };
-                    let t_spec = Self::expr_to_type_spec(t_spec_as_expr.clone())
-                        .map_err(|e| self.errs.push(e))?;
+                    let t_spec = Self::expr_to_type_spec(t_spec_as_expr.clone()).map_err(|e| {
+                        self.errs.push(e);
+                        // what follows (`= 1`) would only be reported once more
+                        self.next_expr();
+                    })?;
                     let t_spec_op = TypeSpecWithOp::new(op, t_spec, t_spec_as_expr);
                     lhs = lhs.type_asc_expr(t_spec_op);
                 }

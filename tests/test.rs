@@ -1,7 +1,7 @@
 mod common;
 use common::{
-    expect_compile_failure, expect_compile_success, expect_end_with, expect_error_location_and_msg,
-    expect_success,
+    expect_compile_failure, expect_compile_success, expect_end_with, expect_error_hints,
+    expect_error_location_and_msg, expect_success,
 };
 use erg_common::error::Location;
 use erg_common::python_util::env_python_version;
@@ -994,6 +994,25 @@ fn exec_const_op_err() -> Result<(), ()> {
 #[test]
 fn exec_const_ambiguous_op_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/const_ambiguous_op.er", 0, 1)
+}
+
+#[test]
+fn exec_type_spec_hint_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/type_spec_hint.er",
+        vec![
+            Some("Do you mean `{1, 2}`?"),
+            Some("Do you mean `{1, 2}`?"),
+            Some("Do you mean `[Int; 2]`?"),
+            Some("Do you mean `(Int, Str)`?"),
+            Some("Do you mean `{x = Int}`?"),
+            Some("Do you mean `{x = Int!}`?"),
+            Some("Do you mean `{I: Int! | I > 0}`?"),
+            Some("Do you mean `[Int!; 2]`?"),
+            Some("Do you mean `{1}`?"),
+            Some("Do you mean `NoneType`?"),
+        ],
+    )
 }
 
 #[test]

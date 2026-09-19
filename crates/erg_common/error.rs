@@ -1115,3 +1115,21 @@ pub trait MultiErrorDisplay<Item: ErrorDisplay>: Stream<Item> {
         write!(f, "")
     }
 }
+
+/// The hint `Do you mean `{suggestion}`?` in the user's language, with the
+/// suggestion styled as a hint.
+pub fn did_you_mean(suggestion: impl std::fmt::Display) -> String {
+    use crate::style::THEME;
+    #[cfg(not(feature = "pretty"))]
+    const ATTR: Attribute = Attribute::Bold;
+    #[cfg(feature = "pretty")]
+    const ATTR: Attribute = Attribute::Underline;
+    let suggestion = format!("`{suggestion}`");
+    let suggestion = StyledStr::new(&suggestion, Some(THEME.colors.hint), Some(ATTR));
+    switch_lang!(
+        "japanese" => format!("{suggestion}ではありませんか?"),
+        "simplified_chinese" => format!("您是指{suggestion}吗?"),
+        "traditional_chinese" => format!("您是指{suggestion}嗎?"),
+        "english" => format!("Do you mean {suggestion}?"),
+    )
+}

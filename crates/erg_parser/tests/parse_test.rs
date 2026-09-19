@@ -76,7 +76,7 @@ fn parse_invalid_chunk() -> Result<(), ()> {
 
 #[test]
 fn parse_invalid_collections() -> Result<(), ()> {
-    expect_failure("tests/invalid_collections.er", 0, 29)
+    expect_failure("tests/invalid_collections.er", 0, 27)
 }
 
 #[test]

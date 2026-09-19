@@ -1,4 +1,4 @@
-use erg_common::error::Location;
+use erg_common::error::{Location, did_you_mean};
 use erg_common::switch_lang;
 use erg_common::traits::{Locational, Stream};
 
@@ -6,6 +6,7 @@ use crate::Parser;
 use crate::ast::*;
 use crate::desugar::Desugarer;
 use crate::error::ParseError;
+use crate::show::SourceDisplay;
 use crate::token::TokenKind;
 
 // The APIs defined below are also used by `ASTLowerer` to interpret expressions as types.
@@ -396,9 +397,37 @@ impl Parser {
 
     fn list_to_list_type_spec(list: List) -> Result<ListTypeSpec, ParseError> {
         match list {
+            // a list type is `[T; N]`; what was written tells what was meant:
+            // `[1, 2]` is an enum type (`{1, 2}`), `[Int, 2]` a length (`[Int; 2]`),
+            // `[Int]` a list of unknown length (`[Int; _]`), `[Int, Str]` a tuple
             List::Normal(lis) => {
-                // TODO: add hint
-                let err = ParseError::simple_syntax_error(line!() as usize, lis.loc());
+                let loc = lis.loc();
+                let elems = lis.elems.pos_args();
+                let is_lit = |arg: &PosArg| matches!(arg.expr, Expr::Literal(_));
+                let is_nat = |arg: &PosArg| matches!(&arg.expr, Expr::Literal(lit) if lit.is(TokenKind::NatLit));
+                let join = |elems: &[PosArg]| {
+                    elems
+                        .iter()
+                        .map(|arg| arg.expr.to_source())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                let suggestion = match elems {
+                    [] => None,
+                    elems if elems.iter().all(is_lit) => Some(format!("{{{}}}", join(elems))),
+                    [ty, len] if !is_lit(ty) && is_nat(len) => Some(format!(
+                        "[{}; {}]",
+                        ty.expr.to_source(),
+                        len.expr.to_source()
+                    )),
+                    [ty] if !is_lit(ty) => Some(format!("[{}; _]", ty.expr.to_source())),
+                    elems if !elems.iter().any(is_lit) => Some(format!("({})", join(elems))),
+                    _ => None,
+                };
+                let mut err = ParseError::expect_type_specified(line!() as usize, loc);
+                if let Some(suggestion) = suggestion {
+                    err.set_hint(did_you_mean(suggestion));
+                }
                 Err(err)
             }
             List::WithLength(lis) => {
@@ -460,6 +489,20 @@ impl Parser {
         let braces = Location::concat(l, r);
         let kvs = match dict {
             Dict::Normal(dic) => {
+                // a type is a constant, so `{x: Int}` with a lowercase key is a
+                // record type written with `:` instead of `=`
+                let is_var = |expr: &Expr| matches!(expr, Expr::Accessor(Accessor::Ident(ident)) if !ident.is_const());
+                if dic.kvs.iter().any(|kv| is_var(&kv.key)) {
+                    let attrs = dic
+                        .kvs
+                        .iter()
+                        .map(|kv| format!("{} = {}", kv.key.to_source(), kv.value.to_source()))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let mut err = ParseError::expect_type_specified(line!() as usize, braces);
+                    err.set_hint(did_you_mean(format!("{{{attrs}}}")));
+                    return Err(err);
+                }
                 let mut kvs = vec![];
                 for kv in dic.kvs.into_iter() {
                     let key = Self::expr_to_type_spec(kv.key)?;
@@ -580,30 +623,45 @@ impl Parser {
                     let lhs = Self::validate_const_expr(*args.next().unwrap())?;
                     let rhs = Self::validate_const_expr(*args.next().unwrap())?;
                     Ok(TypeSpec::interval(op, lhs, rhs))
-                } else if bin.op.kind == TokenKind::AndOp {
+                } else if matches!(bin.op.kind, TokenKind::AndOp | TokenKind::OrOp) {
+                    let is_and = bin.op.kind == TokenKind::AndOp;
+                    let loc = bin.loc();
                     let mut args = bin.args.into_iter();
-                    let lhs = Self::expr_to_type_spec(*args.next().unwrap())?;
-                    let rhs = Self::expr_to_type_spec(*args.next().unwrap())?;
-                    Ok(TypeSpec::and(lhs, rhs))
-                } else if bin.op.kind == TokenKind::OrOp {
-                    let mut args = bin.args.into_iter();
-                    let lhs = Self::expr_to_type_spec(*args.next().unwrap())?;
-                    let rhs = Self::expr_to_type_spec(*args.next().unwrap())?;
-                    Ok(TypeSpec::or(lhs, rhs))
+                    let (lhs, rhs) = (*args.next().unwrap(), *args.next().unwrap());
+                    // `1 or 2`: the type whose values are 1 and 2 is `{1, 2}`
+                    if let (Expr::Literal(l), Expr::Literal(r)) = (&lhs, &rhs) {
+                        let mut err = ParseError::expect_type_specified(line!() as usize, loc);
+                        err.set_hint(did_you_mean(format!(
+                            "{{{}, {}}}",
+                            l.to_source(),
+                            r.to_source()
+                        )));
+                        return Err(err);
+                    }
+                    let lhs = Self::expr_to_type_spec(lhs)?;
+                    let rhs = Self::expr_to_type_spec(rhs)?;
+                    if is_and {
+                        Ok(TypeSpec::and(lhs, rhs))
+                    } else {
+                        Ok(TypeSpec::or(lhs, rhs))
+                    }
                 } else {
-                    let err = ParseError::simple_syntax_error(line!() as usize, bin.loc());
+                    let err = ParseError::expect_type_specified(line!() as usize, bin.loc());
                     Err(err)
                 }
             }
             Expr::Literal(lit) => {
-                let mut err = ParseError::simple_syntax_error(line!() as usize, lit.loc());
+                let mut err = ParseError::expect_type_specified(line!() as usize, lit.loc());
                 if lit.is(TokenKind::NoneLit) {
-                    err.set_hint("you mean: `NoneType`?");
+                    err.set_hint(did_you_mean("NoneType"));
+                } else {
+                    // `x: 1`: the type whose only value is 1 is `{1}`
+                    err.set_hint(did_you_mean(format!("{{{}}}", lit.to_source())));
                 }
                 Err(err)
             }
             other => {
-                let err = ParseError::simple_syntax_error(line!() as usize, other.loc());
+                let err = ParseError::expect_type_specified(line!() as usize, other.loc());
                 Err(err)
             }
         }

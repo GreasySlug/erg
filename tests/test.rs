@@ -997,6 +997,26 @@ fn exec_const_ambiguous_op_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_type_spec_hint2_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/type_spec_hint2.er",
+        vec![
+            None,
+            Some("for a pair of Int and Str, write (Int, Str) (a tuple) or {Int: Str} (a dict)"),
+            None,
+            Some("Do you mean `Int or Str`?"),
+            Some(
+                "t is a variable; a type is a constant, so define it with an uppercase name (`T = ...`)",
+            ),
+            Some(
+                "T is a trait; a class does not inherit a trait but implements it (`U = Class {...}, Impl := T`)",
+            ),
+            Some("add the `@Inheritable` decorator to the definition of C"),
+        ],
+    )
+}
+
+#[test]
 fn exec_type_spec_hint_err() -> Result<(), ()> {
     expect_error_hints(
         "tests/should_err/type_spec_hint.er",

@@ -1,0 +1,9 @@
+# What was written in a type position tells what was meant (the checker's part).
+a: [Int; Str] = [1] # ERR
+b: Int and Str = 1 # ERR
+t = {.x = Int}
+c: t = {.x = 1} # ERR
+T = Trait {.x = Int}
+U = Inherit T # ERR
+C = Class {.x = Int}
+V = Inherit C # ERR

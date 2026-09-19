@@ -846,10 +846,11 @@ impl LowerError {
         class: String,
         loc: Location,
         caused_by: String,
+        hint: Option<String>,
     ) -> Self {
         Self::new(
             ErrorCore::new(
-                vec![SubMessage::only_loc(loc)],
+                vec![SubMessage::ambiguous_new(loc, vec![], hint)],
                 switch_lang!(
                     "japanese" => format!("{class}は継承できません"),
                     "simplified_chinese" => format!("{class}不可继承"),

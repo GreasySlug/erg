@@ -3743,12 +3743,35 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             {
                 return Ok(());
             }
+            // the name as written (`T`), not the typed dump of the expression
+            let class = sup_class
+                .local_name()
+                .map_or_else(|| sup_class.to_string_notype(), |name| name.to_string());
+            let sub = sub_sig.ident().inspect();
+            let hint = if matches!(gen_type, GenTypeObj::Trait(_) | GenTypeObj::Subtrait(_)) {
+                // a trait is not inherited but implemented
+                let example = format!("{sub} = Class {{...}}, Impl := {class}");
+                switch_lang!(
+                    "japanese" => format!("{class}はトレイトです。クラスはトレイトを継承するのではなく実装します (`{example}`)"),
+                    "simplified_chinese" => format!("{class}是trait。类不继承trait，而是实现它 (`{example}`)"),
+                    "traditional_chinese" => format!("{class}是trait。類不繼承trait，而是實現它 (`{example}`)"),
+                    "english" => format!("{class} is a trait; a class does not inherit a trait but implements it (`{example}`)"),
+                )
+            } else {
+                switch_lang!(
+                    "japanese" => format!("{class}の定義に`@Inheritable`デコレータを付けてください"),
+                    "simplified_chinese" => format!("请在{class}的定义上加上`@Inheritable`装饰器"),
+                    "traditional_chinese" => format!("請在{class}的定義上加上`@Inheritable`裝飾器"),
+                    "english" => format!("add the `@Inheritable` decorator to the definition of {class}"),
+                )
+            };
             return Err(LowerError::inheritance_error(
                 self.cfg.input.clone(),
                 line!() as usize,
-                sup_class.to_string(),
+                class,
                 sup_class.loc(),
-                sub_sig.ident().inspect().into(),
+                sub.into(),
+                Some(hint),
             )
             .into());
         }

@@ -1,5 +1,6 @@
 use std::option::Option; // conflicting to Type::Option
 
+use erg_common::error::Location;
 use erg_common::levenshtein::get_similar_name;
 #[allow(unused)]
 use erg_common::log;
@@ -837,14 +838,36 @@ impl Context {
                 {
                     Ok(decl_t.typ().clone())
                 } else {
+                    let similar_name = self.get_similar_name(other);
+                    // `t = {.x = Int}` then `y: t`: the name exists, but it is a
+                    // variable. A type is a constant, and so named in uppercase
+                    let is_var = similar_name == Some(other)
+                        && other.starts_with(|c: char| c.is_lowercase());
                     let mut err = TyCheckError::no_type_error(
                         self.cfg.input.clone(),
                         line!() as usize,
                         ident.loc(),
                         self.caused_by(),
                         other,
-                        self.get_similar_name(other),
+                        similar_name.filter(|_| !is_var),
                     );
+                    if is_var {
+                        let mut chars = other.chars();
+                        let upper = chars
+                            .next()
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_default()
+                            + chars.as_str();
+                        let example = format!("{upper} = ...");
+                        if let Some(sub) = err.core.sub_messages.first_mut() {
+                            sub.set_hint(switch_lang!(
+                                "japanese" => format!("{other}は変数です。型は定数なので、大文字で始まる名前で定義してください (`{example}`)"),
+                                "simplified_chinese" => format!("{other}是变量。类型是常量，请用大写开头的名字定义 (`{example}`)"),
+                                "traditional_chinese" => format!("{other}是變數。類型是常量，請用大寫開頭的名字定義 (`{example}`)"),
+                                "english" => format!("{other} is a variable; a type is a constant, so define it with an uppercase name (`{example}`)"),
+                            ));
+                        }
+                    }
                     // a compile-time function returning `Type` (e.g. `Option`) is a
                     // type only once applied, so say that rather than "not defined"
                     if let Some(ValueObj::Subr(subr)) = self.rec_get_const_obj(other) {
@@ -2517,9 +2540,9 @@ impl Context {
                 tmp_tv_cache,
                 not_found_is_qvar,
             )?),
-            TypeSpec::And(lhs, rhs) => {
+            TypeSpec::And(lhs_spec, rhs_spec) => {
                 let lhs = match self.instantiate_typespec_full(
-                    lhs,
+                    lhs_spec,
                     opt_decl_t,
                     tmp_tv_cache,
                     mode,
@@ -2532,7 +2555,7 @@ impl Context {
                     }
                 };
                 let rhs = match self.instantiate_typespec_full(
-                    rhs,
+                    rhs_spec,
                     opt_decl_t,
                     tmp_tv_cache,
                     mode,
@@ -2544,10 +2567,22 @@ impl Context {
                         t
                     }
                 };
+                let intersec = self.intersection(&lhs, &rhs);
+                // `Int and Str`: no value is both, so `Int or Str` was likely meant
+                if intersec == Never && lhs != Never && rhs != Never {
+                    errs.push(TyCheckError::empty_intersection_error(
+                        self.cfg.input.clone(),
+                        line!() as usize,
+                        Location::concat(lhs_spec.as_ref(), rhs_spec.as_ref()),
+                        self.caused_by(),
+                        &lhs,
+                        &rhs,
+                    ));
+                }
                 if errs.is_empty() {
-                    Ok(self.intersection(&lhs, &rhs))
+                    Ok(intersec)
                 } else {
-                    Err((self.intersection(&lhs, &rhs), errs))
+                    Err((intersec, errs))
                 }
             }
             TypeSpec::Or(lhs, rhs) => Ok(self.union(
@@ -2601,6 +2636,23 @@ impl Context {
                 };
                 if let TyParam::Erased(t) = &mut len {
                     *t.as_mut() = Type::Nat;
+                }
+                // `[Int; Str]`: a type where the length should be, so a pair
+                // of an `Int` and a `Str` was meant (a tuple, or a dict)
+                let len_t = match &len {
+                    TyParam::Type(t) => Some(t.as_ref()),
+                    TyParam::Value(ValueObj::Type(t)) => Some(t.typ()),
+                    _ => None,
+                };
+                if let Some(len_t) = len_t {
+                    errs.push(TyCheckError::list_len_not_nat_error(
+                        self.cfg.input.clone(),
+                        line!() as usize,
+                        lis.len.loc(),
+                        self.caused_by(),
+                        &elem_t,
+                        len_t,
+                    ));
                 }
                 if errs.is_empty() {
                     Ok(list_t(elem_t, len))

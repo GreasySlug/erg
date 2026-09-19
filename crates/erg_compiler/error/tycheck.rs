@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use erg_common::error::{ErrorCore, ErrorKind::*, Location, SubMessage};
+use erg_common::error::{ErrorCore, ErrorKind::*, Location, SubMessage, did_you_mean};
 use erg_common::io::Input;
 use erg_common::set::Set;
 use erg_common::style::{StyledStr, StyledString, StyledStrings, Stylize};
@@ -391,6 +391,75 @@ impl TyCheckError {
                     "simplified_chinese" => format!("{name}不接受默认参数"),
                     "traditional_chinese" => format!("{name}不接受預設參數"),
                     "english" => format!("{name} does not accept default parameters"),
+                ),
+                errno,
+                TypeError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
+    /// `[Int; Str]`: a type where the length of the list type should be.
+    /// A pair of an `Int` and a `Str` was meant, which is a tuple or a dict.
+    pub fn list_len_not_nat_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        elem_t: &Type,
+        len_t: &Type,
+    ) -> Self {
+        let tuple = format!("({elem_t}, {len_t})");
+        let tuple = StyledStr::new(&tuple, Some(HINT), Some(ATTR));
+        let dict = format!("{{{elem_t}: {len_t}}}");
+        let dict = StyledStr::new(&dict, Some(HINT), Some(ATTR));
+        let hint = switch_lang!(
+            "japanese" => format!("{elem_t}と{len_t}の組はタプル{tuple}か辞書{dict}と書きます"),
+            "simplified_chinese" => format!("若要表示{elem_t}与{len_t}的组合，请写{tuple}（元组）或{dict}（字典）"),
+            "traditional_chinese" => format!("若要表示{elem_t}與{len_t}的組合，請寫{tuple}（元組）或{dict}（字典）"),
+            "english" => format!("for a pair of {elem_t} and {len_t}, write {tuple} (a tuple) or {dict} (a dict)"),
+        );
+        let found = StyledString::new(len_t.to_string(), Some(ERR), Some(ATTR));
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
+                switch_lang!(
+                    "japanese" => format!("リスト型の長さは自然数でなければなりませんが、{found}は型です"),
+                    "simplified_chinese" => format!("列表类型的长度必须是自然数，但{found}是类型"),
+                    "traditional_chinese" => format!("列表類型的長度必須是自然數，但{found}是類型"),
+                    "english" => format!("the length of a list type must be a natural number, but {found} is a type"),
+                ),
+                errno,
+                TypeError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
+    /// `Int and Str`: the intersection of two types no value belongs to both of,
+    /// which is `Never`. The union (`Int or Str`) was likely meant.
+    pub fn empty_intersection_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        lhs: &Type,
+        rhs: &Type,
+    ) -> Self {
+        let hint = did_you_mean(format!("{lhs} or {rhs}"));
+        let spec = StyledString::new(format!("{lhs} and {rhs}"), Some(ERR), Some(ATTR));
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
+                switch_lang!(
+                    "japanese" => format!("{spec}は`Never`です: {lhs}でも{rhs}でもある値はありません"),
+                    "simplified_chinese" => format!("{spec}是`Never`：没有值既是{lhs}又是{rhs}"),
+                    "traditional_chinese" => format!("{spec}是`Never`：沒有值既是{lhs}又是{rhs}"),
+                    "english" => format!("{spec} is `Never`: no value is both {lhs} and {rhs}"),
                 ),
                 errno,
                 TypeError,

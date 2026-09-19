@@ -1,7 +1,7 @@
-# warnings (未実装)
+# warnings
 
 [![badge](https://img.shields.io/endpoint.svg?url=https%3A%2F%2Fgezf7g7pd5.execute-api.ap-northeast-1.amazonaws.com%2Fdefault%2Fsource_up_to_date%3Fowner%3Derg-lang%26repos%3Derg%26ref%3Dmain%26path%3Ddoc/EN/compiler/TODO_warn.md%26commit_hash%3Dd15cbbf7b33df0f78a575cff9679d84c36ea3ab1)](https://gezf7g7pd5.execute-api.ap-northeast-1.amazonaws.com/default/source_up_to_date?owner=erg-lang&repos=erg&ref=main&path=doc/EN/compiler/TODO_warn.md&commit_hash=d15cbbf7b33df0f78a575cff9679d84c36ea3ab1)
 
-* `t = {(record type)}` => `T = {(record type)}`? (only types defined as constants can be used for type specification)
-* `{I: Int | ...}!` => `{I: Int! | ...}`
-* `return x`(`x != ()`) in for/while block => `f::return` (outer block)?
+* `t = {(レコード型)}`の後の`x: t` (実装済み。変数は型になれないのでエラー) => 「`t`は変数です。型は定数なので、大文字で始まる名前で定義してください (`T = ...`)」
+* `{I: Int | ...}!` (実装済み) => `{I: Int! | ...}`
+* for/whileブロック内の`return x`(`x != ()`) => `f::return` (外側のブロック)? (該当なし: `return`は存在せず、ブロックの値は最後の式)

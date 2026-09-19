@@ -47,6 +47,7 @@ use crate::hir::{
     GuardClause, HIR, Identifier, Lambda, List, Literal, NonDefaultParamSignature, Params,
     PatchDef, PosArg, ReDef, Record, Set, Signature, SubrSignature, Tuple, UnaryOp, VarSignature,
 };
+use crate::hir::{TypeAscription, mutable_cast_class};
 use crate::ty::SubrType;
 use crate::ty::codeobj::{CodeObj, CodeObjFlags, MakeFunctionFlags};
 use crate::ty::value::{GenTypeObj, ValueObj};
@@ -2105,10 +2106,26 @@ impl PyCodeGenerator {
 
     fn emit_var_def(&mut self, sig: VarSignature, mut body: DefBody) {
         log!(info "entered {} ({sig} = {})", fn_name!(), body.block);
+        // `n as Int! = !1`: the value is converted to the class it is cast to
+        let cast = sig
+            .t_spec
+            .as_ref()
+            .filter(|spec| spec.kind().is_force_cast())
+            .and_then(|_| body.block.last())
+            .and_then(|last| mutable_cast_class(&sig.ident.vi.t, last.ref_t()));
+        if let Some(class) = cast {
+            self.emit_push_null();
+            self.emit_load_name_instr(Identifier::public(class));
+            self.fixup_push_null_order();
+        }
         if body.block.len() == 1 {
             self.emit_expr(body.block.remove(0));
         } else {
             self.emit_simple_block(body.block);
+        }
+        if cast.is_some() {
+            self.emit_call_instr(1, Name);
+            self.stack_dec();
         }
         if sig.global {
             self.emit_store_global_instr(sig.ident);
@@ -4157,7 +4174,7 @@ impl PyCodeGenerator {
             Expr::Record(rec) => self.emit_record(rec),
             Expr::Code(code) => self.emit_code(code),
             Expr::Compound(chunks) => self.emit_compound(chunks),
-            Expr::TypeAsc(tasc) => self.emit_expr(*tasc.expr),
+            Expr::TypeAsc(tasc) => self.emit_type_asc(tasc),
             Expr::Import(acc) => self.emit_import(acc),
             Expr::Dummy(_) => {}
         }
@@ -4166,6 +4183,27 @@ impl PyCodeGenerator {
             self.stack_dec();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
+    }
+
+    /// `n as Int!`: the value is converted to the class it is cast to
+    /// (`mutable_cast_class`); any other ascription is the expression itself
+    fn emit_type_asc(&mut self, tasc: TypeAscription) {
+        let cast = tasc
+            .spec
+            .kind()
+            .is_force_cast()
+            .then(|| mutable_cast_class(&tasc.spec.spec_t, tasc.expr.ref_t()))
+            .flatten();
+        if let Some(class) = cast {
+            self.emit_push_null();
+            self.emit_load_name_instr(Identifier::public(class));
+            self.fixup_push_null_order();
+        }
+        self.emit_expr(*tasc.expr);
+        if cast.is_some() {
+            self.emit_call_instr(1, Name);
+            self.stack_dec();
+        }
     }
 
     /// forブロックなどで使う

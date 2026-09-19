@@ -3019,6 +3019,15 @@ impl TypeSpecWithOp {
     }
 }
 
+/// `n as Int! = !1`: the class the value has to be converted to at run time.
+/// A `!1` is a `NatMut`, which refuses what an `Int!` allows
+/// (`n.update! x -> x - 5`), so a cast to another builtin mutable class
+/// converts the value; the checker sees the cast only.
+pub fn mutable_cast_class(target: &Type, value_t: &Type) -> Option<&'static str> {
+    let class = target.builtin_mut_class_py_name()?;
+    (value_t.derefine().qual_name() != target.derefine().qual_name()).then_some(class)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeAscription {
     pub expr: Box<Expr>,

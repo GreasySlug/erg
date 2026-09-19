@@ -2545,6 +2545,19 @@ impl Type {
         }
     }
 
+    /// The class a builtin mutable type is at run time (`Int!` is an `IntMut`).
+    pub fn builtin_mut_class_py_name(&self) -> Option<&'static str> {
+        match &self.derefine().qual_name()[..] {
+            "Int!" => Some("IntMut"),
+            "Nat!" => Some("NatMut"),
+            "Float!" => Some("FloatMut"),
+            "Ratio!" => Some("RatioMut"),
+            "Bool!" => Some("BoolMut"),
+            "Str!" => Some("StrMut"),
+            _ => None,
+        }
+    }
+
     pub fn is_mut_type(&self) -> bool {
         match self {
             Self::FreeVar(fv) => {

@@ -1,0 +1,15 @@
+# `x: T = v` checks `v` against `T`; `x as T = v` gives `x` the type `T`.
+d as {Str: Int}! = !{"a": 1}
+d.insert! "b", 2
+assert d["b"] == 2
+xs as [Int; _]! = ![1, 2]
+xs.push! 3
+assert xs == [1, 2, 3]
+# `!1` is a `Nat!` at run time too; cast to `Int!`, it is converted, and can go negative
+n as Int! = !1
+n.update! x -> x - 5
+assert n == -4
+m = (!1) as Int!
+m.update! x -> x - 5
+assert m == -4
+print! d, xs, n, m

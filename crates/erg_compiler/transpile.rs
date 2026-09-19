@@ -22,6 +22,7 @@ use crate::codegen::{PyCodeGenerator, loop_body_needs_frame};
 use crate::context::{Context, ContextProvider, ModuleContext};
 use crate::desugar_hir::HIRDesugarer;
 use crate::error::{CompileError, CompileErrors, CompileResult};
+use crate::hir::mutable_cast_class;
 use crate::hir::{
     Accessor, Args, BinOp, Block, Call, ClassDef, Def, Dict, Expr, GenNew, HIR, Identifier, Lambda,
     List, Literal, NonDefaultParamSignature, Params, PatchDef, ReDef, Record, Set, Signature,
@@ -779,7 +780,24 @@ impl PyScriptGenerator {
                     Self::transpile_ident(root)
                 );
             }
-            Expr::TypeAsc(tasc) => self.write_expr(*tasc.expr, out),
+            // `n as Int!`: the value is converted to the class it is cast to
+            Expr::TypeAsc(tasc) => {
+                let cast = tasc
+                    .spec
+                    .kind()
+                    .is_force_cast()
+                    .then(|| mutable_cast_class(&tasc.spec.spec_t, tasc.expr.ref_t()))
+                    .flatten();
+                if let Some(class) = cast {
+                    self.load_builtin_types_if_not();
+                    out.push_str(class);
+                    out.push('(');
+                }
+                self.write_expr(*tasc.expr, out);
+                if cast.is_some() {
+                    out.push(')');
+                }
+            }
             Expr::Code(_) => todo!("transpiling importing user-defined code"),
             Expr::Dummy(_) => {}
         }
@@ -1504,8 +1522,20 @@ impl PyScriptGenerator {
     fn write_def(&mut self, mut def: Def, out: &mut String) {
         match def.sig {
             Signature::Var(var) => {
+                // `n as Int! = !1`: the value is converted to the class it is cast to
+                let cast = var
+                    .t_spec
+                    .as_ref()
+                    .filter(|spec| spec.kind().is_force_cast())
+                    .and_then(|_| def.body.block.last())
+                    .and_then(|last| mutable_cast_class(&var.ident.vi.t, last.ref_t()));
                 out.push_str(&Self::transpile_ident(var.ident));
                 out.push_str(" = ");
+                if let Some(class) = cast {
+                    self.load_builtin_types_if_not();
+                    out.push_str(class);
+                    out.push('(');
+                }
                 if def.body.block.len() > 1 {
                     let name = format!("instant_block_{}__", self.fresh_var_n);
                     self.fresh_var_n += 1;
@@ -1519,6 +1549,9 @@ impl PyScriptGenerator {
                 } else {
                     let expr = def.body.block.remove(0);
                     self.write_expr(expr, out);
+                }
+                if cast.is_some() {
+                    out.push(')');
                 }
             }
             Signature::Subr(subr) => {

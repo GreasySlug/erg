@@ -508,6 +508,31 @@ kw_var(**x: Int) = x[\"a\"] + x[\"b\"]
 print! kw_var(a := 1, b := 2)
 ",
     ),
+    // `[x; n]` used to hit a `todo!` in the transpiler.
+    (
+        "list_with_length",
+        "\
+l = [0; 3]
+print! l
+m = ![1; 2]
+m.push! 3
+print! m
+",
+    ),
+    // The transpiler wraps a set literal in the runtime's `Set` class, whose
+    // repr named the class (`Set({1})`); the bytecode backend builds a plain set.
+    (
+        "set_repr",
+        "\
+print! {1}
+s = !{1, 2}
+s.add! 3
+print! s
+e = !{1}
+e.remove! 1
+print! e
+",
+    ),
 ];
 
 /// Programs whose two backends are known *not* to agree.

@@ -713,6 +713,26 @@ impl PyScriptGenerator {
                     }
                     out.push_str("])");
                 }
+                // `[x; n]` is `List([x]) * n`, as the bytecode backend builds it;
+                // `[x; _]` has no length and is an `UnsizedList`.
+                List::WithLength(lis) => {
+                    self.load_builtin_types_if_not();
+                    match lis.len {
+                        Some(len) => {
+                            out.push_str("(List([");
+                            self.write_expr(*lis.elem, out);
+                            out.push_str("]) * (");
+                            self.write_expr(*len, out);
+                            out.push_str("))");
+                        }
+                        None => {
+                            out.push_str("UnsizedList(");
+                            self.write_expr(*lis.elem, out);
+                            out.push(')');
+                        }
+                    }
+                }
+                // Comprehensions are desugared by the parser (into `list(map(...))`).
                 other => todo!("transpiling {other}"),
             },
             Expr::Set(set) => match set {
@@ -725,7 +745,13 @@ impl PyScriptGenerator {
                     }
                     out.push_str("})");
                 }
-                other => todo!("transpiling {other}"),
+                // A set of `n` copies of `x` has one element; the length is not used.
+                Set::WithLength(st) => {
+                    self.load_builtin_types_if_not();
+                    out.push_str("Set({");
+                    self.write_expr(*st.elem, out);
+                    out.push_str("})");
+                }
             },
             Expr::Record(rec) => self.write_record(rec, out),
             Expr::Tuple(tuple) => match tuple {

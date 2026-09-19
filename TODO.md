@@ -50,14 +50,18 @@
   - [x] Method definition
     - [x] Simple method definition
     - [x] Trait implementation
+  - [ ] Mutable composite types written with a postfix `!` (`[Int; N]!`, `{Int; N}!`, `{Str: Int}!` as the documentation writes them; the parser only knows `Int!` and `List!(Int, N)`)
+    - [ ] Mutable enum types (`{0, 1}!`): no runtime representation yet
   - [x] Type definition
     - [x] Class definition
     - [x] Trait definition
     - [x] Structural trait definition
     - [x] Polymorphic class definition (`C|T| = Class ...`, `C T = Class ...`, `C(T).` / `C.` methods)
     - [x] Polymorphic trait definition (`Tr|T| = Trait ...`, `Tr T = Trait ...`, `C|<: Tr(Int)|.` impls, `|A <: Tr(T)|` bounds)
-  - [x] Patch definition
+  - [ ] Patch definition
     - [x] Glue Patch definition (type-check level; runtime dispatch in generic bodies is not yet supported)
+    - [x] Two patches defining one method for one type: an error that says to call it through the patch (`P1.foo(1)`); a patch of a subtype takes precedence
+    - [ ] `Del` of a patch method (`Del P1.foo`)
   - [x] Range object
   - [x] Decorator
   - [x] Comprehension
@@ -103,16 +107,18 @@
   - [x] Implement a move checker
   - [x] Implement a borrow checker
   - [x] Implement a cycle-reference detector
-- [x] Implement a compile-time evaluator
+- [ ] Implement a compile-time evaluator
   - [x] Builtin (Compile-time) operators
   - [x] Compile-time operator (a user-defined operator is run on instances built at compile time by the class's constructor; so is any pure method of the class)
+    - [ ] Operators and methods of a polymorphic class (`C|T| = Class ...`; only monomorphic classes are folded)
   - [x] Compile-time function (user-defined const functions: default/variadic parameters, recursion, `match`, nested definitions)
 - [x] Maintain unit tests
 - [ ] Make code readable
   - [ ] Add docs comments to every functions/methods
   - [x] Replace `Parser` (one precedence-climbing `try_reduce_expr_prec`, in place of the two shift-reduce loops)
 - [ ] Make error messages more readable
-  - [ ] Add hints (include a URL with detailed information)
+  - [x] Add hints that say what was likely meant (the items of `doc/EN/compiler/TODO_hint.md`, `TODO_recov_suggest.md` and `TODO_warn.md`)
+  - [ ] Include a URL with detailed information in hints
   - [x] Multiple error points indication
   - [ ] Support for languages other than English
     - [x] Japanese

@@ -270,6 +270,20 @@ math = import "math"
 Sin X = math.sin X # ConstantError: this function is not computable at compile time
 ```
 
+プログラム中で定義したクラスも使えます。コンストラクタがコンパイル時にインスタンスを作り、そのクラスが定義した演算子(`+`なら`__add__`、`-`なら`__neg__`など)やその他の純粋なメソッドは、本体が定数式である限りそのインスタンスに対して実行されます。
+
+```python
+Vec2 = Class {.x = Int; .y = Int}
+Vec2|<: Add(Vec2)|.
+    Output = Vec2
+    __add__ self, other: Vec2 = Vec2 {.x = self.x + other.x; .y = self.y + other.y}
+Vec2.
+    norm1 self = abs(self.x) + abs(self.y)
+
+Sum = Vec2.new({.x = 1; .y = 2}) + Vec2.new({.x = 10; .y = 20})
+assert Sum.norm1() == 33
+```
+
 コンパイル時関数は多相型の定義などでもよく使われます。
 
 ```python

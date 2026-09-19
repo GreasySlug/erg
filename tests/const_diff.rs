@@ -69,6 +69,26 @@ const PRELUDE: &str = concat!(
     "        \"a\" -> 1\n",
     "        \"b\" -> 2\n",
     "        _ -> 3\n",
+    // a user class: its generated constructor, its operators (run on the
+    // instances the constructor built) and its other pure methods
+    "Vec2 = Class {.x = Int; .y = Int}\n",
+    "Vec2|<: Add(Vec2)|.\n",
+    "    Output = Vec2\n",
+    "    __add__ self, other: Vec2 = Vec2 {.x = self.x + other.x; .y = self.y + other.y}\n",
+    "Vec2|<: Eq|.\n",
+    "    __eq__ self, other: Vec2 = self.x == other.x and self.y == other.y\n",
+    "Vec2.\n",
+    "    norm1 self = abs(self.x) + abs(self.y)\n",
+    "    scaled self, k: Int = Vec2 {.x = self.x * k; .y = self.y * k}\n",
+    // a class over a non-record base (the value is its `base`) with a
+    // user-written `new`, which replaces the generated one
+    "Leaf = Class Int\n",
+    "Leaf.\n",
+    "    new n = Leaf n\n",
+    "    get self = self::base\n",
+    "Leaf|<: Neg|.\n",
+    "    Output = Leaf\n",
+    "    __neg__ self = Leaf.new(-self::base)\n",
 );
 
 /// Printed before the values, so warnings (which the runner also writes to
@@ -353,6 +373,15 @@ const CASES: &[&str] = &[
     "Sum2((1, 2))",
     "Low(1)",
     "Apply((X: Int) -> X + 1, 2)",
+    // a user class's operators and methods, on instances built at compile time
+    "(Vec2.new({.x = 1; .y = 2}) + Vec2.new({.x = 10; .y = 20})).x",
+    "(Vec2.new({.x = 1; .y = 2}) + Vec2.new({.x = 10; .y = 20})).y",
+    "Vec2.new({.x = 1; .y = 2}) == Vec2.new({.x = 1; .y = 2})",
+    "Vec2.new({.x = 1; .y = 2}) == Vec2.new({.x = 2; .y = 1})",
+    "Vec2.new({.x = -3; .y = 4}).norm1()",
+    "Vec2.new({.x = 1; .y = 2}).scaled(3).y",
+    "Leaf.new(5).get()",
+    "(-Leaf.new(5)).get()",
 ];
 
 /// Expressions whose folded value is known *not* to match the run-time value.

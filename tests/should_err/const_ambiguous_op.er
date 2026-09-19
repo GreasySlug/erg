@@ -1,0 +1,12 @@
+# Two `__add__`s on one class, told apart by the other operand's type. The
+# emitted class keeps one of them, so the evaluator does not pick: the
+# expression is not folded, and a constant cannot be made from it.
+M = Class {.v = Int}
+M|<: Add(Nat)|.
+    Output = M
+    __add__ self, other: Nat = M {.v = self.v + other}
+M|<: Add(Int)|.
+    Output = M
+    __add__ self, other: Int = M {.v = self.v - other}
+X = (M.new({.v = 1}) + 1).v # ERR
+print! X

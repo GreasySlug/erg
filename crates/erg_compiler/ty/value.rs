@@ -2566,6 +2566,9 @@ impl ValueObj {
                 let v = rec.get(attr)?;
                 Some(v.clone())
             }
+            // an instance built at compile time (`C.new {.x = 1}`): `self.x`
+            // in a method the evaluator runs
+            Self::DataClass { fields, .. } => fields.get(attr).cloned(),
             // `fractions.Fraction` exposes these, and they are the reduced pair
             // this value already holds. Without them a constant `1.5.numerator`
             // reported "no attribute numerator", which reads as if the attribute

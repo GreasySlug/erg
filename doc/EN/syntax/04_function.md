@@ -266,6 +266,20 @@ math = import "math"
 Sin X = math.sin X # ConstantError: this function is not computable at compile time
 ```
 
+A class defined in the program can be used as well. Its constructor builds the instance at compile time, and an operator the class defines (`__add__` for `+`, `__neg__` for `-`, ...) or any other pure method of the class is run on that instance, as long as the method's body is itself a constant expression.
+
+```python
+Vec2 = Class {.x = Int; .y = Int}
+Vec2|<: Add(Vec2)|.
+    Output = Vec2
+    __add__ self, other: Vec2 = Vec2 {.x = self.x + other.x; .y = self.y + other.y}
+Vec2.
+    norm1 self = abs(self.x) + abs(self.y)
+
+Sum = Vec2.new({.x = 1; .y = 2}) + Vec2.new({.x = 10; .y = 20})
+assert Sum.norm1() == 33
+```
+
 Compile-time functions are also used in polymorphic type definitions.
 
 ```python

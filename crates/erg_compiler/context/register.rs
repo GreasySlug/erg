@@ -22,16 +22,17 @@ use ast::{
 use erg_parser::Parser;
 use erg_parser::ast::{self, ClassAttr, RecordAttrOrIdent, TypeSpecWithOp};
 
+use crate::context::initialize::const_func::class_new;
 use crate::ty::constructors::{
-    func, func0, func1, module, named_free_var, poly, proc, py_module, ref_, ref_mut, str_dict_t,
-    subr_t, tp_enum, unknown_len_list_t, v_enum,
+    func, func0, func1, module, mono, named_free_var, poly, proc, py_module, ref_, ref_mut,
+    str_dict_t, subr_t, tp_enum, unknown_len_list_t, v_enum,
 };
 use crate::ty::free::{Constraint, HasLevel};
 use crate::ty::typaram::TyParam;
 use crate::ty::value::{GenTypeObj, TypeObj, ValueObj};
 use crate::ty::{
-    CastTarget, ConstSubr, Field, GuardType, HasType, ParamTy, SubrKind, SubrType, Type,
-    UserConstSubr, Visibility, VisibilityModifier,
+    CastTarget, ClosureData, ConstSubr, Field, GenConstSubr, GuardType, HasType, ParamTy, SubrKind,
+    SubrType, Type, UserConstSubr, Visibility, VisibilityModifier,
 };
 
 use crate::build_package::CheckStatus;
@@ -1738,8 +1739,11 @@ impl Context {
                             errs.extend(es);
                         }
                     }
-                } else if let Err(es) = self.declare_sub(sig, id) {
-                    errs.extend(es);
+                } else {
+                    if let Err(es) = self.declare_sub(sig, id) {
+                        errs.extend(es);
+                    }
+                    self.register_pure_method(sig, &def.body.block, def.def_kind());
                 }
             }
             ast::Signature::Var(sig) => {
@@ -2089,6 +2093,63 @@ impl Context {
     /// Register a user-defined const subroutine (compile-time function with parameters).
     /// Instead of evaluating the body immediately, we create a UserConstSubr that stores
     /// the function definition and evaluates it when called.
+    /// A pure method of a class is also a subroutine the const evaluator may
+    /// run, whatever its name: a user-defined operator (`__add__`) is what
+    /// folds `C.new(...) + C.new(...)`, and a user-defined `new` builds the
+    /// operands. A lowercase function at module level stays a run-time one
+    /// (`04_function.md`: a compile-time function is named in uppercase).
+    ///
+    /// Best effort: a method whose signature or body the evaluator cannot take
+    /// is simply not foldable, and is checked for real when it is lowered.
+    fn register_pure_method(
+        &mut self,
+        sig: &ast::SubrSignature,
+        block: &ast::Block,
+        def_kind: ast::DefKind,
+    ) {
+        if !ERG_MODE || sig.ident.is_procedural() {
+            return;
+        }
+        // a polymorphic class builds instances of many types, and the
+        // evaluator's instance names one class
+        let ContextKind::MethodDefs { class: None, .. } = &self.kind else {
+            return;
+        };
+        let name = sig.ident.inspect();
+        // the user's `new` replaces the generated one (`register_auto_impl`)
+        if let Some(class_ctx) = self.get_mut_nominal_type_ctx(&mono(&self.name)) {
+            for methods in class_ctx.methods_list.iter_mut() {
+                if matches!(methods.pure_methods.get(name), Some(ConstSubr::Gen(_))) {
+                    methods.pure_methods.remove(name);
+                }
+            }
+        }
+        if let Ok(ValueObj::Subr(subr)) = self.register_const_subr(sig, block, def_kind) {
+            self.pure_methods.insert(sig.ident.name.clone(), subr);
+        }
+    }
+
+    /// The generated constructor of the class `typ` as a subroutine the const
+    /// evaluator can run: `C.new {.x = 1}`, and `C {.x = 1}` through
+    /// `__call__`. `self` is the class's generated methods block, `new_t` the
+    /// constructor's type.
+    fn register_const_constructor(&mut self, typ: &Type, new_t: &Type) {
+        let nd_params = new_t.non_default_params().cloned().unwrap_or_default();
+        let d_params = new_t.default_params().cloned().unwrap_or_default();
+        let data = ClosureData::new(nd_params, d_params, typ.qual_name());
+        for name in ["new", "__call__"] {
+            let subr = GenConstSubr::new(
+                format!("{}.{name}", typ.local_name()),
+                data.clone(),
+                class_new,
+                new_t.clone(),
+                None,
+            );
+            self.pure_methods
+                .insert(VarName::from_static(name), ConstSubr::Gen(subr));
+        }
+    }
+
     pub(crate) fn register_const_subr(
         &mut self,
         sig: &ast::SubrSignature,
@@ -2727,6 +2788,16 @@ impl Context {
                         generator.typ().clone(),
                     )
                 };
+                // Only a constructor that takes the merged record is the
+                // generated one; a `new` inherited from a user class builds
+                // whatever it builds, which the evaluator does not know.
+                let takes_record = new_t
+                    .non_default_params()
+                    .and_then(|params| params.first())
+                    .is_some_and(|param| matches!(param.typ(), Type::Record(_)));
+                if ERG_MODE && generator.typ().is_monomorphic() && takes_record {
+                    methods.register_const_constructor(generator.typ(), &new_t);
+                }
                 if PYTHON_MODE {
                     if let Err(es) = methods.register_auto_impl(
                         "__call__",
@@ -2940,6 +3011,9 @@ impl Context {
             new_t
         };
         if ERG_MODE {
+            if generator.typ().is_monomorphic() {
+                methods.register_const_constructor(generator.typ(), &new_t);
+            }
             methods.register_fixed_auto_impl(
                 "__call__",
                 new_t.clone(),

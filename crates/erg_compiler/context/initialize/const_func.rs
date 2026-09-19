@@ -3,6 +3,7 @@ use std::mem;
 use std::num::IntErrorKind;
 use std::path::Path;
 
+use erg_common::Str;
 use erg_common::dict::Dict;
 use erg_common::env::{python_site_packages, python_sys_path};
 #[allow(unused_imports)]
@@ -17,7 +18,7 @@ use crate::context::initialize::closed_range;
 use crate::feature_error;
 use crate::ty::constructors::{and, dict_mut, list_mut, mono, poly, tuple_t, v_enum};
 use crate::ty::value::{EvalValueError, EvalValueResult, GenTypeObj, TypeObj, ValueObj};
-use crate::ty::{ConstSubr, Field, IntervalOp, TyParam, Type, ValueArgs};
+use crate::ty::{ClosureData, ConstSubr, Field, IntervalOp, TyParam, Type, ValueArgs};
 use erg_common::error::{ErrorCore, ErrorKind, Location, SubMessage};
 use erg_common::style::{Color, StyledStr, StyledString, THEME};
 
@@ -81,6 +82,60 @@ fn reject_extra_args(args: &ValueArgs, name: &str, expected: usize) -> Result<()
     } else {
         Err(too_many_args(name, expected))
     }
+}
+
+fn unexpected_args(name: &str, what: impl Display) -> EvalValueError {
+    let name = StyledStr::new(name, Some(WARN), None);
+    ErrorCore::new(
+        vec![SubMessage::only_loc(Location::Unknown)],
+        format!("{name} does not take {what}"),
+        line!() as usize,
+        ErrorKind::TypeError,
+        Location::Unknown,
+    )
+    .into()
+}
+
+/// The constructor of a user class, run at compile time: `C.new {.x = 1}`,
+/// `C {.x = 1}` (the class's `__call__`) and `C.new 1` for a class over a
+/// non-record base (`Class Int`).
+///
+/// The instance is a `DataClass` named after the class, so that the class -- and
+/// with it the operator or method later called on the instance -- is found
+/// again from the value. A record argument becomes the fields, as the emitted
+/// `__init__` assigns them; any other value is kept as the instance's `base`,
+/// which is where the emitted program keeps it too.
+pub(crate) fn class_new(
+    data: ClosureData,
+    args: ValueArgs,
+    _ctx: &Context,
+) -> EvalValueResult<TyParam> {
+    let ValueArgs {
+        mut pos_args,
+        kw_args,
+    } = args;
+    if let Some((key, _)) = kw_args.iter().next() {
+        return Err(unexpected_args(
+            &data.qual_name,
+            format!("a keyword argument ({key})"),
+        ));
+    }
+    let arity = data.nd_params.len() + data.d_params.len();
+    if pos_args.len() > arity {
+        return Err(unexpected_args(
+            &data.qual_name,
+            format!("{} arguments", pos_args.len()),
+        ));
+    }
+    let fields = match pos_args.pop() {
+        None => dict! {},
+        Some(ValueObj::Record(fields)) => fields,
+        Some(base) => dict! { Field::private(Str::ever("base")) => base },
+    };
+    Ok(TyParam::Value(ValueObj::DataClass {
+        name: data.qual_name,
+        fields,
+    }))
 }
 
 /// The call is fine, only folding it is not: see `EvalValueError::not_foldable`.

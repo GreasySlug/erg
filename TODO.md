@@ -103,9 +103,9 @@
   - [x] Implement a move checker
   - [x] Implement a borrow checker
   - [x] Implement a cycle-reference detector
-- [ ] Implement a compile-time evaluator
+- [x] Implement a compile-time evaluator
   - [x] Builtin (Compile-time) operators
-  - [ ] Compile-time operator (a user-defined operator is not folded: a class instance cannot be built at compile time)
+  - [x] Compile-time operator (a user-defined operator is run on instances built at compile time by the class's constructor; so is any pure method of the class)
   - [x] Compile-time function (user-defined const functions: default/variadic parameters, recursion, `match`, nested definitions)
 - [x] Maintain unit tests
 - [ ] Make code readable

@@ -49,6 +49,7 @@ use crate::module::SharedModuleGraph;
 use crate::module::{
     SharedCompilerResource, SharedModuleCache, SharedModuleIndex, SharedPromises, SharedTraitImpls,
 };
+use crate::ty::ConstSubr;
 use crate::ty::GuardType;
 use crate::ty::ParamTy;
 use crate::ty::value::ValueObj;
@@ -674,6 +675,12 @@ pub struct Context {
     pub(crate) params_spec: Vec<ParamSpec>,
     pub(crate) locals: Dict<VarName, VarInfo>,
     pub(crate) consts: Dict<VarName, ValueObj>,
+    /// The methods of a class the const evaluator may run, keyed by name: its
+    /// pure (non-`!`) methods and its generated constructor (`new`/`__call__`).
+    /// They are not constants -- `consts` names what a type position or a
+    /// constant pattern may mention -- but a user-defined operator is one of
+    /// them, and `C.new(...) + C.new(...)` folds by running it.
+    pub(crate) pure_methods: Dict<VarName, ConstSubr>,
     // {"Nat": ctx, "Int": ctx, ...}
     pub(crate) mono_types: Dict<VarName, TypeContext>,
     // Implementation Contexts for Polymorphic Types
@@ -708,6 +715,7 @@ impl fmt::Display for Context {
             .field("decls", &self.decls)
             .field("locals", &self.params)
             .field("consts", &self.consts)
+            .field("pure_methods", &self.pure_methods)
             .field("mono_types", &self.mono_types)
             .field("poly_types", &self.poly_types)
             .field("patches", &self.patches)
@@ -929,6 +937,7 @@ impl Context {
             deleted_locals: Dict::default(),
             locals: Dict::with_capacity(capacity),
             consts: Dict::default(),
+            pure_methods: Dict::default(),
             mono_types: Dict::default(),
             poly_types: Dict::default(),
             shared,
@@ -1351,6 +1360,7 @@ impl Context {
             && self.future_defined_locals.is_empty()
             && self.deleted_locals.is_empty()
             && self.consts.is_empty()
+            && self.pure_methods.is_empty()
             && self.mono_types.is_empty()
             && self.poly_types.is_empty()
             && self.patches.is_empty()

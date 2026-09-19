@@ -1,0 +1,51 @@
+# A user-defined operator is folded at compile time: the operands are built by
+# the class's constructor (generated or user-written), and the operator, like
+# any pure method of the class, is run on them. The singleton type ascriptions
+# only hold if the folding happened.
+Vec2 = Class {.x = Int; .y = Int}
+Vec2|<: Add(Vec2)|.
+    Output = Vec2
+    __add__ self, other: Vec2 = Vec2 {.x = self.x + other.x; .y = self.y + other.y}
+Vec2|<: Eq|.
+    __eq__ self, other: Vec2 = self.x == other.x and self.y == other.y
+Vec2.
+    new x, y = Vec2 {.x = x; .y = y}
+    norm1 self = abs(self.x) + abs(self.y)
+    scaled self, k: Int = Vec2 {.x = self.x * k; .y = self.y * k}
+
+A = Vec2.new 1, 2
+B = Vec2.new 10, 20
+C = A + B
+X0: {11} = C.x
+X1: {22} = C.y
+X2: {33} = (A + B).norm1()
+X3: {False} = A == B
+X4: {True} = A == Vec2.new(1, 2)
+X5: {6} = A.scaled(3).y
+assert X0 == 11 and X1 == 22 and X2 == 33
+assert not X3 and X4 and X5 == 6
+print! C.x, C.y
+
+# a class over a non-record base keeps the value as its `base`
+Leaf = Class Int
+Leaf.
+    get self = self::base
+Leaf|<: Neg|.
+    Output = Leaf
+    __neg__ self = Leaf.new(-self::base)
+L = Leaf.new 5
+Y0: {5} = L.get()
+Y1: {-5} = (-L).get()
+assert Y0 == 5 and Y1 == -5
+
+# the generated constructor of a subclass takes the merged record
+@Inheritable
+P = Class {.x = Int}
+P.
+    twice self = self.x * 2
+Q = Inherit P, Additional := {.y = Int}
+Q.
+    sum self = self.x + self.y
+Z0: {7} = Q.new({.x = 3; .y = 4}).sum()
+Z1: {6} = Q.new({.x = 3; .y = 4}).twice()
+assert Z0 == 7 and Z1 == 6

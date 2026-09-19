@@ -752,17 +752,8 @@ impl Context {
             return Ok((val, false));
         }
         if let ValueObj::Type(t) = &obj {
-            if let Some(sups) = self.get_nominal_super_type_ctxs(t.typ()) {
-                for ctx in sups {
-                    if let Some(val) = ctx.consts.get(ident.inspect()) {
-                        return Ok((val.clone(), false));
-                    }
-                    for methods in ctx.methods_list.iter() {
-                        if let Some(v) = methods.consts.get(ident.inspect()) {
-                            return Ok((v.clone(), false));
-                        }
-                    }
-                }
+            if let Some(val) = self.get_class_const(t.typ(), ident.inspect()) {
+                return Ok((val, false));
             }
             if let Some(val) = self.const_of_enclosing_methods(t.typ(), ident.inspect()) {
                 return Ok((val, false));
@@ -783,6 +774,35 @@ impl Context {
             ident.inspect(),
             None,
         ))
+    }
+
+    /// A constant or a pure method found *on* the class `typ` (`C.Twice`,
+    /// `C.new`), so the class is not one of its arguments.
+    ///
+    /// The constants come first, on the class and then on its methods blocks;
+    /// then the pure methods the same way. The generated `new` is one of those,
+    /// and so is a `new` the user wrote in a block of the class -- the generated
+    /// one is taken off the class when the user's is registered.
+    fn get_class_const(&self, typ: &Type, name: &str) -> Option<ValueObj> {
+        for ctx in self.get_nominal_super_type_ctxs(typ)? {
+            if let Some(val) = ctx.consts.get(name) {
+                return Some(val.clone());
+            }
+            for methods in ctx.methods_list.iter() {
+                if let Some(v) = methods.consts.get(name) {
+                    return Some(v.clone());
+                }
+            }
+            if let Some(subr) = ctx.pure_methods.get(name) {
+                return Some(ValueObj::Subr(subr.clone()));
+            }
+            for methods in ctx.methods_list.iter() {
+                if let Some(subr) = methods.pure_methods.get(name) {
+                    return Some(ValueObj::Subr(subr.clone()));
+                }
+            }
+        }
+        None
     }
 
     /// A constant the methods block of `typ` has registered so far, when this
@@ -1014,7 +1034,13 @@ impl Context {
                     )),
                 )),
             }?;
-            // TODO: __call__
+            // `C {.x = 1}` calls the class: its `__call__` is the constructor
+            let callee = match callee {
+                ValueObj::Type(ref t) => {
+                    self.get_class_const(t.typ(), "__call__").unwrap_or(callee)
+                }
+                other => other,
+            };
             let ValueObj::Subr(subr) = callee else {
                 return Err((
                     TyParam::Failure,
@@ -2288,18 +2314,69 @@ impl Context {
         }
     }
 
+    /// The subroutines named `name` this type context holds for the evaluator,
+    /// in registration order: a constant of the class itself (`Nat.__add__`),
+    /// its pure methods, then the constants and pure methods of each methods
+    /// block.
+    fn const_subrs_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a ConstSubr> + 'a {
+        let as_subr = |val: &'a ValueObj| match val {
+            ValueObj::Subr(subr) => Some(subr),
+            _ => None,
+        };
+        self.consts
+            .get(name)
+            .and_then(as_subr)
+            .into_iter()
+            .chain(self.pure_methods.get(name))
+            .chain(self.methods_list.iter().flat_map(move |methods| {
+                methods
+                    .consts
+                    .get(name)
+                    .and_then(as_subr)
+                    .into_iter()
+                    .chain(methods.pure_methods.get(name))
+            }))
+    }
+
+    /// The subroutine `name` of the class of a value (`"abc".replace`,
+    /// `C.new(...).__add__`), which takes the value as its first argument.
     fn get_const_op_subr(&self, ty: &Type, name: &str) -> Option<ConstSubr> {
         for ctx in self.get_nominal_super_type_ctxs(ty)? {
-            if let Some(ValueObj::Subr(subr)) = ctx.consts.get(name) {
-                return Some(subr.clone());
-            }
-            for methods in ctx.methods_list.iter() {
-                if let Some(ValueObj::Subr(subr)) = methods.consts.get(name) {
-                    return Some(subr.clone());
+            let mut found: Option<&ConstSubr> = None;
+            for subr in ctx.const_subrs_named(name) {
+                match found {
+                    None => found = Some(subr),
+                    // Two user methods of one name on one class: an `__add__`
+                    // in each of two trait impls, which the type checker tells
+                    // apart by the other operand. The emitted class keeps one
+                    // of them, and which is not for the evaluator to guess.
+                    Some(prev)
+                        if prev != subr
+                            && matches!((prev, subr), (ConstSubr::User(_), ConstSubr::User(_))) =>
+                    {
+                        return None;
+                    }
+                    Some(_) => {}
                 }
+            }
+            if let Some(subr) = found {
+                return Some(subr.clone());
             }
         }
         None
+    }
+
+    /// `-v` of a user class: its `__neg__`, run on the value.
+    fn eval_user_unop(&self, op: OpKind, val: ValueObj) -> Option<ValueObj> {
+        let subr = self.get_const_op_subr(&val.class(), op_to_name(op))?;
+        let args = ValueArgs::pos_only(vec![val]);
+        match self.call(subr, args, Location::Unknown) {
+            Ok(tp) => self
+                .convert_tp_into_value(tp)
+                .ok()
+                .filter(|v| !matches!(v, ValueObj::Failure)),
+            Err(_) => None,
+        }
     }
 
     fn eval_user_binop(&self, op: OpKind, lhs: ValueObj, rhs: ValueObj) -> Option<ValueObj> {
@@ -2678,51 +2755,52 @@ impl Context {
                 format!("{op}{val}"),
             ))
         };
-        match op {
-            Pos => match val {
-                ValueObj::Bool(b) => Ok(ValueObj::Nat(b as u64)),
+        let prim = match op {
+            Pos => match &val {
+                ValueObj::Bool(b) => Some(ValueObj::Nat(*b as u64)),
                 ValueObj::Nat(_)
                 | ValueObj::Int(_)
                 | ValueObj::Ratio(..)
                 | ValueObj::Float(_)
                 | ValueObj::Inf
-                | ValueObj::NegInf => Ok(val),
-                _ => Err(uncomputable(&val)),
+                | ValueObj::NegInf => Some(val.clone()),
+                _ => None,
             },
             Neg => match &val {
-                ValueObj::Bool(b) => Ok(ValueObj::Int(-(*b as i64))),
+                ValueObj::Bool(b) => Some(ValueObj::Int(-(*b as i64))),
                 // `Nat` is a `u64` but `Int` an `i32`, so negating can leave the range
-                ValueObj::Nat(n) => i64::try_from(*n)
-                    .map(|n| ValueObj::Int(-n))
-                    .map_err(|_| uncomputable(&val)),
-                ValueObj::Int(i) => i
-                    .checked_neg()
-                    .map(ValueObj::Int)
-                    .ok_or_else(|| uncomputable(&val)),
-                ValueObj::Ratio(n, d) => n
-                    .checked_neg()
-                    .map(|n| ValueObj::Ratio(n, *d))
-                    .ok_or_else(|| uncomputable(&val)),
-                ValueObj::Float(f) => Ok(ValueObj::Float(-*f)),
-                ValueObj::Inf => Ok(ValueObj::NegInf),
-                ValueObj::NegInf => Ok(ValueObj::Inf),
-                _ => Err(uncomputable(&val)),
+                ValueObj::Nat(n) => i64::try_from(*n).ok().map(|n| ValueObj::Int(-n)),
+                ValueObj::Int(i) => i.checked_neg().map(ValueObj::Int),
+                ValueObj::Ratio(n, d) => n.checked_neg().map(|n| ValueObj::Ratio(n, *d)),
+                ValueObj::Float(f) => Some(ValueObj::Float(-*f)),
+                ValueObj::Inf => Some(ValueObj::NegInf),
+                ValueObj::NegInf => Some(ValueObj::Inf),
+                _ => None,
             },
             // `~` is the bitwise complement (`~x == -(x + 1)`), so `Bool` follows
             // `Int` here (`~True == -2`), just like `UNARY_INVERT` does at runtime.
             Invert => match &val {
-                ValueObj::Bool(_) | ValueObj::Int(_) | ValueObj::Nat(_) => {
-                    val.clone().try_invert().ok_or_else(|| uncomputable(&val))
-                }
-                _ => Err(uncomputable(&val)),
+                ValueObj::Bool(_) | ValueObj::Int(_) | ValueObj::Nat(_) => val.clone().try_invert(),
+                _ => None,
             },
-            Not => match val {
-                ValueObj::Bool(b) => Ok(ValueObj::Bool(!b)),
-                ValueObj::Type(lhs) => Ok(self.eval_not_type(lhs)),
-                val => Err(uncomputable(&val)),
+            Not => match &val {
+                ValueObj::Bool(b) => Some(ValueObj::Bool(!*b)),
+                ValueObj::Type(lhs) => Some(self.eval_not_type(lhs.clone())),
+                _ => None,
             },
-            _other => unreachable_error!(self),
+            _other => return unreachable_error!(self),
+        };
+        if let Some(v) = prim {
+            return Ok(v);
         }
+        // a user class's operator; `not` has no method of its own (Python
+        // asks `__bool__`), so it is not looked up
+        let user = if matches!(op, Not) {
+            None
+        } else {
+            self.eval_user_unop(op, val.clone())
+        };
+        user.ok_or_else(|| uncomputable(&val))
     }
 
     /// val: may be unevaluated

@@ -513,6 +513,11 @@ fn exec_const_wide_int() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_const_class_op() -> Result<(), ()> {
+    expect_success("tests/should_ok/const_class_op.er", 0)
+}
+
+#[test]
 fn exec_recursive_multi_arm() -> Result<(), ()> {
     expect_success("tests/should_ok/recursive_multi_arm.er", 0)
 }
@@ -984,6 +989,11 @@ fn exec_const_nonconst_call_err() -> Result<(), ()> {
 #[test]
 fn exec_const_op_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/const_op.er", 0, 5)
+}
+
+#[test]
+fn exec_const_ambiguous_op_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/const_ambiguous_op.er", 0, 1)
 }
 
 #[test]

@@ -1,0 +1,6 @@
+# `{1, 2}.MutType!` keeps the length, as `[1, 2].MutType!` does (`add!` erases it)
+s: Set!(Int, 1) = !{1}
+t: {Int; 2}! = !{1, 2}
+t.add! 3
+assert t == {1, 2, 3}
+print! s, t

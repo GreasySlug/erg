@@ -2647,7 +2647,7 @@ impl Context {
 
     /// `GenericSet` and `Set(T, N)`.
     fn build_set_classes(&self, obj: &Context, qv: &QVars, vis: &Visibility) -> Box<SetClasses> {
-        let QVars { T, .. } = qv;
+        let QVars { T, N, .. } = qv;
         let mut generic_set = Self::builtin_mono_class(GENERIC_SET, 1);
         generic_set.register_superclass(Obj, obj);
         let mut set_eq = Self::builtin_methods(Some(mono(EQ)), 2);
@@ -2680,6 +2680,11 @@ impl Context {
         /* Set */
         let mut set_ =
             Self::builtin_poly_class(SET, vec![PS::t_nd(TY_T), PS::named_nd(TY_N, Nat)], 10);
+        // the methods take and return a set of any length (`Set(T, _)`); the
+        // class itself is `Set(T, N)`, like `List(T, N)`, so that `N` is bound
+        // by a receiver's length where the class's parameters are substituted
+        // (`{1, 2}.MutType!`)
+        let set_t_n = poly(SET, vec![ty_tp(T.clone()), N.clone()]);
         let set_t = set_t(T.clone(), TyParam::erased(Nat));
         let out_set = out_set_t(T.clone(), TyParam::erased(Nat));
         set_.register_superclass(mono(GENERIC_SET), &generic_set);
@@ -2764,7 +2769,11 @@ impl Context {
         )
         .quantify();
         set_.register_builtin_erg_impl(FUNC_UNION, union_t, Immutable, Visibility::BUILTIN_PUBLIC);
-        let mut_type = ValueObj::builtin_class(poly(MUT_SET, vec![TyParam::t(T.clone())]));
+        // {T; N}.MutType! = {T; N}! (the length is kept; `add!` erases it). The
+        // impl is on `Set(T, N)`, not on `set_t` (`Set(T, _)`), so that `N` is
+        // bound by the receiver's length when the projection is evaluated
+        let mut_type =
+            ValueObj::builtin_class(poly(MUT_SET, vec![TyParam::t(T.clone()), N.clone()]));
         let mut set_mutizable = Self::builtin_methods(Some(mono(MUTIZABLE)), 2);
         set_mutizable.register_builtin_const(
             MUTABLE_MUT_TYPE,
@@ -2772,7 +2781,7 @@ impl Context {
             None,
             mut_type,
         );
-        set_.register_trait_methods(set_t.clone(), set_mutizable);
+        set_.register_trait_methods(set_t_n.clone(), set_mutizable);
         let mut set_iterable =
             Self::builtin_methods(Some(poly(ITERABLE, vec![ty_tp(T.clone())])), 2);
         let set_iter = poly(SET_ITERATOR, vec![ty_tp(T.clone())]);
@@ -2830,7 +2839,7 @@ impl Context {
         set_.register_trait_methods(set_t.clone(), set_show);
         Box::new(SetClasses {
             generic_set,
-            set_t,
+            set_t: set_t_n,
             set_,
         })
     }

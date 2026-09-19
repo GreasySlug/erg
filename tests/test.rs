@@ -533,6 +533,11 @@ fn exec_mut_composite_type() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_set_len() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_set_len.er", 0)
+}
+
+#[test]
 fn exec_recursive_multi_arm() -> Result<(), ()> {
     expect_success("tests/should_ok/recursive_multi_arm.er", 0)
 }

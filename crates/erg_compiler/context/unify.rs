@@ -2275,6 +2275,11 @@ impl Context {
         loc: &impl Locational,
         param_name: Option<&Str>,
     ) -> TyCheckResult<()> {
+        // `P.foo(1)`: a patch is the namespace the method is taken from, not
+        // its receiver; `self` is the first argument of the call
+        if matches!(sub_self, Type::Patch) {
+            return Ok(());
+        }
         let unifier = Unifier::new(self, loc, None, false, param_name.cloned());
         unifier.sub_unify(sub_self, super_self)?;
         let super_self = match super_self {

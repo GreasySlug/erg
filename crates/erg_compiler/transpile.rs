@@ -1232,9 +1232,14 @@ impl PyScriptGenerator {
             if let Some(name) = debind(attr) {
                 out.push_str(&demangle(&name));
                 out.push('(');
-                self.write_expr(*call.obj, out);
-                out.push_str(", ");
-                self.write_args(call.args, is_py_api, enc, out);
+                // `1.foo()`: the receiver is the first argument of the patch's
+                // function; `P1.foo(1)`: the patch only names the function, and
+                // the receiver is among the arguments already
+                if !matches!(call.obj.ref_t(), Type::Patch) {
+                    self.write_expr(*call.obj, out);
+                    out.push_str(", ");
+                }
+                self.write_args(call.args, is_py_api, Enclosure::None, out);
                 out.push(')');
                 return;
             }

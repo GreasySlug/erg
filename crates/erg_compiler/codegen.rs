@@ -3732,7 +3732,12 @@ impl PyCodeGenerator {
         self.emit_push_null();
         self.emit_load_name_instr(method_name);
         self.fixup_push_null_order();
-        args.insert_pos(0, PosArg::new(obj));
+        // `1.foo()`: the receiver is the first argument of the patch's function;
+        // `P1.foo(1)`: the patch only names the function, and the receiver is
+        // among the arguments already
+        if !matches!(obj.ref_t(), crate::ty::Type::Patch) {
+            args.insert_pos(0, PosArg::new(obj));
+        }
         self.emit_args_311(args, Name);
     }
 

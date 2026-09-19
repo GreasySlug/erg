@@ -1,0 +1,18 @@
+# A patch method is called through the patch (`P1.foo(1)`), which is how two
+# patches that both define `foo` for `Int` are told apart.
+P1 = Patch Int
+P1.
+    foo self = self + 1
+P2 = Patch Int
+P2.
+    foo self = self + 2
+assert P1.foo(1) == 2
+assert P2.foo(1) == 3
+# a patch of a subtype is more specific than those of its supertype and wins
+PN = Patch Nat
+PN.
+    foo self = self + 10
+assert 1.foo() == 11
+i: Int = -1
+assert P1.foo(i) == 0
+print! P1.foo(1), P2.foo(1), 1.foo()

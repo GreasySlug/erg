@@ -992,7 +992,10 @@ impl Context {
         // bound method/instance attr
         match self.get_bound_attr_from_nominal_t(obj, ident, input, namespace) {
             Triple::Ok(vi) => {
-                if let Some(self_t) = vi.t.self_t() {
+                // `P.foo` of a patch is the method itself, `self` still to be
+                // passed (`P.foo(1)`), as `Int.abs` is of the class
+                let is_namespace = matches!(obj.ref_t(), Type::Patch);
+                if let Some(self_t) = vi.t.self_t().filter(|_| !is_namespace) {
                     let list = UndoableLinkedList::new();
                     if let Err(errs) = self
                         .undoable_sub_unify(obj.ref_t(), self_t, obj, &list, Some(&"self".into()))
@@ -1637,6 +1640,12 @@ impl Context {
     // Note that the method may be static.
     /// Search an attribute of patches applicable to `t`
     /// (e.g. `IntDouble = Patch Int` provides `.double` for `Int`).
+    ///
+    /// A patch of a subtype (`Patch Nat`) is more specific than one of its
+    /// supertype (`Patch Int`) and wins. Two patches on the same footing that
+    /// both define the attribute make it ambiguous: the emitted program calls
+    /// one of them, and which is not for the checker to guess, so the call
+    /// has to name the patch (`P1.foo(1)`).
     fn get_patch_attr_info(
         &self,
         t: &Type,
@@ -1645,30 +1654,79 @@ impl Context {
         input: &Input,
         namespace: &Context,
     ) -> SingleTyCheckResult<Option<VarInfo>> {
+        let mut found: Vec<(&Context, &VarInfo)> = vec![];
         for patch in self.find_patches_of(t) {
-            let vi = if callable_only {
-                patch.get_current_scope_callable(&attr_name.name)
-            } else {
-                patch.get_current_scope_non_param(&attr_name.name)
-            };
-            if let Some(vi) = vi {
-                self.validate_visibility(attr_name, vi, input, namespace)?;
-                return Ok(Some(vi.clone()));
-            }
-            for methods_ctx in patch.methods_list.iter() {
-                let vi = if callable_only {
-                    methods_ctx.get_current_scope_callable(&attr_name.name)
-                } else {
-                    methods_ctx.get_current_scope_non_param(&attr_name.name)
-                };
-                if let Some(vi) = vi {
-                    self.validate_visibility(attr_name, vi, input, namespace)?;
-                    return Ok(Some(vi.clone()));
-                }
+            if let Some(vi) = Self::patch_attr(patch, &attr_name.name, callable_only)
+                && !found.iter().any(|(other, _)| other.name == patch.name)
+            {
+                found.push((patch, vi));
             }
         }
-        // `.unwrap`/`.unwrap_or`/... of a `T or E` value
-        Ok(self.get_unwrap_info(t, attr_name))
+        let base_of = |patch: &Context| match &patch.kind {
+            ContextKind::Patch(base) => base.clone(),
+            ContextKind::GluePatch(tr_impl) => tr_impl.sub_type.clone(),
+            _ => Type::Never,
+        };
+        let is_shadowed = |patch: &Context| {
+            found.iter().any(|(other, _)| {
+                other.name != patch.name
+                    && self.subtype_of(&base_of(other), &base_of(patch))
+                    && !self.subtype_of(&base_of(patch), &base_of(other))
+            })
+        };
+        let candidates = found
+            .iter()
+            .filter(|(patch, _)| !is_shadowed(patch))
+            .collect::<Vec<_>>();
+        match candidates.as_slice() {
+            // `.unwrap`/`.unwrap_or`/... of a `T or E` value
+            [] => Ok(self.get_unwrap_info(t, attr_name)),
+            [(_, vi)] => {
+                self.validate_visibility(attr_name, vi, input, namespace)?;
+                Ok(Some((*vi).clone()))
+            }
+            _ => {
+                let patches = candidates
+                    .iter()
+                    .map(|(patch, _)| patch.name.rsplit("::").next().unwrap_or(""))
+                    .collect::<Vec<_>>();
+                // the class, not the singleton type of the receiver (`{1}`)
+                let class = match t {
+                    Type::Refinement(refine) => refine.t.as_ref(),
+                    other => other,
+                };
+                Err(TyCheckError::ambiguous_patch_attr_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    attr_name.loc(),
+                    self.caused_by(),
+                    attr_name.inspect(),
+                    class,
+                    &patches,
+                ))
+            }
+        }
+    }
+
+    /// The attribute `name` the patch, or one of its methods blocks, defines
+    fn patch_attr<'a>(
+        patch: &'a Context,
+        name: &VarName,
+        callable_only: bool,
+    ) -> Option<&'a VarInfo> {
+        let lookup = |ctx: &'a Context| {
+            if callable_only {
+                ctx.get_current_scope_callable(name)
+            } else {
+                ctx.get_current_scope_non_param(name)
+            }
+        };
+        lookup(patch).or_else(|| {
+            patch
+                .methods_list
+                .iter()
+                .find_map(|methods| lookup(&methods.ctx))
+        })
     }
 
     fn search_method_info(
@@ -2646,7 +2704,11 @@ impl Context {
         // method: obj: 1, subr: (self: Int, other: Int) -> Int
         // non-method: obj: Int, subr: (self: Int, other: Int) -> Int
         // FIXME: staticmethod
-        let is_method_call = subr.self_t().is_some() && !obj.ref_t().is_singleton_refinement_type();
+        // `P.foo(1)`: a patch, like a class (`Int.abs(-1)`), is the namespace
+        // the method is taken from, not the receiver
+        let is_method_call = subr.self_t().is_some()
+            && !obj.ref_t().is_singleton_refinement_type()
+            && !matches!(obj.ref_t(), Type::Patch);
         let callee = if let Some(ident) = attr_name {
             if is_method_call {
                 obj.clone()

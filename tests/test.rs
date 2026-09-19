@@ -518,6 +518,11 @@ fn exec_const_class_op() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_patch_qualified() -> Result<(), ()> {
+    expect_success("tests/should_ok/patch_qualified.er", 0)
+}
+
+#[test]
 fn exec_recursive_multi_arm() -> Result<(), ()> {
     expect_success("tests/should_ok/recursive_multi_arm.er", 0)
 }
@@ -1013,6 +1018,14 @@ fn exec_type_spec_hint2_err() -> Result<(), ()> {
             ),
             Some("add the `@Inheritable` decorator to the definition of C"),
         ],
+    )
+}
+
+#[test]
+fn exec_ambiguous_patch_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/ambiguous_patch.er",
+        vec![Some("call it through the patch: P1.foo(...), P2.foo(...)")],
     )
 }
 

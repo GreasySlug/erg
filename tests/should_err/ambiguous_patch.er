@@ -1,0 +1,9 @@
+# Two patches of `Int` both define `foo`: which one `1.foo()` would call is
+# not for the checker to guess, so the call has to name the patch.
+P1 = Patch Int
+P1.
+    foo self = self + 1
+P2 = Patch Int
+P2.
+    foo self = self + 2
+print! 1.foo() # ERR

@@ -470,6 +470,51 @@ impl TyCheckError {
         )
     }
 
+    /// `1.foo()` where the patches `patches` all give `typ` a `foo`. Calling
+    /// it through the patch (`P1.foo(1)`) says which one.
+    pub fn ambiguous_patch_attr_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        attr: &str,
+        typ: &Type,
+        patches: &[&str],
+    ) -> Self {
+        let calls = patches
+            .iter()
+            .map(|patch| {
+                let call = format!("{patch}.{attr}(...)");
+                StyledString::new(call, Some(HINT), Some(ATTR)).to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let hint = switch_lang!(
+            "japanese" => format!("パッチを指定して呼び出してください: {calls}"),
+            "simplified_chinese" => format!("请通过补丁调用: {calls}"),
+            "traditional_chinese" => format!("請透過補丁呼叫: {calls}"),
+            "english" => format!("call it through the patch: {calls}"),
+        );
+        let attr = StyledString::new(attr, Some(ERR), Some(ATTR));
+        let patches = patches.join(", ");
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
+                switch_lang!(
+                    "japanese" => format!("{typ}の{attr}は曖昧です: パッチ{patches}がいずれも定義しています"),
+                    "simplified_chinese" => format!("{typ}的{attr}有歧义：补丁{patches}都定义了它"),
+                    "traditional_chinese" => format!("{typ}的{attr}有歧義：補丁{patches}都定義了它"),
+                    "english" => format!("{attr} of {typ} is ambiguous: the patches {patches} all define it"),
+                ),
+                errno,
+                TypeError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
     pub fn default_param_not_found_error(
         input: Input,
         errno: usize,

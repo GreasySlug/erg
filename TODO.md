@@ -50,7 +50,7 @@
   - [x] Method definition
     - [x] Simple method definition
     - [x] Trait implementation
-  - [ ] Mutable composite types written with a postfix `!` (`[Int; N]!`, `{Int; N}!`, `{Str: Int}!` as the documentation writes them; the parser only knows `Int!` and `List!(Int, N)`)
+  - [x] Mutable composite types written with a postfix `!` (`[Int; N]!`, `{Int; N}!`, `{Str: Int}!` as the documentation writes them: the `!` is moved onto the name, `List!(Int, N)`)
     - [ ] Mutable enum types (`{0, 1}!`): no runtime representation yet
   - [x] Type definition
     - [x] Class definition

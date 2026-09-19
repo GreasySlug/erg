@@ -1,3 +1,4 @@
+use erg_common::Str;
 use erg_common::error::{Location, did_you_mean};
 use erg_common::switch_lang;
 use erg_common::traits::{Locational, Stream};
@@ -7,7 +8,7 @@ use crate::ast::*;
 use crate::desugar::Desugarer;
 use crate::error::ParseError;
 use crate::show::SourceDisplay;
-use crate::token::TokenKind;
+use crate::token::{Token, TokenKind};
 
 // The APIs defined below are also used by `ASTLowerer` to interpret expressions as types.
 impl Parser {
@@ -585,6 +586,65 @@ impl Parser {
         }
     }
 
+    /// `[T; N]!`, `{T; N}!`, `{K: V}!`: the `!` is moved onto the name of the
+    /// type (`List!(T, N)`, `Set!(T, N)`, `Dict!({K: V})`), which is what the
+    /// checker knows. A record or a refinement type has no mutable version of
+    /// its own: its element type does (`{x = Int!}`), and that is suggested.
+    /// A mutable enum type (`{0, 1}!`) has no representation yet.
+    fn mutable_type_spec(op: Token, operand: Expr) -> Result<TypeSpec, ParseError> {
+        let loc = Location::concat(&operand, &op);
+        let poly = |name: &'static str, args: Vec<ConstExpr>| {
+            let ident = Identifier::private_with_loc(Str::ever(name), op.loc());
+            let args = args.into_iter().map(ConstPosArg::new).collect();
+            let args = ConstArgs::pos_only(args, None);
+            TypeSpec::PreDeclTy(PreDeclTypeSpec::poly(ConstAccessor::Local(ident), args))
+        };
+        match operand {
+            Expr::List(List::WithLength(lis)) => {
+                let elem = Self::validate_const_expr(lis.elem.expr)?;
+                let len = Self::validate_const_expr(*lis.len)?;
+                Ok(poly("List!", vec![elem, len]))
+            }
+            Expr::Set(Set::WithLength(set)) => {
+                let elem = Self::validate_const_expr(set.elem.expr)?;
+                let len = Self::validate_const_expr(*set.len)?;
+                Ok(poly("Set!", vec![elem, len]))
+            }
+            Expr::Dict(dict @ Dict::Normal(_)) => {
+                let dict = Self::validate_const_expr(Expr::Dict(dict))?;
+                Ok(poly("Dict!", vec![dict]))
+            }
+            Expr::Set(Set::Normal(_)) => Err(ParseError::feature_error(
+                line!() as usize,
+                loc,
+                "mutable enum types",
+            )),
+            Expr::Record(rec) => {
+                let mut err = ParseError::expect_type_specified(line!() as usize, loc);
+                if let Ok(rec) = Self::record_to_record_type_spec(rec)
+                    && let Some((name, ty)) = rec.attrs.first()
+                {
+                    let rest = if rec.attrs.len() > 1 { "; ..." } else { "" };
+                    let suggestion =
+                        format!("{{{} = {}!{rest}}}", name.to_source(), ty.to_source());
+                    err.set_hint(did_you_mean(suggestion));
+                }
+                Err(err)
+            }
+            Expr::Set(Set::Refinement(set)) => {
+                let mut err = ParseError::expect_type_specified(line!() as usize, loc);
+                err.set_hint(did_you_mean(format!(
+                    "{{{}: {}! | {}}}",
+                    set.var.to_source(),
+                    set.typ.to_source(),
+                    set.pred.to_source()
+                )));
+                Err(err)
+            }
+            _ => Err(ParseError::expect_type_specified(line!() as usize, loc)),
+        }
+    }
+
     pub fn expr_to_type_spec(rhs: Expr) -> Result<TypeSpec, ParseError> {
         match rhs {
             Expr::Accessor(acc) => Self::accessor_to_type_spec(acc),
@@ -649,6 +709,11 @@ impl Parser {
                     let err = ParseError::expect_type_specified(line!() as usize, bin.loc());
                     Err(err)
                 }
+            }
+            // `[Int; N]!`: the mutable version of a composite type
+            Expr::UnaryOp(unary) if unary.op.is(TokenKind::PostfixMutate) => {
+                let (op, operand) = unary.deconstruct();
+                Self::mutable_type_spec(op, operand)
             }
             Expr::Literal(lit) => {
                 let mut err = ParseError::expect_type_specified(line!() as usize, lit.loc());

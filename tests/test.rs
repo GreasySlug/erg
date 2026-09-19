@@ -523,6 +523,11 @@ fn exec_patch_qualified() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_composite_type() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_composite_type.er", 0)
+}
+
+#[test]
 fn exec_recursive_multi_arm() -> Result<(), ()> {
     expect_success("tests/should_ok/recursive_multi_arm.er", 0)
 }
@@ -1030,6 +1035,26 @@ fn exec_ambiguous_patch_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_composite_type_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/mut_composite_type.er",
+        vec![
+            None,
+            Some("Do you mean `{x = Int!}`?"),
+            Some("Do you mean `{I: Int! | I > 0}`?"),
+        ],
+    )
+}
+
+#[test]
+fn exec_postfix_mutate_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/postfix_mutate.er",
+        vec![Some("Do you mean `![1, 2]`?")],
+    )
+}
+
+#[test]
 fn exec_type_spec_hint_err() -> Result<(), ()> {
     expect_error_hints(
         "tests/should_err/type_spec_hint.er",
@@ -1041,7 +1066,6 @@ fn exec_type_spec_hint_err() -> Result<(), ()> {
             Some("Do you mean `{x = Int}`?"),
             Some("Do you mean `{x = Int!}`?"),
             Some("Do you mean `{I: Int! | I > 0}`?"),
-            Some("Do you mean `[Int!; 2]`?"),
             Some("Do you mean `{1}`?"),
             Some("Do you mean `NoneType`?"),
         ],

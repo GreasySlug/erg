@@ -8,7 +8,7 @@ use erg_common::config::{ErgConfig, ErgMode};
 use erg_common::consts::{ELS, ERG_MODE, PYTHON_MODE};
 use erg_common::dict;
 use erg_common::dict::Dict;
-use erg_common::error::{Location, MultiErrorDisplay};
+use erg_common::error::{Location, MultiErrorDisplay, did_you_mean};
 use erg_common::fresh::FreshNameGenerator;
 use erg_common::pathutil::{NormalizedPathBuf, mod_name};
 use erg_common::set;
@@ -25,6 +25,7 @@ use erg_parser::ast::{self, AscriptionKind, DefId, InlineModule, VisModifierSpec
 use erg_parser::ast::{AST, OperationKind, TypeSpecWithOp, VarName};
 use erg_parser::build_ast::{ASTBuildable, ASTBuilder as DefaultASTBuilder};
 use erg_parser::desugar::Desugarer;
+use erg_parser::show::SourceDisplay;
 use erg_parser::token::{Token, TokenKind};
 
 use crate::artifact::{BuildRunnable, Buildable, CompleteArtifact, IncompleteArtifact};
@@ -1801,6 +1802,27 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             return self.lower_try_op(unary);
         }
         let mut errors = LowerErrors::empty();
+        let mut unary = unary;
+        // `[1, 2]!`: a postfix `!` makes the mutable version of a *type*
+        // (`x: [Int; 2]!`); of a value, the mutation operator is a prefix one
+        if unary.op.is(TokenKind::PostfixMutate) {
+            let operand = unary.args[0].to_source();
+            errors.push(LowerError::syntax_error(
+                self.input().clone(),
+                line!() as usize,
+                unary.loc(),
+                self.module.context.caused_by(),
+                switch_lang!(
+                    "japanese" => "可変演算子は、後置演算子ではなく前置演算子です",
+                    "simplified_chinese" => "突变运算符是前缀运算符，不是后缀运算符",
+                    "traditional_chinese" => "突變運算符是前綴運算符，不是後綴運算符",
+                    "english" => "the mutation operator is a prefix operator, not a postfix operator",
+                )
+                .to_string(),
+                Some(did_you_mean(format!("!{operand}"))),
+            ));
+            unary.op.kind = TokenKind::Mutate;
+        }
         let mut args = unary.args.into_iter();
         let arg = self
             .lower_expr(*args.next().unwrap(), None)

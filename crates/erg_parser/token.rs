@@ -60,6 +60,9 @@ pub enum TokenKind {
     // PreAt,     // @ (unary)
     /// ! (unary)
     Mutate,
+    /// `!` after a composite type (`[Int; N]!`); the parser makes it out of
+    /// a `Mutate` that follows a closing bracket, the lexer never does
+    PostfixMutate,
     PreStar,    // * (unary)
     PreDblStar, // ** (unary)
     /// ? (postfix)
@@ -258,7 +261,7 @@ impl TokenKind {
             PrePlus | PreMinus | PreBitNot | Mutate | PreStar | PreDblStar | RefOp | RefMutOp => {
                 TokenCategory::UnaryOp
             }
-            Try => TokenCategory::PostfixOp,
+            Try | PostfixMutate => TokenCategory::PostfixOp,
             Comma | Colon | DblColon | SupertypeOf | SubtypeOf | As | Dot | Pipe | Walrus
             | Inclusion => TokenCategory::SpecialBinOp,
             Assign => TokenCategory::DefOp,

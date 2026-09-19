@@ -1,0 +1,11 @@
+# `[Int; N]!` is `List!(Int, N)`, as the documentation writes it; the `!` is
+# moved onto the name of the type. So are `{Int; N}!` and `{Str: Int}!`.
+xs: [Int; 2]! = ![1, 2]
+xs.push! 3
+assert xs == [1, 2, 3]
+d: {Str: Int}! = !{"a": 1}
+assert d["a"] == 1
+ys: [Int; 2]! = ![1, 2]
+f(l: [Int; 2]!) = len(l)
+assert f(ys) == 2
+print! xs, d

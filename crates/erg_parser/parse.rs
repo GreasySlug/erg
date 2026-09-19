@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::mem;
 
 use erg_common::config::ErgConfig;
-use erg_common::error::{Location, did_you_mean};
+use erg_common::error::Location;
 use erg_common::io::{Input, InputKind};
 use erg_common::set::Set as HashSet;
 use erg_common::str::Str;
@@ -23,7 +23,6 @@ use crate::error::{
     ParserRunnerErrors,
 };
 use crate::lex::Lexer;
-use crate::show::SourceDisplay;
 use crate::token::{Token, TokenCategory, TokenKind, TokenStream};
 
 use TokenCategory as TC;
@@ -817,30 +816,12 @@ impl Parser {
         ParseError::invalid_chunk_error(Self::errno(), loc)
     }
 
-    /// The hint for `x: {x = Int}!`, a `!` after the closing brace or bracket of
-    /// the type of an ascription (the cursor is on the `!`). A type in braces or
-    /// brackets has no mutable version of its own: the element type does
-    /// (`{x = Int!}`, `{I: Int! | ...}`, `[Int!; 3]`), and that is what is suggested.
-    fn mutable_type_hint(expr: &Expr) -> Option<String> {
-        let Expr::TypeAscription(tasc) = expr else {
-            return None;
-        };
-        let suggestion = match &tasc.t_spec.t_spec {
-            TypeSpec::Record(rec) => {
-                let (name, ty) = rec.attrs.first()?;
-                let rest = if rec.attrs.len() > 1 { "; ..." } else { "" };
-                format!("{{{} = {}!{rest}}}", name.to_source(), ty.to_source())
-            }
-            TypeSpec::Refinement(refine) => format!(
-                "{{{}: {}! | {}}}",
-                refine.var.content,
-                refine.typ.to_source(),
-                refine.pred.to_source()
-            ),
-            TypeSpec::List(lis) => format!("[{}!; {}]", lis.ty.to_source(), lis.len.to_source()),
-            _ => return None,
-        };
-        Some(did_you_mean(suggestion))
+    /// Whether `r` starts exactly where `l` ends (`]!`, not `] !`).
+    fn adjacent(l: &impl Locational, r: &impl Locational) -> bool {
+        l.ln_end().is_some()
+            && l.ln_end() == r.ln_begin()
+            && l.col_end().is_some()
+            && l.col_end() == r.col_begin()
     }
 
     /// Fails because something other than a call follows the `|>` of the expression
@@ -1119,14 +1100,7 @@ impl Parser {
                         ..ExprCtx::CHUNK
                     }) {
                         if !self.cur_is(EOF) && !self.cur_category_is(TC::Separator) {
-                            let hint = self
-                                .cur_is(Mutate)
-                                .then(|| Self::mutable_type_hint(&expr))
-                                .flatten();
-                            let mut err = self.skip_and_throw_invalid_chunk_err(expr.loc());
-                            if let Some(hint) = hint {
-                                err.set_hint(hint);
-                            }
+                            let err = self.skip_and_throw_invalid_chunk_err(expr.loc());
                             self.errs.push(err);
                         }
                         chunks.push(expr);
@@ -2506,6 +2480,24 @@ impl Parser {
                     })?;
                     let t_spec_op = TypeSpecWithOp::new(op, t_spec, t_spec_as_expr);
                     lhs = lhs.type_asc_expr(t_spec_op);
+                }
+                // `[Int; N]!`, `{Int; N}!`, `{Str: Int}!`: the mutable version of a
+                // composite type, as the documentation writes it (`Int!` and `List!`
+                // are names, but a bracket cannot carry the `!`). Only a `!` that
+                // follows the closing bracket directly, so that the prefix `!` of a
+                // following operand is not taken; whether a type is what is being
+                // written is for the type spec (or the lowerer) to tell
+                Some(t)
+                    if t.is(Mutate)
+                        && matches!(
+                            lhs,
+                            Expr::List(_) | Expr::Set(_) | Expr::Dict(_) | Expr::Record(_)
+                        )
+                        && Self::adjacent(&lhs, t) =>
+                {
+                    let mut op = self.lpop();
+                    op.kind = PostfixMutate;
+                    lhs = Expr::UnaryOp(UnaryOp::new(op, lhs));
                 }
                 // error propagation operator (e.g. `f()?`)
                 // binds tighter than any binary operator, like `.attr` or `[i]`

@@ -6,6 +6,7 @@
 //! falls back to the dump.
 
 use crate::ast::*;
+use crate::token::TokenCategory;
 
 pub trait SourceDisplay {
     fn to_source(&self) -> String;
@@ -78,6 +79,9 @@ impl SourceDisplay for Expr {
                 bin.op.content,
                 operand(&bin.args[1])
             ),
+            Expr::UnaryOp(unary) if unary.op.category_is(TokenCategory::PostfixOp) => {
+                format!("{}{}", operand(&unary.args[0]), unary.op.content)
+            }
             Expr::UnaryOp(unary) => format!("{}{}", unary.op.content, operand(&unary.args[0])),
             Expr::Call(call) => {
                 let attr = call

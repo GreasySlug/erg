@@ -1,0 +1,5 @@
+# The `!` of `[Int; N]!` is the mutable version of the type; a record or a
+# refinement type has none of its own, and a mutable enum type is not there yet.
+b: {0, 1}! = !0 # ERR
+c: {x = Int}! = !{x = 1} # ERR
+d: {I: Int | I > 0}! = !1 # ERR

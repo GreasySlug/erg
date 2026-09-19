@@ -6,6 +6,5 @@ d: [Int, Str] = [1] # ERR
 e: {x: Int} = {x = 1} # ERR
 f: {x = Int}! = !{x = 1} # ERR
 g: {I: Int | I > 0}! = !1 # ERR
-h: [Int; 2]! = ![1, 2] # ERR
 i: 1 = 1 # ERR
 j: None = None # ERR

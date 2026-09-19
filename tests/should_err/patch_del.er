@@ -1,0 +1,6 @@
+P1 = Patch Int
+P1.
+    foo self = self + 1
+Del P1.foo
+Del P1.foo # ERR
+Del P1.bar # ERR

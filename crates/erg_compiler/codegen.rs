@@ -2997,9 +2997,19 @@ impl PyCodeGenerator {
     // Binop implementations are in codegen_v307.rs, codegen_v309.rs, codegen_v311.rs
 
     fn emit_del_instr(&mut self, mut args: Args) {
-        let Some(Expr::Accessor(Accessor::Ident(ident))) = args.remove_left_or_key("obj") else {
-            log!(err "del instruction requires an identifier");
-            return;
+        let ident = match args.remove_left_or_key("obj") {
+            Some(Expr::Accessor(Accessor::Ident(ident))) => ident,
+            // `Del P1.foo`: the method is a function of the module
+            Some(Expr::Accessor(Accessor::Attr(mut attr))) if debind(&attr.ident).is_some() => {
+                let func = debind(&attr.ident).unwrap();
+                attr.ident.raw.vis = VisModifierSpec::Private;
+                attr.ident.vi.py_name = Some(func);
+                attr.ident
+            }
+            _ => {
+                log!(err "del instruction requires an identifier");
+                return;
+            }
         };
         log!(info "entered {} ({ident})", fn_name!());
         let escaped = escape_ident(ident);

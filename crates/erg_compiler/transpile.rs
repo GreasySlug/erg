@@ -1002,6 +1002,19 @@ impl PyScriptGenerator {
                 self.write_expr(call.args.remove(0), out);
                 out.push_str("))");
             }
+            // `del x`; a patch method (`Del P1.foo`) is a function of the module
+            Some("Del") => {
+                out.push_str("del ");
+                match call.args.remove(0) {
+                    Expr::Accessor(Accessor::Attr(attr)) if debind(&attr.ident).is_some() => {
+                        out.push_str(&demangle(&debind(&attr.ident).unwrap()));
+                    }
+                    Expr::Accessor(Accessor::Ident(ident)) => {
+                        out.push_str(&Self::transpile_ident(ident));
+                    }
+                    other => self.write_expr(other, out),
+                }
+            }
             Some("if" | "if!") => self.write_if(call, out),
             Some("for" | "for!") => self.write_for(call, out),
             Some("while" | "while!") => self.write_while(call, out),

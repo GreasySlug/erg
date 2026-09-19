@@ -58,10 +58,10 @@
     - [x] Structural trait definition
     - [x] Polymorphic class definition (`C|T| = Class ...`, `C T = Class ...`, `C(T).` / `C.` methods)
     - [x] Polymorphic trait definition (`Tr|T| = Trait ...`, `Tr T = Trait ...`, `C|<: Tr(Int)|.` impls, `|A <: Tr(T)|` bounds)
-  - [ ] Patch definition
+  - [x] Patch definition
     - [x] Glue Patch definition (type-check level; runtime dispatch in generic bodies is not yet supported)
     - [x] Two patches defining one method for one type: an error that says to call it through the patch (`P1.foo(1)`); a patch of a subtype takes precedence
-    - [ ] `Del` of a patch method (`Del P1.foo`)
+    - [x] `Del` of a patch method (`Del P1.foo`)
   - [x] Range object
   - [x] Decorator
   - [x] Comprehension

@@ -3531,6 +3531,51 @@ impl Context {
         }
     }
 
+    /// `Del P1.foo`: the method `ident` of the patch `patch` (an expression of
+    /// type `Patch`) is removed, so that a `foo` another patch gives the type
+    /// is the one found from now on.
+    pub fn del_patch_method(
+        &mut self,
+        patch: &hir::Expr,
+        ident: &hir::Identifier,
+    ) -> CompileResult<()> {
+        let input = self.cfg.input.clone();
+        let caused_by = self.caused_by();
+        let name = patch.local_name().unwrap_or("");
+        let Some(patch_ctx) = self.patches.get_mut(name) else {
+            return Err(CompileErrors::from(CompileError::no_var_error(
+                input,
+                line!() as usize,
+                patch.loc(),
+                caused_by,
+                name,
+                None,
+            )));
+        };
+        let attr = &ident.inspect()[..];
+        let removed = patch_ctx.locals.remove(attr).or_else(|| {
+            patch_ctx
+                .methods_list
+                .iter_mut()
+                .find_map(|methods| methods.ctx.locals.remove(attr))
+        });
+        match removed {
+            Some(vi) => {
+                patch_ctx.deleted_locals.insert(ident.raw.name.clone(), vi);
+                Ok(())
+            }
+            None => Err(CompileErrors::from(CompileError::no_attr_error(
+                input,
+                line!() as usize,
+                ident.loc(),
+                caused_by,
+                patch.ref_t(),
+                attr,
+                None,
+            ))),
+        }
+    }
+
     pub fn del(&mut self, ident: &hir::Identifier) -> CompileResult<()> {
         let is_const = self
             .rec_get_var_info(&ident.raw, crate::AccessKind::Name, &self.cfg.input, self)

@@ -523,6 +523,11 @@ fn exec_patch_qualified() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_patch_del() -> Result<(), ()> {
+    expect_success("tests/should_ok/patch_del.er", 0)
+}
+
+#[test]
 fn exec_mut_composite_type() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_composite_type.er", 0)
 }
@@ -1052,6 +1057,11 @@ fn exec_postfix_mutate_err() -> Result<(), ()> {
         "tests/should_err/postfix_mutate.er",
         vec![Some("Do you mean `![1, 2]`?")],
     )
+}
+
+#[test]
+fn exec_patch_del_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/patch_del.er", 0, 2)
 }
 
 #[test]

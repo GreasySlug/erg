@@ -2186,6 +2186,15 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     self.module.context.del(ident)?;
                     Ok(())
                 }
+                // `Del P1.foo`: a method of a patch
+                Some(hir::Expr::Accessor(hir::Accessor::Attr(attr)))
+                    if matches!(attr.obj.ref_t(), Type::Patch) =>
+                {
+                    self.module
+                        .context
+                        .del_patch_method(&attr.obj, &attr.ident)?;
+                    Ok(())
+                }
                 other => {
                     let expr = other.map_or("nothing", |expr| expr.name());
                     Err(LowerErrors::from(LowerError::syntax_error(

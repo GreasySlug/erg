@@ -3801,14 +3801,18 @@ impl Type {
             // The mutable counterparts hold the same values, so they carry the same
             // predicate; without it `{I: Int! | I >= 0} :> Nat!` is false while
             // `{I: Int | I >= 0} :> Nat` is true.
-            Type::Mono(ref name) if Self::mut_refinable(name).is_some() => {
+            Type::Mono(ref name) => {
                 // The predicate is the immutable class's own, taken from the arms
                 // above, over the mutable class itself: `Nat!` is not *defined* as
                 // a refinement of `Int!` the way `Nat` is of `Int`, and widening
                 // the base there would lose `Nat! <: Nat`.
-                let immut = Self::mut_refinable(name).unwrap();
-                let RefinementType { var, pred, .. } = immut.into_refinement();
-                RefinementType::new(var, self, *pred)
+                match Self::mut_refinable(name) {
+                    Some(immut) => {
+                        let RefinementType { var, pred, .. } = immut.into_refinement();
+                        RefinementType::new(var, self, *pred)
+                    }
+                    None => RefinementType::new(Str::ever("_"), self, Predicate::TRUE),
+                }
             }
             t => RefinementType::new(Str::ever("_"), t, Predicate::TRUE),
         }

@@ -170,6 +170,12 @@ class MutType:
     def __getattr__(self, name):
         return object.__getattribute__(self.value, name)
 
+    # Every mutable class defines this. It is spelled out so that `set` below
+    # cannot fall through `__getattr__` to the *wrapped* value's `update`, which
+    # for a wrapped dict or set would merge instead of replacing the cell.
+    def update(self, f):
+        raise NotImplementedError(f"{type(self).__name__} has no update")
+
     # `.set! x` is `.update! _ -> x`, so each subclass's `update` supplies the
     # coercion that rejects a value its class cannot hold (`NatMut` a negative).
     def set(self, value):

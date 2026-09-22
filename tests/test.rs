@@ -1087,6 +1087,11 @@ fn exec_mut_set_method_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_patch_base_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/patch_base.er", 1, 1)
+}
+
+#[test]
 fn exec_mut_enum_type_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/mut_enum_type.er", 0, 2)
 }

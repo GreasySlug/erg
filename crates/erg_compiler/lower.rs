@@ -3617,15 +3617,19 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 return unreachable_error!(LowerErrors, LowerError, self)
                     .map_err(|errs| (None, errors.concat(errs)));
             };
-            // `Patch()` is already reported as a missing argument, and a base that
-            // is not a type specification (`Patch {0, 1}!`) is a user error too.
-            // Neither is a reason to panic or to claim a compiler bug; carry
-            // `Failure` so the rest of the patch is still read.
-            let spec = call
-                .args
-                .get_left_or_key("Base")
-                .map(|expr| Parser::expr_to_type_spec(expr.clone()));
-            let base_t = match spec {
+            // Neither a missing base (`Patch()`) nor one that is not a type
+            // specification (`Patch [Int, Str]`) is a reason to panic or to claim
+            // a compiler bug; carry `Failure` so the rest of the patch is read.
+            let base_expr = call.args.get_left_or_key("Base");
+            // A postfix `!` is the one shape the constant evaluator reads and
+            // reports on its own (`eval_mutable_type`), so reporting it here as
+            // well would say it twice; everything else is only seen here, and
+            // saying nothing let `Patch [Int, Str]` through with no error.
+            let reported_by_const_eval = matches!(
+                base_expr,
+                Some(ast::Expr::UnaryOp(unary)) if unary.op.is(TokenKind::PostfixMutate)
+            );
+            let base_t = match base_expr.map(|expr| Parser::expr_to_type_spec(expr.clone())) {
                 Some(Ok(spec)) => match self.module.context.instantiate_typespec(&spec) {
                     Ok(t) => t,
                     Err((t, errs)) => {
@@ -3633,9 +3637,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                         t
                     }
                 },
-                // The constant evaluator reads the same `Patch(...)` call and
-                // reports the conversion, so saying it again here says it twice.
-                Some(Err(_)) | None => Type::Failure,
+                Some(Err(err)) => {
+                    if !reported_by_const_eval {
+                        errors.push(LowerError::new(
+                            err.into(),
+                            self.cfg.input.clone(),
+                            self.module.context.caused_by(),
+                        ));
+                    }
+                    Type::Failure
+                }
+                // `Patch()` is already reported as a missing argument.
+                None => Type::Failure,
             };
             // glue patch: `P = Patch Base, Impl := Trait`
             let impl_t_expr = call

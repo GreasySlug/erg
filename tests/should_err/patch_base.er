@@ -1,0 +1,6 @@
+# A patch base that is not a type specification is a user error, not a panic
+# and not silence: `Patch()` used to claim a compiler bug and `Patch [Int, Str]`
+# used to compile with no diagnostic at all.
+P = Patch [Int, Str] # ERR
+P.
+    f self = self

@@ -106,6 +106,12 @@ fn relative(path: &Path) -> String {
 }
 
 /// Formats everything at `rel`, returning the files that did not lex.
+/// Whether the source is a whole program the parser accepts. Used to compare
+/// a file with itself across formatting, never to judge the file.
+fn parses(src: &str) -> bool {
+    erg_parser::parse::SimpleParser::parse(src.to_string()).is_ok()
+}
+
 fn sweep(rel: &str) -> Vec<String> {
     let files = er_files(rel);
     assert!(!files.is_empty(), "no .er files found under {rel}");
@@ -124,6 +130,17 @@ fn sweep(rel: &str) -> Vec<String> {
                     "formatting {} twice differs from formatting it once",
                     relative(path)
                 );
+                // `verify` compares token streams, so whitespace that changes
+                // how the tokens are *read* is invisible to it: `[Int; 3]!` is
+                // a mutable type and `[Int; 3] !` is not, and both lex the
+                // same. A file that parsed before has to parse after.
+                if parses(&src) {
+                    assert!(
+                        parses(&formatted),
+                        "{} parsed before formatting and does not after:\n{formatted}",
+                        relative(path)
+                    );
+                }
             }
             Err(Unformatted::InputDoesNotLex) => unlexable.push(relative(path)),
             Err(why) => panic!("{}: {why}", relative(path)),

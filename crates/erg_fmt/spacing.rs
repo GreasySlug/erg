@@ -192,6 +192,12 @@ pub fn space_between(prev: &Token, next: &Token) -> Space {
         // ways, so `verify` cannot referee it -- the source decides.
         _ if matches!(n, Dot | DblColon) => Space::AsWritten,
         _ if matches!(p, Dot | DblColon | AtSign) => Space::None,
+        // The space *before* a `!` is what tells postfix from prefix: `[Int; 3]!`
+        // is the mutable list type, `[Int; 3] !` is a list with the mutation
+        // operator applied to whatever follows. The parser decides by adjacency
+        // (`Parser::adjacent`), and both spellings lex to the same `Mutate`, so
+        // `verify` cannot referee it -- the source decides, as with a leading `.`.
+        _ if n == Mutate => Space::AsWritten,
         // A postfix `!` is the same token as the prefix one (`x as [Int; 3]! = v`,
         // `d as {Str: Int}! = v`), so closing the gap after it would spell `!=`
         // -- a different token, which `verify` catches and which leaves the file

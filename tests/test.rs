@@ -1095,7 +1095,11 @@ fn exec_mut_enum_type_err() -> Result<(), ()> {
 fn exec_postfix_mutate_err() -> Result<(), ()> {
     expect_error_hints(
         "tests/should_err/postfix_mutate.er",
-        vec![Some("Do you mean `![1, 2]`?")],
+        vec![
+            Some("Do you mean `![1, 2]`?"),
+            Some("Do you mean `!{1, 2}`?"),
+            Some("Do you mean `![1, 2]`?"),
+        ],
     )
 }
 

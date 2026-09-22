@@ -1,5 +1,5 @@
-# A postfix `!` where a type is expected is the mutable type it stands for,
-# not the mutation operator applied to a value.
+# A postfix `!` is the mutable type it stands for, wherever the operand reads
+# as a type: the base of a class or patch, a type alias, and a value position.
 C! = Class [Int; 3]!
 c = C!.new ![1, 2, 3]
 assert c in C!
@@ -8,8 +8,13 @@ D! = Class {Str: Int}!
 d = D!.new !{"a": 1}
 assert d in D!
 
-P! = Patch [Int; 3]!
-P!.
+P = Patch [Int; 3]!
+P.
     second self = self[1]
 l as [Int; 3]! = ![4, 5, 6]
 assert l.second() == 5
+
+# A type alias, which has no expected type to go on.
+V = [Int; 3]!
+w as V = ![7, 8, 9]
+assert w.second() == 8

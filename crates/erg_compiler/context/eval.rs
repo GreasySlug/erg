@@ -848,27 +848,30 @@ impl Context {
     }
 
     /// The type a postfix `!` denotes (`[Int; 3]!` is `List!(Int, 3)`), evaluated
-    /// as the type object it stands for. The conversion is the one a type
-    /// specification goes through, so the errors are the same.
-    fn eval_mutable_type(&self, unary: &UnaryOp) -> Failable<ValueObj> {
+    /// as the type object it stands for.
+    ///
+    /// `None` when the operand is not a type specification, so the caller falls
+    /// back to reading the `!` as an operator. The lowerer sees the same chunk
+    /// and is the one that reports it; reporting here too said everything twice.
+    fn eval_mutable_type(&self, unary: &UnaryOp) -> Option<Failable<ValueObj>> {
         let expr = Expr::UnaryOp(unary.clone());
-        let t_spec = match erg_parser::Parser::expr_to_type_spec(expr) {
-            Ok(t_spec) => t_spec,
-            Err(err) => {
-                let err = EvalError::new(err.into(), self.cfg.input.clone(), self.caused_by());
-                return Err((ValueObj::Failure, EvalErrors::from(err)));
-            }
-        };
-        match self.instantiate_typespec(&t_spec) {
+        let t_spec = erg_parser::Parser::expr_to_type_spec(expr).ok()?;
+        Some(match self.instantiate_typespec(&t_spec) {
             Ok(t) => Ok(ValueObj::builtin_type(t)),
             Err((t, errs)) => Err((ValueObj::builtin_type(t), errs)),
-        }
+        })
     }
 
     fn eval_const_unary(&self, unary: &UnaryOp) -> Failable<ValueObj> {
         // `[Int; 3]!` is a type specification, not an operator applied to a value.
+        // When it is not one either, the `!` is still not a constant operator, so
+        // say nothing rather than add "not a constant expression" to whatever the
+        // lowerer reports about the same chunk.
         if unary.op.is(TokenKind::PostfixMutate) {
-            return self.eval_mutable_type(unary);
+            return match self.eval_mutable_type(unary) {
+                Some(res) => res,
+                None => Err((ValueObj::Failure, EvalErrors::empty())),
+            };
         }
         let val = self.eval_const_expr(&unary.args[0])?;
         let op = self

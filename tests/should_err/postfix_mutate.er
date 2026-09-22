@@ -1,3 +1,9 @@
-# Of a value, the mutation operator is a prefix operator.
+# Of a value, the mutation operator is a prefix operator. That reading has to
+# survive every position a postfix `!` can appear in, including the ones where
+# an expected type is `Obj` or an unresolved variable.
 a = [1, 2]! # ERR
 print! a
+f(x: Obj) = x
+print! f({1, 2}!) # ERR
+T = [1, 2]! # ERR
+print! T

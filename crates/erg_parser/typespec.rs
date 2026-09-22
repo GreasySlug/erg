@@ -591,29 +591,24 @@ impl Parser {
     /// checker knows. A record or a refinement type has no mutable version of
     /// its own: its element type does (`{x = Int!}`), and that is suggested.
     /// A mutable enum type (`{0, 1}!`) has no representation yet.
-    fn mutable_type_spec(op: Token, operand: Expr) -> Result<TypeSpec, ParseError> {
+    /// The call a postfix `!` stands for: `[Int; 3]!` is `List!(Int, 3)`,
+    /// `{Int; 3}!` is `Set!(Int, 3)`, `{Str: Int}!` is `Dict!({Str: Int})`.
+    ///
+    /// One expression, so the two readers agree: `mutable_type_spec` reads it as
+    /// a type, and the lowerer lowers it where a type is expected. Building a
+    /// type object there instead would give the backends a value they cannot emit.
+    pub fn mutable_type_call(op: Token, operand: Expr) -> Result<Call, ParseError> {
         let loc = Location::concat(&operand, &op);
-        let poly = |name: &'static str, args: Vec<ConstExpr>| {
+        let call = |name: &'static str, args: Vec<Expr>| {
             let ident = Identifier::private_with_loc(Str::ever(name), op.loc());
-            let args = args.into_iter().map(ConstPosArg::new).collect();
-            let args = ConstArgs::pos_only(args, None);
-            TypeSpec::PreDeclTy(PreDeclTypeSpec::poly(ConstAccessor::Local(ident), args))
+            let obj = Expr::Accessor(Accessor::Ident(ident));
+            let args = Args::pos_only(args.into_iter().map(PosArg::new).collect(), None);
+            Call::new(obj, None, args)
         };
         match operand {
-            Expr::List(List::WithLength(lis)) => {
-                let elem = Self::validate_const_expr(lis.elem.expr)?;
-                let len = Self::validate_const_expr(*lis.len)?;
-                Ok(poly("List!", vec![elem, len]))
-            }
-            Expr::Set(Set::WithLength(set)) => {
-                let elem = Self::validate_const_expr(set.elem.expr)?;
-                let len = Self::validate_const_expr(*set.len)?;
-                Ok(poly("Set!", vec![elem, len]))
-            }
-            Expr::Dict(dict @ Dict::Normal(_)) => {
-                let dict = Self::validate_const_expr(Expr::Dict(dict))?;
-                Ok(poly("Dict!", vec![dict]))
-            }
+            Expr::List(List::WithLength(lis)) => Ok(call("List!", vec![lis.elem.expr, *lis.len])),
+            Expr::Set(Set::WithLength(set)) => Ok(call("Set!", vec![set.elem.expr, *set.len])),
+            Expr::Dict(dict @ Dict::Normal(_)) => Ok(call("Dict!", vec![Expr::Dict(dict)])),
             Expr::Set(Set::Normal(_)) => Err(ParseError::feature_error(
                 line!() as usize,
                 loc,
@@ -643,6 +638,11 @@ impl Parser {
             }
             _ => Err(ParseError::expect_type_specified(line!() as usize, loc)),
         }
+    }
+
+    fn mutable_type_spec(op: Token, operand: Expr) -> Result<TypeSpec, ParseError> {
+        let call = Self::mutable_type_call(op, operand)?;
+        Ok(TypeSpec::PreDeclTy(Self::call_to_predecl_type_spec(call)?))
     }
 
     pub fn expr_to_type_spec(rhs: Expr) -> Result<TypeSpec, ParseError> {

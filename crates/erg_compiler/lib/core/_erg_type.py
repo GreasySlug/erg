@@ -170,6 +170,11 @@ class MutType:
     def __getattr__(self, name):
         return object.__getattribute__(self.value, name)
 
+    # `.set! x` is `.update! _ -> x`, so each subclass's `update` supplies the
+    # coercion that rejects a value its class cannot hold (`NatMut` a negative).
+    def set(self, value):
+        self.update(lambda _old: value)
+
 
 def _unwrap_mut(other):
     return other.value if isinstance(other, MutType) else other

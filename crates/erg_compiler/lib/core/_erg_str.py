@@ -130,9 +130,6 @@ class StrMut(MutType):  # Inherits Str
     def update(self, f):
         self.value = Str(f(self.value))
 
-    def set(self, value):
-        self.value = Str(value)
-
     def try_new(s: str):
         if isinstance(s, str):
             self = StrMut("")

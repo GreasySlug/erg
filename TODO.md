@@ -50,7 +50,7 @@
   - [x] Method definition
     - [x] Simple method definition
     - [x] Trait implementation
-  - [x] Mutable composite types written with a postfix `!` (`[Int; N]!`, `{Int; N}!`, `{Str: Int}!` as the documentation writes them: the `!` is moved onto the name, `List!(Int, N)`), in a type specification and wherever a type is expected (`Class [Int; 3]!`)
+  - [x] Mutable composite types written with a postfix `!` (`[Int; N]!`, `{Int; N}!`, `{Str: Int}!` as the documentation writes them: the `!` is moved onto the name, `List!(Int, N)`), in a type specification and wherever a type is expected (`Class [Int; 3]!`). Not in a value position, where the `!` stays the mutation operator, so a type alias is written `V = List!(Int, 3)`
     - [ ] Mutable enum types (`{0, 1}!`): no representation yet. A refinement over a mutable base (`{I: Nat! | I == 0 or I == 1}`) is the candidate; what is missing is that `update!`/`set!` take their parameter from the base class, so the predicate is not enforced, and that widening such a refinement to its base would launder it
     - [ ] A mutable cell is covariant, so `Nat!` passed as `Int!` and `Cell!(Nat)` passed as `Cell!(Obj)` both accept a value the type forbids; only the runtime class catches it, and only for the builtin numeric ones
   - [x] Type definition

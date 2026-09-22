@@ -3745,23 +3745,31 @@ impl Type {
         matches!(self.typarams_len(), Some(1..))
     }
 
+    /// Whether `into_refinement` gives this type a predicate of its own
+    /// (`Nat` is `{I: Int | I >= 0}`) instead of the vacuous `{_: Self | True}`.
+    ///
+    /// `Nat` and `Bool` themselves are matched earlier by the comparison that
+    /// asks this, so only their mutable counterparts reach it; both are listed
+    /// so the answer does not depend on where it is asked from.
+    pub fn is_refinement_expandable(&self) -> bool {
+        match self {
+            Self::FreeVar(fv) if fv.is_linked() => fv.crack().is_refinement_expandable(),
+            Self::Nat | Self::Bool => true,
+            Self::Mono(name) => Self::MUT_REFINABLE.contains(&&name[..]),
+            _ => false,
+        }
+    }
+
+    /// The mutable classes `into_refinement` gives a predicate to, paired with
+    /// the immutable variant whose predicate it is.
+    const MUT_REFINABLE: [&'static str; 2] = ["Nat!", "Bool!"];
+
     /// TODO:
     /// ```erg
     /// Nat == {x: Int | x >= 0}
     /// Nat or {-1} == {x: Int | x >= 0 or x == -1}
     /// Int == {_: Int | True}
     /// ```
-    /// Whether `into_refinement` gives this type a predicate of its own
-    /// (`Nat` is `{I: Int | I >= 0}`) instead of the vacuous `{_: Self | True}`.
-    pub fn is_refinement_expandable(&self) -> bool {
-        match self {
-            Self::FreeVar(fv) if fv.is_linked() => fv.crack().is_refinement_expandable(),
-            Self::Nat | Self::Bool => true,
-            Self::Mono(name) => matches!(&name[..], "Nat!" | "Bool!"),
-            _ => false,
-        }
-    }
-
     pub fn into_refinement(self) -> RefinementType {
         match self {
             Type::FreeVar(fv) if fv.is_linked() => fv.unwrap_linked().into_refinement(),
@@ -3788,7 +3796,7 @@ impl Type {
             // `{I: Int | I >= 0} :> Nat` is true. The base stays the class itself:
             // `Nat!` is not *defined* as a refinement of `Int!` the way `Nat` is of
             // `Int`, and widening it there loses `Nat! <: Nat`.
-            Type::Mono(ref name) if matches!(&name[..], "Nat!" | "Bool!") => {
+            Type::Mono(ref name) if Self::MUT_REFINABLE.contains(&&name[..]) => {
                 let var = FRESH_GEN.fresh_varname();
                 let pred = if &name[..] == "Nat!" {
                     Predicate::ge(var.clone(), TyParam::value(0))

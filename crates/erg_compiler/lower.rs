@@ -1801,7 +1801,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         fn is_type_like(t: &Type) -> bool {
             match t {
                 Type::FreeVar(fv) if fv.is_linked() => is_type_like(&fv.crack()),
-                Type::Or(tys) => tys.iter().any(is_type_like),
+                // `Class`'s `Requirement` is `Type or Ellipsis`: every member has
+                // to want a type, or `Int or Type` would count as one too.
+                Type::Or(tys) => tys.iter().all(|t| is_type_like(t) || t == &Type::Ellipsis),
                 Type::And(tys, _) => tys.iter().any(is_type_like),
                 Type::Type | Type::ClassType | Type::TraitType => true,
                 _ => false,
@@ -1822,13 +1824,21 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         unary: ast::UnaryOp,
         expect: Option<&Type>,
     ) -> Failable<hir::Expr> {
-        let call = Parser::mutable_type_call(unary.op.clone(), unary.args[0].as_ref().clone());
-        match call {
+        if !Self::expects_type(expect) {
+            // `{"a": 1}!` reads as a type as readily as `[Int; 3]!` does, so
+            // outside a type position the `!` is the mutation operator written
+            // the wrong way round; that is the far more common mistake.
+            return self
+                .lower_unary(unary, expect)
+                .map(hir::Expr::UnaryOp)
+                .map_err(|(un, errs)| (hir::Expr::UnaryOp(un), errs));
+        }
+        match Parser::mutable_type_call(unary.op, *unary.args.into_iter().next().unwrap()) {
             Ok(call) => self
                 .lower_call(call, expect)
                 .map(hir::Expr::Call)
                 .map_err(|(call, errs)| (hir::Expr::Call(call), errs)),
-            Err(err) if Self::expects_type(expect) => {
+            Err(err) => {
                 let err = LowerError::new(
                     err.into(),
                     self.input().clone(),
@@ -1837,10 +1847,6 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 let dummy = hir::Expr::Dummy(hir::Dummy::new(vec![]));
                 Err((dummy, LowerErrors::from(err)))
             }
-            Err(_) => self
-                .lower_unary(unary, expect)
-                .map(hir::Expr::UnaryOp)
-                .map_err(|(un, errs)| (hir::Expr::UnaryOp(un), errs)),
         }
     }
 
@@ -3604,30 +3610,25 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 return unreachable_error!(LowerErrors, LowerError, self)
                     .map_err(|errs| (None, errors.concat(errs)));
             };
-            let Some(base_t_expr) = call.args.get_left_or_key("Base") else {
-                return unreachable_error!(LowerErrors, LowerError, self)
-                    .map_err(|errs| (None, errors.concat(errs)));
-            };
-            // A base that is not a type specification (`Patch {0, 1}!`) is an error,
-            // not a reason to panic; the class path reports the same thing.
-            let spec = match Parser::expr_to_type_spec(base_t_expr.clone()) {
-                Ok(spec) => spec,
-                Err(err) => {
-                    let err = LowerError::new(
-                        err.into(),
-                        self.cfg.input.clone(),
-                        self.module.context.caused_by(),
-                    );
-                    errors.push(err);
-                    return Err((None, errors));
-                }
-            };
-            let base_t = match self.module.context.instantiate_typespec(&spec) {
-                Ok(t) => t,
-                Err((t, errs)) => {
-                    errors.extend(errs);
-                    t
-                }
+            // `Patch()` is already reported as a missing argument, and a base that
+            // is not a type specification (`Patch {0, 1}!`) is a user error too.
+            // Neither is a reason to panic or to claim a compiler bug; carry
+            // `Failure` so the rest of the patch is still read.
+            let spec = call
+                .args
+                .get_left_or_key("Base")
+                .map(|expr| Parser::expr_to_type_spec(expr.clone()));
+            let base_t = match spec {
+                Some(Ok(spec)) => match self.module.context.instantiate_typespec(&spec) {
+                    Ok(t) => t,
+                    Err((t, errs)) => {
+                        errors.extend(errs);
+                        t
+                    }
+                },
+                // The constant evaluator reads the same `Patch(...)` call and
+                // reports the conversion, so saying it again here says it twice.
+                Some(Err(_)) | None => Type::Failure,
             };
             // glue patch: `P = Patch Base, Impl := Trait`
             let impl_t_expr = call

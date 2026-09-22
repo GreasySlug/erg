@@ -1088,7 +1088,7 @@ fn exec_mut_set_method_err() -> Result<(), ()> {
 
 #[test]
 fn exec_mut_enum_type_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/mut_enum_type.er", 0, 3)
+    expect_compile_failure("tests/should_err/mut_enum_type.er", 0, 2)
 }
 
 #[test]

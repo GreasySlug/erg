@@ -868,10 +868,14 @@ impl Context {
         // say nothing rather than add "not a constant expression" to whatever the
         // lowerer reports about the same chunk.
         if unary.op.is(TokenKind::PostfixMutate) {
-            return match self.eval_mutable_type(unary) {
-                Some(res) => res,
-                None => Err((ValueObj::Failure, EvalErrors::empty())),
-            };
+            // When the operand is not a type specification either, the `!` is
+            // still not a constant operator. Carrying `Failure` says so without
+            // adding "not a constant expression" to what the lowerer reports
+            // about the same chunk; an `Err` with no errors in it would be read
+            // back as success by the callers that only look at the error list.
+            return self
+                .eval_mutable_type(unary)
+                .unwrap_or(Ok(ValueObj::Failure));
         }
         let val = self.eval_const_expr(&unary.args[0])?;
         let op = self

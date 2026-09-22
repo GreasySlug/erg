@@ -745,7 +745,9 @@ impl PyScriptGenerator {
                     }
                     out.push_str("})");
                 }
-                // A set of `n` copies of `x` has one element; the length is not used.
+                // One element, whatever the length says, which is what
+                // `codegen.rs::emit_set` builds; the two backends have to agree,
+                // and `{x; 0}` denoting a one-element set is a question for both.
                 Set::WithLength(st) => {
                     self.load_builtin_types_if_not();
                     out.push_str("Set({");

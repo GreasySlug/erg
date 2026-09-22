@@ -152,9 +152,6 @@ class IntMut(MutType):  # inherits Int
     def update(self, f):
         self.value = Int(f(self.value))
 
-    def set(self, value):
-        self.value = Int(value)
-
     def inc(self, i=1):
         self.value = Int(self.value + i)
 

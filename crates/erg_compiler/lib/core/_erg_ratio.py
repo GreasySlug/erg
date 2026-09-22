@@ -209,9 +209,6 @@ class RatioMut(MutType):  # inherits Ratio
     def update(self, f):
         self.value = Ratio(f(self.value))
 
-    def set(self, value):
-        self.value = Ratio(value)
-
     def inc(self, value=1):
         self.value = Ratio(self.value + value)
 

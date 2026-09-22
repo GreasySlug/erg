@@ -139,9 +139,6 @@ class NatMut(IntMut):  # and Nat
     def update(self, f):
         self.value = Nat(f(self.value))
 
-    def set(self, value):
-        self.value = Nat(value)
-
     def try_new(i):  # -> Result[Nat]
         if i >= 0:
             return NatMut(i)

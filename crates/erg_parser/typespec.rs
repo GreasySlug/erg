@@ -586,21 +586,24 @@ impl Parser {
         }
     }
 
-    /// `[T; N]!`, `{T; N}!`, `{K: V}!`: the `!` is moved onto the name of the
-    /// type (`List!(T, N)`, `Set!(T, N)`, `Dict!({K: V})`), which is what the
-    /// checker knows. A record or a refinement type has no mutable version of
-    /// its own: its element type does (`{x = Int!}`), and that is suggested.
-    /// A mutable enum type (`{0, 1}!`) has no representation yet.
-    /// The call a postfix `!` stands for: `[Int; 3]!` is `List!(Int, 3)`,
-    /// `{Int; 3}!` is `Set!(Int, 3)`, `{Str: Int}!` is `Dict!({Str: Int})`.
+    /// The call a postfix `!` stands for: the `!` is moved onto the name of the
+    /// type, so `[T; N]!` is `List!(T, N)`, `{T; N}!` is `Set!(T, N)` and
+    /// `{K: V}!` is `Dict!({K: V})`, which is what the checker knows.
     ///
     /// One expression, so the two readers agree: `mutable_type_spec` reads it as
     /// a type, and the lowerer lowers it where a type is expected. Building a
     /// type object there instead would give the backends a value they cannot emit.
+    ///
+    /// A record or a refinement type has no mutable version of its own: its
+    /// element type does (`{x = Int!}`), and that is suggested. A mutable enum
+    /// type (`{0, 1}!`) has no representation yet.
     pub fn mutable_type_call(op: Token, operand: Expr) -> Result<Call, ParseError> {
         let loc = Location::concat(&operand, &op);
-        let call = |name: &'static str, args: Vec<Expr>| {
-            let ident = Identifier::private_with_loc(Str::ever(name), op.loc());
+        let call = move |name: &'static str, args: Vec<Expr>| {
+            // The name spans the whole expression, not the trailing `!`: a call
+            // is located by concatenating its object and its arguments, and the
+            // arguments come from the operand, which is *before* the `!`.
+            let ident = Identifier::private_with_loc(Str::ever(name), loc);
             let obj = Expr::Accessor(Accessor::Ident(ident));
             let args = Args::pos_only(args.into_iter().map(PosArg::new).collect(), None);
             Call::new(obj, None, args)
@@ -640,6 +643,7 @@ impl Parser {
         }
     }
 
+    /// `mutable_type_call`, read as a type.
     fn mutable_type_spec(op: Token, operand: Expr) -> Result<TypeSpec, ParseError> {
         let call = Self::mutable_type_call(op, operand)?;
         Ok(TypeSpec::PreDeclTy(Self::call_to_predecl_type_spec(call)?))

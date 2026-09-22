@@ -533,6 +533,11 @@ fn exec_mut_composite_type() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_composite_class() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_composite_class.er", 0)
+}
+
+#[test]
 fn exec_mut_set_len() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_set_len.er", 0)
 }
@@ -1064,6 +1069,11 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
             Some("Do you mean `{I: Int! | I > 0}`?"),
         ],
     )
+}
+
+#[test]
+fn exec_mut_enum_type_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/mut_enum_type.er", 0, 3)
 }
 
 #[test]

@@ -1,0 +1,5 @@
+# Mutable enum types (`{0, 1}!`) have no representation yet. Where a type is
+# expected, the error has to say so, rather than talk about the mutation
+# operator being a prefix one (which is what a value position is told).
+C! = Class {0, 1}! # ERR
+P! = Patch {0, 1}! # ERR

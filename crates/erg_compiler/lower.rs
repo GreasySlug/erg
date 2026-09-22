@@ -1792,6 +1792,45 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
+    /// Whether this position asks for a type rather than a value, e.g. the
+    /// `Requirement` of `Class` or the `Base` of `Patch`.
+    fn expects_type(&self, expect: Option<&Type>) -> bool {
+        expect.is_some_and(|exp| self.module.context.subtype_of(&Type::Type, exp))
+    }
+
+    /// `[Int; 3]!` written where a type is expected: the same conversion a type
+    /// specification goes through (`List!(Int, 3)`), lowered as the type it denotes.
+    fn lower_mutable_type(&mut self, unary: ast::UnaryOp) -> Failable<hir::Expr> {
+        let loc = unary.loc();
+        let dummy = || hir::Expr::Dummy(hir::Dummy::new(vec![]));
+        let spec = match Parser::expr_to_type_spec(ast::Expr::UnaryOp(unary)) {
+            Ok(spec) => spec,
+            Err(err) => {
+                let err = LowerError::new(
+                    err.into(),
+                    self.input().clone(),
+                    self.module.context.caused_by(),
+                );
+                return Err((dummy(), LowerErrors::from(err)));
+            }
+        };
+        let mut errors = LowerErrors::empty();
+        let t = match self.module.context.instantiate_typespec(&spec) {
+            Ok(t) => t,
+            Err((t, errs)) => {
+                errors.extend(errs);
+                t
+            }
+        };
+        let token = Token::new_with_loc(TokenKind::Symbol, t.to_string(), loc);
+        let expr = hir::Expr::Literal(hir::Literal::new(ValueObj::builtin_type(t), token));
+        if errors.is_empty() {
+            Ok(expr)
+        } else {
+            Err((expr, errors))
+        }
+    }
+
     fn lower_unary(
         &mut self,
         unary: ast::UnaryOp,
@@ -3552,8 +3591,24 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 return unreachable_error!(LowerErrors, LowerError, self)
                     .map_err(|errs| (None, errors.concat(errs)));
             };
-            let base_t_expr = call.args.get_left_or_key("Base").unwrap();
-            let spec = Parser::expr_to_type_spec(base_t_expr.clone()).unwrap();
+            let Some(base_t_expr) = call.args.get_left_or_key("Base") else {
+                return unreachable_error!(LowerErrors, LowerError, self)
+                    .map_err(|errs| (None, errors.concat(errs)));
+            };
+            // A base that is not a type specification (`Patch {0, 1}!`) is an error,
+            // not a reason to panic; the class path reports the same thing.
+            let spec = match Parser::expr_to_type_spec(base_t_expr.clone()) {
+                Ok(spec) => spec,
+                Err(err) => {
+                    let err = LowerError::new(
+                        err.into(),
+                        self.cfg.input.clone(),
+                        self.module.context.caused_by(),
+                    );
+                    errors.push(err);
+                    return Err((None, errors));
+                }
+            };
             let base_t = match self.module.context.instantiate_typespec(&spec) {
                 Ok(t) => t,
                 Err((t, errs)) => {
@@ -4548,6 +4603,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 self.lower_bin(bin, expect)
                     .map_err(|(bin, es)| (Some(hir::Expr::BinOp(bin)), es))?,
             ),
+            // Where a type is expected (`Class [Int; 3]!`), a postfix `!` writes the
+            // mutable version of a type, not the mutation operator on a value.
+            ast::Expr::UnaryOp(unary)
+                if unary.op.is(TokenKind::PostfixMutate) && self.expects_type(expect) =>
+            {
+                self.lower_mutable_type(unary)
+                    .map_err(|(expr, es)| (Some(expr), es))?
+            }
             ast::Expr::UnaryOp(unary) => hir::Expr::UnaryOp(
                 self.lower_unary(unary, expect)
                     .map_err(|(un, es)| (Some(hir::Expr::UnaryOp(un)), es))?,
@@ -4878,6 +4941,17 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             self.errs.extend(errs);
             self.warns.extend(warns);
         }
+        // A chunk that is both const-evaluated and lowered (`Class [Int; 3]!`) can
+        // raise the same error twice, from two different contexts. The same errno,
+        // location and message is the same error, whoever reported it.
+        let mut seen = std::collections::HashSet::new();
+        let deduped = self
+            .errs
+            .take_all()
+            .into_iter()
+            .filter(|err| seen.insert(err.core.clone()))
+            .collect::<Vec<_>>();
+        self.errs = LowerErrors::from(deduped);
         if self.errs.is_empty() {
             log!(info "the AST lowering process has completed.");
             Ok(CompleteArtifact::new(

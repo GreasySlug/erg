@@ -92,6 +92,14 @@ impl SourceDisplay for Expr {
                 format!("{}{attr}({})", operand(&call.obj), call.args.to_source())
             }
             Expr::List(List::Normal(lis)) => format!("[{}]", lis.elems.to_source()),
+            // `[T; N]` and `{T; N}` are the shapes a postfix `!` is written on,
+            // so the hint about one has to render them as their source.
+            Expr::List(List::WithLength(lis)) => {
+                format!("[{}; {}]", lis.elem.expr.to_source(), lis.len.to_source())
+            }
+            Expr::Set(Set::WithLength(set)) => {
+                format!("{{{}; {}}}", set.elem.expr.to_source(), set.len.to_source())
+            }
             Expr::Tuple(Tuple::Normal(tup)) => format!("({})", tup.elems.to_source()),
             Expr::Set(Set::Normal(set)) => format!("{{{}}}", set.elems.to_source()),
             Expr::Dict(Dict::Normal(dict)) => {

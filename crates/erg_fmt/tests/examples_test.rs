@@ -105,13 +105,13 @@ fn relative(path: &Path) -> String {
         .to_string()
 }
 
-/// Formats everything at `rel`, returning the files that did not lex.
 /// Whether the source is a whole program the parser accepts. Used to compare
 /// a file with itself across formatting, never to judge the file.
 fn parses(src: &str) -> bool {
     erg_parser::parse::SimpleParser::parse(src.to_string()).is_ok()
 }
 
+/// Formats everything at `rel`, returning the files that did not lex.
 fn sweep(rel: &str) -> Vec<String> {
     let files = er_files(rel);
     assert!(!files.is_empty(), "no .er files found under {rel}");

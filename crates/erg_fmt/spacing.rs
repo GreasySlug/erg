@@ -197,12 +197,18 @@ pub fn space_between(prev: &Token, next: &Token) -> Space {
         // operator applied to whatever follows. The parser decides by adjacency
         // (`Parser::adjacent`), and both spellings lex to the same `Mutate`, so
         // `verify` cannot referee it -- the source decides, as with a leading `.`.
-        _ if n == Mutate => Space::AsWritten,
+        //
+        // Only after a closing bracket: that is the one thing a postfix `!` can
+        // follow (`Parser::adjacent` is applied to a list, set, dict or record),
+        // and elsewhere -- `z = !3`, `[1, !2]` -- the `!` can only be prefix and
+        // the gap is normalized like any other.
+        _ if n == Mutate && is_closing(p) => Space::AsWritten,
         // A postfix `!` is the same token as the prefix one (`x as [Int; 3]! = v`,
         // `d as {Str: Int}! = v`), so closing the gap after it would spell `!=`
         // -- a different token, which `verify` catches and which leaves the file
-        // unformattable. `=` is the only thing it can fuse with.
-        _ if p == Mutate && matches!(n, Assign | DblEq) => Space::One,
+        // unformattable. Anything starting with `=` fuses that way: `=`, `==`
+        // and `=>`, so the test is on the text, not on a list of kinds.
+        _ if p == Mutate && next.raw_text().starts_with('=') => Space::One,
         // `+1`, `*args`, `!x` -- see `is_prefix`
         _ if is_prefix(p) => Space::None,
         // `1..10`
@@ -435,12 +441,31 @@ mod tests {
     #[test]
     fn postfix_mutate_keeps_its_space_before_assign() {
         let bang = Token::dummy(TokenKind::Mutate, "!");
-        let assign = Token::dummy(TokenKind::Assign, "=");
-        let dbl_eq = Token::dummy(TokenKind::DblEq, "==");
         let one = Token::dummy(TokenKind::NatLit, "1");
-        assert_eq!(space_between(&bang, &assign), Space::One);
-        assert_eq!(space_between(&bang, &dbl_eq), Space::One);
+        for (kind, text) in [
+            (TokenKind::Assign, "="),
+            (TokenKind::DblEq, "=="),
+            (TokenKind::ProcArrow, "=>"),
+        ] {
+            let next = Token::dummy(kind, text);
+            assert_eq!(space_between(&bang, &next), Space::One, "`!` then `{text}`");
+        }
         // the prefix one still hugs its operand
         assert_eq!(space_between(&bang, &one), Space::None);
+    }
+
+    /// The space before a `!` decides whether it is postfix, but only where a
+    /// postfix reading exists: after a closing bracket. Elsewhere it normalizes.
+    #[test]
+    fn the_space_before_a_mutate_is_kept_only_after_a_bracket() {
+        let bang = Token::dummy(TokenKind::Mutate, "!");
+        let r_sqbr = Token::dummy(TokenKind::RSqBr, "]");
+        let r_brace = Token::dummy(TokenKind::RBrace, "}");
+        let assign = Token::dummy(TokenKind::Assign, "=");
+        let comma = Token::dummy(TokenKind::Comma, ",");
+        assert_eq!(space_between(&r_sqbr, &bang), Space::AsWritten);
+        assert_eq!(space_between(&r_brace, &bang), Space::AsWritten);
+        assert_eq!(space_between(&assign, &bang), Space::One);
+        assert_eq!(space_between(&comma, &bang), Space::One);
     }
 }

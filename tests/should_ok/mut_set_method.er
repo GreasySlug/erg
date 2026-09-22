@@ -8,6 +8,8 @@ s = !"a"
 s.set! "b"
 assert s == "b"
 
+# `!1.0` is a `Ratio!`, not a `Float!`: a float literal is a `Ratio`, and
+# `Float!`'s methods cannot be reached at all (recorded in TODO.md).
 f = !1.0
 f.set! 2.5
 assert f == 2.5

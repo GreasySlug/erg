@@ -3658,7 +3658,20 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 .map(|a| &a.expr)
                 .or_else(|| call.args.get_with_key("Impl"));
             let impl_trait = impl_t_expr.and_then(|impl_t_expr| {
-                let spec = Parser::expr_to_type_spec(impl_t_expr.clone()).ok()?;
+                // Same as `Base` above: saying nothing here let a glue patch with
+                // a non-type `Impl` compile with no diagnostic, and its trait
+                // relation silently never established.
+                let spec = match Parser::expr_to_type_spec(impl_t_expr.clone()) {
+                    Ok(spec) => spec,
+                    Err(err) => {
+                        errors.push(LowerError::new(
+                            err.into(),
+                            self.cfg.input.clone(),
+                            self.module.context.caused_by(),
+                        ));
+                        return None;
+                    }
+                };
                 let t = match self.module.context.instantiate_typespec(&spec) {
                     Ok(t) => t,
                     Err((t, errs)) => {

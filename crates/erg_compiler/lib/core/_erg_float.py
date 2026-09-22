@@ -173,6 +173,9 @@ class FloatMut(MutType):  # inherits Float
     def update(self, f):
         self.value = Float(f(self.value))
 
+    def set(self, value):
+        self.value = Float(value)
+
     def inc(self, value=1.0):
         self.value = Float(self.value + value)
 

@@ -4130,6 +4130,15 @@ impl Context {
         /* Float! */
         let mut float_mut = Self::builtin_mono_class(MUT_FLOAT, 2);
         float_mut.register_superclass(Float, float);
+        // `.set! x` is `.update! _ -> x`; the parameter is the immutable type, so
+        // `Nat!` takes a `Nat` and the narrower class wins over `Int!`'s.
+        float_mut.register_builtin_py_impl(
+            PROC_SET,
+            pr1_met(ref_mut(mono(MUT_FLOAT), None), Float, NoneType),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_SET),
+        );
         let mut float_mut_immutizable = Self::builtin_methods(Some(mono(IMMUTIZABLE)), 2);
         float_mut_immutizable.register_builtin_const(
             IMMUT_TYPE,
@@ -4192,6 +4201,15 @@ impl Context {
         /* Ratio! */
         let mut ratio_mut = Self::builtin_mono_class(MUT_RATIO, 2);
         ratio_mut.register_superclass(Ratio, ratio);
+        // `.set! x` is `.update! _ -> x`; the parameter is the immutable type, so
+        // `Nat!` takes a `Nat` and the narrower class wins over `Int!`'s.
+        ratio_mut.register_builtin_py_impl(
+            PROC_SET,
+            pr1_met(ref_mut(mono(MUT_RATIO), None), Ratio, NoneType),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_SET),
+        );
         let mut ratio_mut_immutizable = Self::builtin_methods(Some(mono(IMMUTIZABLE)), 2);
         ratio_mut_immutizable.register_builtin_const(
             IMMUT_TYPE,
@@ -4271,6 +4289,15 @@ impl Context {
             Visibility::BUILTIN_PUBLIC,
             Some(FUNC_DEC),
         );
+        // `.set! x` is `.update! _ -> x`; the parameter is the immutable type, so
+        // `Nat!` takes a `Nat` and the narrower class wins over `Int!`'s.
+        int_mut.register_builtin_py_impl(
+            PROC_SET,
+            pr1_met(ref_mut(mono(MUT_INT), None), Int, NoneType),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_SET),
+        );
         let mut int_mut_immutizable = Self::builtin_methods(Some(mono(IMMUTIZABLE)), 2);
         int_mut_immutizable.register_builtin_const(
             IMMUT_TYPE,
@@ -4305,6 +4332,15 @@ impl Context {
         let mut nat_mut = Self::builtin_mono_class(MUT_NAT, 2);
         nat_mut.register_superclass(Nat, nat);
         nat_mut.register_superclass(mono(MUT_INT), &int_mut);
+        // `.set! x` is `.update! _ -> x`; the parameter is the immutable type, so
+        // `Nat!` takes a `Nat` and the narrower class wins over `Int!`'s.
+        nat_mut.register_builtin_py_impl(
+            PROC_SET,
+            pr1_met(ref_mut(mono(MUT_NAT), None), Nat, NoneType),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_SET),
+        );
         /* Nat! */
         let mut nat_mut_immutizable = Self::builtin_methods(Some(mono(IMMUTIZABLE)), 2);
         nat_mut_immutizable.register_builtin_const(
@@ -4341,6 +4377,15 @@ impl Context {
         let mut bool_mut = Self::builtin_mono_class(MUT_BOOL, 2);
         bool_mut.register_superclass(Bool, bool_);
         bool_mut.register_superclass(mono(MUT_NAT), &nat_mut);
+        // `.set! x` is `.update! _ -> x`; the parameter is the immutable type, so
+        // `Nat!` takes a `Nat` and the narrower class wins over `Int!`'s.
+        bool_mut.register_builtin_py_impl(
+            PROC_SET,
+            pr1_met(ref_mut(mono(MUT_BOOL), None), Bool, NoneType),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_SET),
+        );
         let mut bool_mut_immutizable = Self::builtin_methods(Some(mono(IMMUTIZABLE)), 2);
         bool_mut_immutizable.register_builtin_const(
             IMMUT_TYPE,
@@ -4383,6 +4428,15 @@ impl Context {
         /* Str! */
         let mut str_mut = Self::builtin_mono_class(MUT_STR, 2);
         str_mut.register_superclass(Str, str_);
+        // `.set! x` is `.update! _ -> x`; the parameter is the immutable type, so
+        // `Nat!` takes a `Nat` and the narrower class wins over `Int!`'s.
+        str_mut.register_builtin_py_impl(
+            PROC_SET,
+            pr1_met(ref_mut(mono(MUT_STR), None), Str, NoneType),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_SET),
+        );
         let mut str_mut_immutizable = Self::builtin_methods(Some(mono(IMMUTIZABLE)), 2);
         str_mut_immutizable.register_builtin_const(
             IMMUT_TYPE,

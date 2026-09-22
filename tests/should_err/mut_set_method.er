@@ -1,0 +1,6 @@
+# `Nat!.set!` takes a `Nat`: a negative is rejected at compile time, where it
+# used to be a `ValueError` from the runtime class.
+n = !1
+n.set!(-5) # ERR
+s = !"a"
+s.set! 1 # ERR

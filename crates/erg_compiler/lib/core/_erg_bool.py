@@ -56,6 +56,9 @@ class BoolMut(NatMut):
     def update(self, f):
         self.value = Bool(f(self.value))
 
+    def set(self, value):
+        self.value = Bool(value)
+
     def invert(self):
         self.value = self.value.invert()
 

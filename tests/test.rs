@@ -538,6 +538,11 @@ fn exec_mut_composite_class() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_set_method() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_set_method.er", 0)
+}
+
+#[test]
 fn exec_mut_set_len() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_set_len.er", 0)
 }
@@ -1069,6 +1074,11 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
             Some("Do you mean `{I: Int! | I > 0}`?"),
         ],
     )
+}
+
+#[test]
+fn exec_mut_set_method_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/mut_set_method.er", 0, 2)
 }
 
 #[test]

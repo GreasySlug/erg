@@ -56,6 +56,7 @@
     - [ ] A patch method over a `List!` whose return type is left to inference comes out as `Never` (`P = Patch [Int; 3]!` with `first self = self[0]`), so its result passes any check; the same patch over `[Int; 3]` infers correctly, and writing the return type out works
     - [ ] A postfix `!` nested inside a type (`Class [[Int; 3]!; 2]`) is not read as a mutable type: only the outermost expression of a type-expecting position is, because the elements are lowered with no expected type
     - [ ] `Set!` and `Obj!` declare `update!` but have no runtime implementation of it, so neither they nor `.set!` work on them
+    - [ ] A value whose type is a refinement over a mutable base cannot be narrowed: `x as {I: Int! | I >= 0} = !1` then `assert x == 5` reports that `x` cannot be cast to `{5}`, because the intersection of `{5}` (whose base is the immutable `Nat`) with `Int!` is empty
   - [x] Type definition
     - [x] Class definition
     - [x] Trait definition

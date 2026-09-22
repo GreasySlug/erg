@@ -1,0 +1,19 @@
+# `Nat` is `{I: Int | I >= 0}`, so a `Nat` satisfies that refinement. `Nat!`
+# holds the same values, so it has to satisfy the mutable one; it used to be
+# rejected, and the failed definition then left the name undefined.
+x as {I: Int! | I >= 0} = !1
+x.set! 5
+print! x
+
+f!(n: Nat!) =
+    m as {I: Int! | I >= 0} = n
+    m
+print! f!(!2)
+
+b as {I: Bool! | I <= True} = !True
+print! b
+
+# Narrowing a mutable value still works: the class is not widened to its base.
+i = !0
+i.update! _ -> 3
+assert i == 3

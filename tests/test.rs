@@ -538,6 +538,11 @@ fn exec_mut_composite_class() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_refinement() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_refinement.er", 0)
+}
+
+#[test]
 fn exec_mut_set_method() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_set_method.er", 0)
 }

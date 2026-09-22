@@ -3751,6 +3751,17 @@ impl Type {
     /// Nat or {-1} == {x: Int | x >= 0 or x == -1}
     /// Int == {_: Int | True}
     /// ```
+    /// Whether `into_refinement` gives this type a predicate of its own
+    /// (`Nat` is `{I: Int | I >= 0}`) instead of the vacuous `{_: Self | True}`.
+    pub fn is_refinement_expandable(&self) -> bool {
+        match self {
+            Self::FreeVar(fv) if fv.is_linked() => fv.crack().is_refinement_expandable(),
+            Self::Nat | Self::Bool => true,
+            Self::Mono(name) => matches!(&name[..], "Nat!" | "Bool!"),
+            _ => false,
+        }
+    }
+
     pub fn into_refinement(self) -> RefinementType {
         match self {
             Type::FreeVar(fv) if fv.is_linked() => fv.unwrap_linked().into_refinement(),
@@ -3772,6 +3783,21 @@ impl Type {
                 )
             }
             Type::Refinement(r) => r,
+            // The mutable counterparts hold the same values, so they carry the same
+            // predicate; without it `{I: Int! | I >= 0} :> Nat!` is false while
+            // `{I: Int | I >= 0} :> Nat` is true. The base stays the class itself:
+            // `Nat!` is not *defined* as a refinement of `Int!` the way `Nat` is of
+            // `Int`, and widening it there loses `Nat! <: Nat`.
+            Type::Mono(ref name) if matches!(&name[..], "Nat!" | "Bool!") => {
+                let var = FRESH_GEN.fresh_varname();
+                let pred = if &name[..] == "Nat!" {
+                    Predicate::ge(var.clone(), TyParam::value(0))
+                } else {
+                    Predicate::le(var.clone(), TyParam::value(true))
+                        & Predicate::ge(var.clone(), TyParam::value(false))
+                };
+                RefinementType::new(var, self, pred)
+            }
             t => RefinementType::new(Str::ever("_"), t, Predicate::TRUE),
         }
     }

@@ -865,6 +865,14 @@ impl Context {
                 if l.pred.mentions(&l.var) {
                     match l.pred.can_be_false() {
                         Some(true) => {
+                            // `{I: Int! | I >= 0} :> Nat!`: the right side can carry
+                            // a predicate of its own that implies the left's. `Nat`
+                            // and `Bool` are expanded above; their mutable
+                            // counterparts are classes, so they arrive here.
+                            if r.is_refinement_expandable() {
+                                let refine = Type::Refinement(r.clone().into_refinement());
+                                return self.structural_supertype_of(lhs, &refine);
+                            }
                             return false;
                         }
                         None => {

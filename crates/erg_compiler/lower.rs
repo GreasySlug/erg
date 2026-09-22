@@ -1833,19 +1833,26 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 .map(hir::Expr::UnaryOp)
                 .map_err(|(un, errs)| (hir::Expr::UnaryOp(un), errs));
         }
-        match Parser::mutable_type_call(unary.op, *unary.args.into_iter().next().unwrap()) {
+        let [operand] = unary.args;
+        match Parser::mutable_type_call(unary.op, (*operand).clone()) {
             Ok(call) => self
                 .lower_call(call, expect)
                 .map(hir::Expr::Call)
                 .map_err(|(call, errs)| (hir::Expr::Call(call), errs)),
             Err(err) => {
-                let err = LowerError::new(
+                let mut errors = LowerErrors::from(LowerError::new(
                     err.into(),
                     self.input().clone(),
                     self.module.context.caused_by(),
-                );
-                let dummy = hir::Expr::Dummy(hir::Dummy::new(vec![]));
-                Err((dummy, LowerErrors::from(err)))
+                ));
+                // The operand is still lowered, so what is wrong *inside* it is
+                // reported too and the recovered node keeps a location to anchor
+                // to, the way every other arm of `lower_expr` recovers.
+                let operand = self.lower_expr(*operand, None).unwrap_or_else(|(e, es)| {
+                    errors.extend(es);
+                    e.unwrap_or(hir::Expr::Dummy(hir::Dummy::new(vec![])))
+                });
+                Err((hir::Expr::Dummy(hir::Dummy::new(vec![operand])), errors))
             }
         }
     }

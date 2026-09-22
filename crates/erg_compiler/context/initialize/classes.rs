@@ -386,9 +386,11 @@ impl Context {
     /// through an `Int!` parameter the runtime class still rejects one (see
     /// TODO.md on mutable cells being covariant).
     fn register_set(ctx: &mut Context, mut_t: Type, immut_t: Type) {
-        // `quantify` is a no-op on the monomorphic classes and is what binds
-        // `T`/`N` on `List!(T, N)` and `Set!(T, N)`.
-        let t = pr1_met(ref_mut(mut_t, None), immut_t, NoneType).quantify();
+        let t = pr1_met(ref_mut(mut_t, None), immut_t, NoneType);
+        // `quantify` wraps unconditionally, so only the classes that have type
+        // variables to bind get it: `List!(T, N)` does, `Int!` does not, and
+        // `inc!`/`update!` on `Int!` are registered unquantified beside it.
+        let t = if t.has_qvar() { t.quantify() } else { t };
         ctx.register_builtin_py_impl(
             PROC_SET,
             t,

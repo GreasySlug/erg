@@ -55,7 +55,8 @@
     - [ ] A mutable cell is covariant, so `Nat!` passed as `Int!` and `Cell!(Nat)` passed as `Cell!(Obj)` both accept a value the type forbids; only the runtime class catches it, and only for the builtin numeric ones
     - [ ] A patch method over a `List!` whose return type is left to inference comes out as `Never` (`P = Patch [Int; 3]!` with `first self = self[0]`), so its result passes any check; the same patch over `[Int; 3]` infers correctly, and writing the return type out works
     - [ ] A postfix `!` nested inside a type (`Class [[Int; 3]!; 2]`) is not read as a mutable type: only the outermost expression of a type-expecting position is, because the elements are lowered with no expected type
-    - [ ] `Set!` and `Obj!` declare `update!` but have no runtime implementation of it, so neither they nor `.set!` work on them
+    - [ ] `Set!`, `Dict!` and `Obj!` declare `update!` but it does not work on them (`Dict!`'s resolves to the dict merge), so they have no `.set!` either
+    - [ ] `.set!`/`.update!` on a `List!` do not refresh its length: `l as [Int; 2]! = ![1, 2]` accepts `l.set! [3, 4, 5]` and still types `l` as `List!(Int, 2)`, so `l[2]` is rejected on a list that has three elements
     - [ ] A value whose type is a refinement over a mutable base cannot be narrowed: `x as {I: Int! | I >= 0} = !1` then `assert x == 5` reports that `x` cannot be cast to `{5}`, because the intersection of `{5}` (whose base is the immutable `Nat`) with `Int!` is empty
   - [x] Type definition
     - [x] Class definition

@@ -192,6 +192,11 @@ pub fn space_between(prev: &Token, next: &Token) -> Space {
         // ways, so `verify` cannot referee it -- the source decides.
         _ if matches!(n, Dot | DblColon) => Space::AsWritten,
         _ if matches!(p, Dot | DblColon | AtSign) => Space::None,
+        // A postfix `!` is the same token as the prefix one (`x as [Int; 3]! = v`,
+        // `d as {Str: Int}! = v`), so closing the gap after it would spell `!=`
+        // -- a different token, which `verify` catches and which leaves the file
+        // unformattable. `=` is the only thing it can fuse with.
+        _ if p == Mutate && matches!(n, Assign | DblEq) => Space::One,
         // `+1`, `*args`, `!x` -- see `is_prefix`
         _ if is_prefix(p) => Space::None,
         // `1..10`
@@ -417,5 +422,19 @@ mod tests {
         assert_eq!(respace("x = #[c]#1"), "x = #[c]#1");
         // and the space before one is still free to align it
         assert_eq!(respace("x = 1#[c]#"), "x = 1 #[c]#");
+    }
+    /// A postfix `!` (`d as {Str: Int}! = v`) is the same token as the prefix
+    /// one, so the prefix rule would close the gap after it and spell `!=` --
+    /// a different token, which left every such file unformattable.
+    #[test]
+    fn postfix_mutate_keeps_its_space_before_assign() {
+        let bang = Token::dummy(TokenKind::Mutate, "!");
+        let assign = Token::dummy(TokenKind::Assign, "=");
+        let dbl_eq = Token::dummy(TokenKind::DblEq, "==");
+        let one = Token::dummy(TokenKind::NatLit, "1");
+        assert_eq!(space_between(&bang, &assign), Space::One);
+        assert_eq!(space_between(&bang, &dbl_eq), Space::One);
+        // the prefix one still hugs its operand
+        assert_eq!(space_between(&bang, &one), Space::None);
     }
 }

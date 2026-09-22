@@ -3760,15 +3760,15 @@ impl Type {
         }
     }
 
-    /// The mutable classes `into_refinement` gives a predicate to, each paired
-    /// with the immutable class whose predicate it borrows.
-    const MUT_REFINABLE: [(&'static str, &'static str); 2] = [("Nat!", "Nat"), ("Bool!", "Bool")];
-
-    fn mut_refinable(name: &str) -> Option<&'static str> {
-        Self::MUT_REFINABLE
-            .iter()
-            .find(|(mut_name, _)| *mut_name == name)
-            .map(|(_, immut_name)| *immut_name)
+    /// The immutable class whose predicate `name`, a mutable class holding the
+    /// same values, borrows in `into_refinement`. One place, so that adding a
+    /// pair cannot leave the predicate behind.
+    fn mut_refinable(name: &str) -> Option<Self> {
+        match name {
+            "Nat!" => Some(Self::Nat),
+            "Bool!" => Some(Self::Bool),
+            _ => None,
+        }
     }
 
     /// TODO:
@@ -3800,18 +3800,14 @@ impl Type {
             Type::Refinement(r) => r,
             // The mutable counterparts hold the same values, so they carry the same
             // predicate; without it `{I: Int! | I >= 0} :> Nat!` is false while
-            // `{I: Int | I >= 0} :> Nat` is true. The base stays the class itself:
-            // `Nat!` is not *defined* as a refinement of `Int!` the way `Nat` is of
-            // `Int`, and widening it there loses `Nat! <: Nat`.
+            // `{I: Int | I >= 0} :> Nat` is true.
             Type::Mono(ref name) if Self::mut_refinable(name).is_some() => {
+                // The predicate is the immutable class's own, taken from the arms
+                // above, over the mutable class itself: `Nat!` is not *defined* as
+                // a refinement of `Int!` the way `Nat` is of `Int`, and widening
+                // the base there would lose `Nat! <: Nat`.
                 let immut = Self::mut_refinable(name).unwrap();
-                // The predicate is the immutable class's own, read off the same
-                // arms above, so a new pair cannot silently borrow the wrong one.
-                let RefinementType { var, pred, .. } = match immut {
-                    "Nat" => Type::Nat.into_refinement(),
-                    "Bool" => Type::Bool.into_refinement(),
-                    _ => unreachable!("{immut} has no refinement of its own"),
-                };
+                let RefinementType { var, pred, .. } = immut.into_refinement();
                 RefinementType::new(var, self, *pred)
             }
             t => RefinementType::new(Str::ever("_"), t, Predicate::TRUE),

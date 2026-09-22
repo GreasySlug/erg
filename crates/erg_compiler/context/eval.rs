@@ -865,14 +865,11 @@ impl Context {
     fn eval_const_unary(&self, unary: &UnaryOp) -> Failable<ValueObj> {
         // `[Int; 3]!` is a type specification, not an operator applied to a value.
         // When it is not one either, the `!` is still not a constant operator, so
-        // say nothing rather than add "not a constant expression" to whatever the
-        // lowerer reports about the same chunk.
+        // carry `Failure` rather than add "not a constant expression" to what the
+        // lowerer reports about the same chunk. An `Err` with no errors in it
+        // would be read back as success by the callers that only look at the
+        // error list, so it has to be a poisoned value, not an empty failure.
         if unary.op.is(TokenKind::PostfixMutate) {
-            // When the operand is not a type specification either, the `!` is
-            // still not a constant operator. Carrying `Failure` says so without
-            // adding "not a constant expression" to what the lowerer reports
-            // about the same chunk; an `Err` with no errors in it would be read
-            // back as success by the callers that only look at the error list.
             return self
                 .eval_mutable_type(unary)
                 .unwrap_or(Ok(ValueObj::Failure));

@@ -237,9 +237,6 @@ class Cell(MutType):
     def get(self):
         return self.value
 
-    def set(self, value):
-        self.value = value
-
     def update(self, f):
         self.value = f(self.value)
 

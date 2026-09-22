@@ -12,6 +12,9 @@ assert d in D!
 
 P = Patch [Int; 3]!
 P.
-    second self = self[1]
+    # The return type is written out: a patch method over a `List!` that leaves
+    # it to inference comes out as `Never` (recorded in TODO.md), which would
+    # make the assertion below hold whatever it compared.
+    second(self): Int = self[1]
 l as [Int; 3]! = ![4, 5, 6]
 assert l.second() == 5

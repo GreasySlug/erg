@@ -53,6 +53,9 @@
   - [x] Mutable composite types written with a postfix `!` (`[Int; N]!`, `{Int; N}!`, `{Str: Int}!` as the documentation writes them: the `!` is moved onto the name, `List!(Int, N)`), in a type specification and wherever a type is expected (`Class [Int; 3]!`). Not in a value position, where the `!` stays the mutation operator, so a type alias is written `V = List!(Int, 3)`
     - [ ] Mutable enum types (`{0, 1}!`): no representation yet. A refinement over a mutable base (`{I: Nat! | I == 0 or I == 1}`) is the candidate; what is missing is that `update!`/`set!` take their parameter from the base class, so the predicate is not enforced, and that widening such a refinement to its base would launder it
     - [ ] A mutable cell is covariant, so `Nat!` passed as `Int!` and `Cell!(Nat)` passed as `Cell!(Obj)` both accept a value the type forbids; only the runtime class catches it, and only for the builtin numeric ones
+    - [ ] A patch method over a `List!` whose return type is left to inference comes out as `Never` (`P = Patch [Int; 3]!` with `first self = self[0]`), so its result passes any check; the same patch over `[Int; 3]` infers correctly, and writing the return type out works
+    - [ ] A postfix `!` nested inside a type (`Class [[Int; 3]!; 2]`) is not read as a mutable type: only the outermost expression of a type-expecting position is, because the elements are lowered with no expected type
+    - [ ] `Set!` and `Obj!` declare `update!` but have no runtime implementation of it, so neither they nor `.set!` work on them
   - [x] Type definition
     - [x] Class definition
     - [x] Trait definition

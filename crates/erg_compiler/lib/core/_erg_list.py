@@ -78,6 +78,10 @@ class List(list):
         # which is what `v.update! x -> x + [1]` used to do
         self[:] = f(self)
 
+    def set(self, value):
+        # `.set! x` is `.update! _ -> x`, in place for the same reason
+        self[:] = value
+
     def type_check(self, t: type) -> bool:
         if isinstance(t, list):
             if len(t) < len(self):

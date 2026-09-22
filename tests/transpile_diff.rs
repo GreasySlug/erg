@@ -519,6 +519,25 @@ m.push! 3
 print! m
 ",
     ),
+    // A postfix `!` where a type is expected reaches both backends as a call to
+    // `List!`/`Dict!`, not as a literal holding a type, which only one of them
+    // could emit.
+    (
+        "mut_composite_type",
+        "\
+C! = Class [Int; 3]!
+print! C!.new(![1, 2, 3]) in C!
+D! = Class {Str: Int}!
+print! D!.new(!{\"a\": 1}) in D!
+P = Patch [Int; 3]!
+P.
+    first self = self[0]
+l as [Int; 3]! = ![4, 5, 6]
+print! l.first()
+l.set! [7, 8, 9]
+print! l
+",
+    ),
     // The transpiler wraps a set literal in the runtime's `Set` class, whose
     // repr named the class (`Set({1})`); the bytecode backend builds a plain set.
     (

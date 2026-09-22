@@ -379,22 +379,26 @@ impl Context {
         self.register_builtin_classes(vis, &qv, classes);
     }
 
-    /// `Obj`, the class every other class descends from.
-    /// `.set! x` is `.update! _ -> x`. The parameter is the receiver's *own*
-    /// immutable type, so `Nat!` takes a `Nat` and the narrower class wins over
-    /// the `Int!` it inherits from; widening with `as Int!` is what allows a
-    /// negative, and through an `Int!` parameter the runtime class still rejects
-    /// one (see TODO.md on mutable cells being covariant).
+    /// `.set! x` is `.update! _ -> x`, registered next to `update!` so that every
+    /// mutable class has both. The parameter is the receiver's *own* immutable
+    /// type, so `Nat!` takes a `Nat` and the narrower class wins over the `Int!`
+    /// it inherits from; widening with `as Int!` is what allows a negative, and
+    /// through an `Int!` parameter the runtime class still rejects one (see
+    /// TODO.md on mutable cells being covariant).
     fn register_set(ctx: &mut Context, mut_t: Type, immut_t: Type) {
+        // `quantify` is a no-op on the monomorphic classes and is what binds
+        // `T`/`N` on `List!(T, N)` and `Set!(T, N)`.
+        let t = pr1_met(ref_mut(mut_t, None), immut_t, NoneType).quantify();
         ctx.register_builtin_py_impl(
             PROC_SET,
-            pr1_met(ref_mut(mut_t, None), immut_t, NoneType),
+            t,
             Immutable,
             Visibility::BUILTIN_PUBLIC,
             Some(FUNC_SET),
         );
     }
 
+    /// `Obj`, the class every other class descends from.
     fn build_obj_class() -> Box<Context> {
         let mut obj = Self::builtin_mono_class(OBJ, 2);
         obj.register_py_builtin(
@@ -4673,6 +4677,7 @@ impl Context {
             Visibility::BUILTIN_PUBLIC,
             Some(FUNC_UPDATE),
         );
+        Self::register_set(&mut list_mut_immutizable, list_mut_t.clone(), lis_t.clone());
         list_mut_.register_trait_methods(list_mut_t.clone(), list_mut_immutizable);
         self.register_builtin_type(lis_t, list_, vis.clone(), Const, Some(LIST));
         self.register_builtin_type(list_mut_t, list_mut_, vis.clone(), Const, Some(LIST));

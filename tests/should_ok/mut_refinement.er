@@ -17,3 +17,23 @@ print! b
 i = !0
 i.update! _ -> 3
 assert i == 3
+
+# A predicate narrows a mutable receiver without widening it: the refinement a
+# comparison builds is based on the class of the value compared against (`{5}`
+# is based on `Nat`), which is a sibling of `Int!` rather than a supertype, so
+# only `Nat!` -- a subclass of `Nat` -- used to be narrowable at all.
+n as Int! = !5
+assert n == 5
+n.set! 7
+assert n > 6
+
+p as {I: Int! | I >= 0} = !5
+assert p == 5
+
+# A type guard carries over the same way, as the predicate the type expands to.
+sign! k as Int! =
+    if k in Nat:
+        do "+"
+        do "-"
+assert sign!(!1) == "+"
+assert sign!(!-1) == "-"

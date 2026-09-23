@@ -5125,6 +5125,41 @@ impl Context {
         }
     }
 
+    /// What a predicate narrowing gives a receiver of a *mutable* class.
+    ///
+    /// The refinement a comparison builds is based on the class of the value it
+    /// compares against -- `x == 5` gives `{5}`, whose base is `Nat` -- which is a
+    /// sibling of a mutable class rather than a supertype of it, so intersecting
+    /// the two is empty although the cell holds exactly such a value. The cell
+    /// keeps its own class and takes the predicate instead:
+    /// ```erg
+    /// x as Int! = !1
+    /// assert x == 5 # x: {I: Int! | I == 5}
+    /// ```
+    /// Only a predicate carries over, so the guard has to be one that expands to
+    /// a refinement: `x in Nat` gives `{I: Int! | I >= 0}`, where `x in Str` has
+    /// nothing to say about an `Int!` and is left to the caller's own fallbacks.
+    fn narrow_mut_receiver(&self, base: &Type, to: &Type) -> Option<Type> {
+        if !(matches!(to, Type::Refinement(_)) || to.is_refinement_expandable()) {
+            return None;
+        }
+        let class = base.derefine();
+        // the immutable class is the one the compared value can belong to
+        let immut = class.immutate()?;
+        if self.subtype_of(&self.intersection(to, &immut), &Type::Never) {
+            return None;
+        }
+        let RefinementType { var, pred, .. } = to.clone().into_refinement();
+        let pred = match base {
+            Type::Refinement(own) => {
+                let own = own.pred.as_ref().clone().change_subject_name(var.clone());
+                self.intersection_pred(own, *pred)
+            }
+            _ => *pred,
+        };
+        Some(refinement(var, class, pred))
+    }
+
     /// ```erg
     /// recover_typarams(Int, Nat) == Nat
     /// recover_typarams(List!(Int, _), List(Nat, 2)) == List!(Nat, 2)
@@ -5140,6 +5175,9 @@ impl Context {
             guard.to.as_ref() != &Type::Never && self.subtype_of(&intersec, &Type::Never);
         if !is_never {
             return Ok(intersec);
+        }
+        if let Some(narrowed) = self.narrow_mut_receiver(base, &guard.to) {
+            return Ok(narrowed);
         }
         if guard.to.is_monomorphic() {
             if self.related(base, &guard.to) {

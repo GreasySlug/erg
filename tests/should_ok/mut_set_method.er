@@ -1,5 +1,6 @@
-# `.set! x` is `.update! _ -> x`, on the mutable classes that have `update!`:
-# the six simple ones and `List!`. `Set!` and `Obj!` have neither that works.
+# `.set! x` is `.update! _ -> x`, on every mutable class whose `update!` works:
+# the six simple ones, `List!`, `Set!` and `Dict!`. `Obj!` is left out; nothing
+# has that type, so neither of its methods can be reached.
 i = !1
 i.set! 2
 assert i == 2
@@ -8,11 +9,19 @@ s = !"a"
 s.set! "b"
 assert s == "b"
 
-# `!1.0` is a `Ratio!`, not a `Float!`: a float literal is a `Ratio`, and
-# `Float!`'s methods cannot be reached at all (recorded in TODO.md).
+# `!1.0` is a `Ratio!`, not a `Float!`: a float literal is a `Ratio`. A `Float!`
+# is reached through the `f64` suffix, and has the same two methods.
 f = !1.0
 f.set! 2.5
 assert f == 2.5
+
+# `Float` does not implement `Eq` (a `Ratio` is what compares exactly), so the
+# assertions here are on the order instead.
+g as Float! = !1.0f64
+g.set! 2.5f64
+assert g > 2.0f64
+g.update! old -> old + 1.0f64
+assert g > 3.0f64
 
 b = !True
 b.set! False
@@ -27,3 +36,18 @@ assert n == -5
 l = ![1, 2]
 l.set! [3, 4]
 assert l == [3, 4]
+
+# `Set!` and `Dict!` mutate in place, so an alias sees the new contents. On a
+# dict the name `update!` is Python's `dict.update`, which merges, so only
+# `set!` replaces the whole thing.
+st as {Int; 2}! = !{1, 2}
+st.set! {3, 4}
+assert st == {3, 4}
+st.update! old -> old
+assert st == {3, 4}
+
+d as {Str: Int}! = !{"a": 1}
+d.set! {"b": 2}
+assert d == {"b": 2}
+d.update! {"c": 3}
+assert d == {"b": 2, "c": 3}

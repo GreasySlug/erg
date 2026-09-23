@@ -538,8 +538,9 @@ l.set! [7, 8, 9]
 print! l
 ",
     ),
-    // The transpiler wraps a set literal in the runtime's `Set` class, whose
-    // repr named the class (`Set({1})`); the bytecode backend builds a plain set.
+    // Both backends wrap a set literal in the runtime's `Set` class, whose repr
+    // named the class (`Set({1})`); the bytecode backend used to build a plain
+    // set, which carries none of the methods a `Set!` needs.
     (
         "set_repr",
         "\
@@ -550,6 +551,23 @@ print! s
 e = !{1}
 e.remove! 1
 print! e
+",
+    ),
+    // `update!`/`set!` on a `Set!` and a `Dict!`: on a dict `update!` is
+    // Python's `dict.update`, which merges, and `set!` is the replacement.
+    (
+        "mut_collection_methods",
+        "\
+s as {Int; 2}! = !{1, 2}
+s.set! {3, 4}
+print! s
+s.update! old -> old
+print! s
+d as {Str: Int}! = !{\"a\": 1}
+d.set! {\"b\": 2}
+print! d
+d.update! {\"c\": 3}
+print! d
 ",
     ),
 ];

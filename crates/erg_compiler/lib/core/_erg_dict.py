@@ -9,6 +9,12 @@ class Dict(dict):
         else:
             return Error("not a dict")
 
+    def set(self, value):
+        # `.set! x` replaces the whole dict, in place. `update!` cannot be used
+        # for this: on a dict it is Python's `dict.update`, which merges.
+        self.clear()
+        dict.update(self, value)
+
     def concat(self, other):
         return Dict({**self, **other})
 

@@ -3891,6 +3891,15 @@ impl PyCodeGenerator {
 
     fn emit_set(&mut self, set: crate::hir::Set) {
         let init_stack_len = self.stack_len();
+        // Wrapped in our `Set` the way a list and a dict are wrapped: a plain
+        // Python `set` can carry none of the methods a `Set!` needs, and the
+        // transpiler emits `Set({...})` already, so the two backends would
+        // otherwise hand back objects of different classes.
+        if !self.cfg.no_std {
+            self.emit_push_null();
+            self.emit_load_name_instr(Identifier::static_public("Set"));
+            self.fixup_push_null_order();
+        }
         match set {
             crate::hir::Set::Normal(mut set) => {
                 let len = set.elems.len();
@@ -3910,6 +3919,10 @@ impl PyCodeGenerator {
                 self.write_opcode(BUILD_SET);
                 self.write_arg(1);
             }
+        }
+        if !self.cfg.no_std {
+            self.emit_call_instr(1, Name);
+            self.stack_dec();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
     }

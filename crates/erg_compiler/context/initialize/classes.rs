@@ -4034,7 +4034,7 @@ impl Context {
             None,
             ValueObj::builtin_class(Obj),
         );
-        let f_t = kw(KW_FUNC, no_var_func(vec![kw(KW_OLD, Int)], vec![], Int));
+        let f_t = kw(KW_FUNC, no_var_func(vec![kw(KW_OLD, Obj)], vec![], Obj));
         let t = pr_met(
             ref_mut(mono(MUTABLE_OBJ), None),
             vec![f_t],
@@ -4887,6 +4887,10 @@ impl Context {
         )
         .quantify();
         dict_mut.register_py_builtin(PROC_MERGE, merge_t, Some(FUNC_MERGE), 32);
+        // Not through `Immutizable`: on a dict the name `update!` is Python's
+        // `dict.update`, which merges, so the wholesale replacement that every
+        // other mutable class spells `update!` is only reachable as `set!`.
+        Self::register_set(&mut dict_mut, dict_mut_kv_t.clone(), dict_kv_t.clone());
         /* Set! */
         let set_mut_t = poly(MUT_SET, vec![ty_tp(T.clone()), N.clone()]);
         let mut set_mut_ =
@@ -4952,12 +4956,14 @@ impl Context {
             None,
             ValueObj::builtin_class(set_t.clone()),
         );
-        set_mut_immutizable.register_builtin_erg_impl(
+        set_mut_immutizable.register_builtin_py_impl(
             PROC_UPDATE,
             t,
             Immutable,
             Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_UPDATE),
         );
+        Self::register_set(&mut set_mut_immutizable, set_mut_t.clone(), set_t.clone());
         set_mut_.register_trait_methods(set_mut_t.clone(), set_mut_immutizable);
         let discard_t = pr_met(
             ref_mut(set_mut_t.clone(), None),

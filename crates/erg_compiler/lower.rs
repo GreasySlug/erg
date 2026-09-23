@@ -564,16 +564,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let mut new_list = vec![];
         let eval_result = self.module.context.eval_const_normal_list(&list);
         let (elems, ..) = list.elems.deconstruct();
-        let expect_elem = expect.and_then(|t| {
-            // REVIEW: are these all?
-            if !(t.is_list() || t.is_list_mut() || t.is_iterable()) {
-                return None;
-            }
-            self.module
-                .context
-                .convert_tp_into_type(t.typarams().first()?.clone())
-                .ok()
-        });
+        let expect_elem = expect
+            .and_then(|t| {
+                // REVIEW: are these all?
+                if !(t.is_list() || t.is_list_mut() || t.is_iterable()) {
+                    return None;
+                }
+                self.module
+                    .context
+                    .convert_tp_into_type(t.typarams().first()?.clone())
+                    .ok()
+            })
+            .or_else(|| Self::expects_type_within(expect));
         let mut union = Type::Never;
         for elem in elems.into_iter() {
             let elem = match self.lower_expr(elem.expr, expect_elem.as_ref()) {
@@ -651,15 +653,17 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     ) -> Failable<hir::ListWithLength> {
         log!(info "entered {}({list})", fn_name!());
         let mut errors = LowerErrors::empty();
-        let expect_elem = expect.and_then(|t| {
-            if !(t.is_list() || t.is_list_mut() || t.is_iterable()) {
-                return None;
-            }
-            self.module
-                .context
-                .convert_tp_into_type(t.typarams().first()?.clone())
-                .ok()
-        });
+        let expect_elem = expect
+            .and_then(|t| {
+                if !(t.is_list() || t.is_list_mut() || t.is_iterable()) {
+                    return None;
+                }
+                self.module
+                    .context
+                    .convert_tp_into_type(t.typarams().first()?.clone())
+                    .ok()
+            })
+            .or_else(|| Self::expects_type_within(expect));
         let elem = match self.lower_expr(list.elem.expr, expect_elem.as_ref()) {
             Ok(elem) => elem,
             Err((expr, errs)) => {
@@ -730,6 +734,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         expect: Option<&Type>,
     ) -> Failable<hir::NormalTuple> {
         log!(info "entered {}({tuple})", fn_name!());
+        let expect_within = Self::expects_type_within(expect);
         let expect = expect.and_then(|exp| {
             if !exp.is_tuple() {
                 return None;
@@ -747,7 +752,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             .into_iter()
             .zip(expect_ts.into_iter().chain(std::iter::repeat(None)))
         {
-            match self.lower_expr(elem.expr, expect.as_ref()) {
+            match self.lower_expr(elem.expr, expect.as_ref().or(expect_within.as_ref())) {
                 Ok(elem) => new_tuple.push(elem),
                 Err((expr, errs)) => {
                     errors.extend(errs);
@@ -803,9 +808,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 errs.extend(es);
             }
         }
+        let expect_within = Self::expects_type_within(expect);
         for attr in record.attrs.into_iter() {
-            let expect =
-                expect_record.and_then(|rec| attr.sig.ident().and_then(|id| rec.get(id.inspect())));
+            let expect = expect_record
+                .and_then(|rec| attr.sig.ident().and_then(|id| rec.get(id.inspect())))
+                .or(expect_within.as_ref());
             let attr = match self.lower_def(attr, expect) {
                 Ok(def) => def,
                 Err((Some(def), es)) => {
@@ -874,15 +881,17 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         log!(info "entered {}({set})", fn_name!());
         let mut errors = LowerErrors::empty();
         let (elems, ..) = set.elems.deconstruct();
-        let expect_elem = expect.and_then(|t| {
-            if !t.is_set() {
-                return None;
-            }
-            self.module
-                .context
-                .convert_tp_into_type(t.typarams().first()?.clone())
-                .ok()
-        });
+        let expect_elem = expect
+            .and_then(|t| {
+                if !t.is_set() {
+                    return None;
+                }
+                self.module
+                    .context
+                    .convert_tp_into_type(t.typarams().first()?.clone())
+                    .ok()
+            })
+            .or_else(|| Self::expects_type_within(expect));
         let mut union = Type::Never;
         let mut new_set = vec![];
         for elem in elems {
@@ -958,15 +967,17 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     ) -> Failable<hir::SetWithLength> {
         log!("entered {}({set})", fn_name!());
         let mut errors = LowerErrors::empty();
-        let expect_elem = expect.and_then(|t| {
-            if !t.is_set() {
-                return None;
-            }
-            self.module
-                .context
-                .convert_tp_into_type(t.typarams().first()?.clone())
-                .ok()
-        });
+        let expect_elem = expect
+            .and_then(|t| {
+                if !t.is_set() {
+                    return None;
+                }
+                self.module
+                    .context
+                    .convert_tp_into_type(t.typarams().first()?.clone())
+                    .ok()
+            })
+            .or_else(|| Self::expects_type_within(expect));
         let elem = match self.lower_expr(set.elem.expr, expect_elem.as_ref()) {
             Ok(elem) => elem,
             Err((expr, errs)) => {
@@ -1033,6 +1044,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let mut errors = LowerErrors::empty();
         let mut union = dict! {};
         let mut new_kvs = vec![];
+        let expect_within = Self::expects_type_within(expect);
         let expect = expect
             .and_then(|exp| {
                 if !(exp.is_dict() || exp.is_dict_mut()) {
@@ -1045,8 +1057,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             })
             .and_then(|dict| (dict.len() == 1).then_some(dict));
         for kv in dict.kvs.into_iter() {
-            let expect_key = expect.as_ref().and_then(|dict| dict.keys().next());
-            let expect_value = expect.as_ref().and_then(|dict| dict.values().next());
+            let expect_key = expect
+                .as_ref()
+                .and_then(|dict| dict.keys().next())
+                .or(expect_within.as_ref());
+            let expect_value = expect
+                .as_ref()
+                .and_then(|dict| dict.values().next())
+                .or(expect_within.as_ref());
             let key = match self.lower_expr(kv.key, expect_key) {
                 Ok(key) => key,
                 Err((expr, errs)) => {
@@ -1819,6 +1837,16 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     /// When the operand does not read as a type, the `!` is the mutation operator
     /// written the wrong way round -- unless a type is required here, in which case
     /// saying why the operand is not one is the more useful of the two.
+    /// What to expect of what is written *inside* a literal that stands for a type.
+    ///
+    /// `[[Int; 3]!; 2]` as the base of a class is a list type, so its element is a
+    /// type as well, and the postfix `!` there names the mutable type instead of
+    /// being the mutation operator. Only a fallback: an expectation the context
+    /// already has for that position is the more precise one and wins.
+    fn expects_type_within(expect: Option<&Type>) -> Option<Type> {
+        Self::expects_type(expect).then_some(Type::Type)
+    }
+
     fn lower_mutable_type(
         &mut self,
         unary: ast::UnaryOp,

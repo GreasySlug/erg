@@ -51,15 +51,9 @@
     - [x] Simple method definition
     - [x] Trait implementation
   - [x] Mutable composite types written with a postfix `!` (`[Int; N]!`, `{Int; N}!`, `{Str: Int}!` as the documentation writes them: the `!` is moved onto the name, `List!(Int, N)`), in a type specification and wherever a type is expected (`Class [Int; 3]!`). Not in a value position, where the `!` stays the mutation operator, so a type alias is written `V = List!(Int, 3)`
+    - [x] Settled, so that they are not raised again: a list's length is a *lower* bound (`[Int; 2] :> [Int; 3]`), so `set!` refusing to shorten is what keeps it and `l[2]` on a `List!(Int, 2)` is conservative rather than wrong; `Float!`'s methods do work, on a `Float` (`1.0f64`) rather than the `Ratio` a plain `1.0` is, and `Float` implements no `Eq` for either to use; `Dict!`'s `update!` is Python's `dict.update`, which merges, and `set!` is the replacement; `{I: Int! | I >= 0}` is rightly refused where a `Nat!` is expected, since a `Nat!` rejects a negative on `set!` and an `Int!` does not
     - [ ] Mutable enum types (`{0, 1}!`): no representation yet. A refinement over a mutable base (`{I: Nat! | I == 0 or I == 1}`) is the candidate; what is missing is that `update!`/`set!` take their parameter from the base class, so the predicate is not enforced, and that widening such a refinement to its base would launder it
     - [ ] A mutable cell is covariant, so `Nat!` passed as `Int!` and `Cell!(Nat)` passed as `Cell!(Obj)` both accept a value the type forbids; only the runtime class catches it, and only for the builtin numeric ones
-    - [ ] A patch method over a `List!` whose return type is left to inference comes out as `Never` (`P = Patch [Int; 3]!` with `first self = self[0]`), so its result passes any check; the same patch over `[Int; 3]` infers correctly, and writing the return type out works
-    - [ ] A postfix `!` nested inside a type (`Class [[Int; 3]!; 2]`) is not read as a mutable type: only the outermost expression of a type-expecting position is, because the elements are lowered with no expected type
-    - [ ] `Float!`'s `update!` and `set!` cannot be called: a float literal is a `Ratio`, so `!1.0` is a `Ratio!`, and a value cast to `Float` rejects the argument
-    - [ ] `Set!`, `Dict!` and `Obj!` declare `update!` but it does not work on them (`Dict!`'s resolves to the dict merge), so they have no `.set!` either
-    - [ ] A refinement over a mutable base relates to its class in one direction only: `{I: Int! | I >= 0}` can be declared from a `Nat!`, but a value of it is rejected where a `Nat!` is expected, because `Nat!` is its own class rather than that refinement the way `Nat` is of `Int`
-    - [ ] `.set!`/`.update!` on a `List!` do not refresh its length: `l as [Int; 2]! = ![1, 2]` accepts `l.set! [3, 4, 5]` and still types `l` as `List!(Int, 2)`, so `l[2]` is rejected on a list that has three elements
-    - [ ] A value whose type is a refinement over a mutable base cannot be narrowed: `x as {I: Int! | I >= 0} = !1` then `assert x == 5` reports that `x` cannot be cast to `{5}`, because the intersection of `{5}` (whose base is the immutable `Nat`) with `Int!` is empty
   - [x] Type definition
     - [x] Class definition
     - [x] Trait definition

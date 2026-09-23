@@ -6,6 +6,7 @@ use std::option::Option;
 use erg_common::consts::DEBUG_MODE;
 use erg_common::fresh::FRESH_GEN;
 use erg_common::traits::Locational;
+use erg_common::triple::Triple;
 use erg_common::{Str, get_hash, set_recursion_limit};
 #[allow(unused_imports)]
 use erg_common::{dict, fmt_vec, fn_name, log};
@@ -1532,9 +1533,20 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
                     }
                     let sub = mem::take(&mut sub);
                     // min(L, R) != L and R
-                    let new_super = if let Some(new_sup) = self.ctx.min(&supe, maybe_super).either()
-                    {
-                        new_sup.clone()
+                    let min = self.ctx.min(&supe, maybe_super);
+                    // `Ok` is the variable's own bound: it is the smaller of the two, so
+                    // it stays. `min` decides that by subtyping alone, though, which binds
+                    // nothing, and the other side's parameters would be left free. The
+                    // `self` of a method reached through the variable is the case:
+                    // `?S(<: List!(Int, 3))` against `|T, N|(self: List(T, N)) -> T` leaves
+                    // `T` unbound, and the call comes out as `-> Never`.
+                    let bind_super = matches!(min, Triple::Ok(_));
+                    let new_super = if let Some(new_sup) = min.either().cloned() {
+                        if bind_super && !new_sup.is_unbound_var() && maybe_super.has_unbound_var()
+                        {
+                            self.sub_unify(&new_sup, maybe_super)?;
+                        }
+                        new_sup
                     } else {
                         self.ctx.intersection(&supe, maybe_super)
                     };

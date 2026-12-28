@@ -9,12 +9,14 @@ use erg_common::env::{python_site_packages, python_sys_path};
 #[allow(unused_imports)]
 use erg_common::log;
 use erg_common::normalize_path;
+use erg_common::switch_lang;
 use erg_common::traits::Stream;
 use erg_common::{dict, set, set_recursion_limit};
 
 use crate::context::Context;
 use crate::context::eval::UndoableLinkedList;
 use crate::context::initialize::closed_range;
+use crate::error::literal_type;
 use crate::feature_error;
 use crate::ty::constructors::{and, dict_mut, list_mut, mono, poly, tuple_t, v_enum};
 use crate::ty::value::{EvalValueError, EvalValueResult, GenTypeObj, TypeObj, ValueObj};
@@ -507,6 +509,18 @@ fn homogenize_dict(dict: &Dict<ValueObj, ValueObj>, ctx: &Context) -> Dict<Value
     value_dict
 }
 
+/// A key as it was written: `"a"`, where the dict of a dict type holds the type `{"a"}`.
+fn readable_key(key: &ValueObj, ctx: &Context) -> String {
+    let ValueObj::Type(t) = key else {
+        return key.to_string();
+    };
+    let t = ctx.readable_type(t.typ().clone()).into_readable();
+    match literal_type(&t) {
+        Some((_, value)) => value.to_string(),
+        None => t.to_string(),
+    }
+}
+
 pub(crate) fn __dict_getitem__(mut args: ValueArgs, ctx: &Context) -> EvalValueResult<TyParam> {
     let slf = args
         .remove_left_or_key("Self")
@@ -525,12 +539,25 @@ pub(crate) fn __dict_getitem__(mut args: ValueArgs, ctx: &Context) -> EvalValueR
     } else if let Some(v) = sub_vdict_get(&homogenize_dict(&slf, ctx), &index, ctx).cloned() {
         Ok(v.into())
     } else {
-        let index = if let ValueObj::Type(t) = &index {
-            ValueObj::builtin_type(ctx.readable_type(t.typ().clone()))
-        } else {
-            index
-        };
-        Err(no_key(slf, index))
+        let key = readable_key(&index, ctx);
+        let keys = slf
+            .keys()
+            .map(|key| readable_key(key, ctx))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(ErrorCore::new(
+            vec![SubMessage::only_loc(Location::Unknown)],
+            switch_lang!(
+                "japanese" => format!("この辞書にキー{key}はありません（キーは{keys}）"),
+                "simplified_chinese" => format!("这个字典没有键{key}（它的键: {keys}）"),
+                "traditional_chinese" => format!("這個字典沒有鍵{key}（它的鍵: {keys}）"),
+                "english" => format!("the dict has no key {key} (its keys: {keys})"),
+            ),
+            line!() as usize,
+            ErrorKind::KeyError,
+            Location::Unknown,
+        )
+        .into())
     }
 }
 

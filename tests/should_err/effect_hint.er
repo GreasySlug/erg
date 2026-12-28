@@ -1,0 +1,5 @@
+h n =
+    print! n # ERR: a function has no side effects
+    n
+
+print! h 1

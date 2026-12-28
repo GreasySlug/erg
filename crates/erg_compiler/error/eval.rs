@@ -240,12 +240,22 @@ impl EvalError {
         Self::new(
             ErrorCore::new(
                 vec![SubMessage::only_loc(loc)],
-                switch_lang!(
-                    "japanese" => format!("要素数は{len}ですが、{index}番目の要素にアクセスしようとしています"),
-                    "simplified_chinese" => format!("有{len}个元素，但试图访问第{index}个元素"),
-                    "traditional_chinese" => format!("有{len}個元素，但試圖訪問第{index}個元素"),
-                    "english" => format!("has {len} elements, but tried to access the element at {index}"),
-                ),
+                if len == 0 {
+                    switch_lang!(
+                        "japanese" => format!("添字{index}は範囲外です: 要素がありません"),
+                        "simplified_chinese" => format!("索引{index}超出范围: 没有元素"),
+                        "traditional_chinese" => format!("索引{index}超出範圍: 沒有元素"),
+                        "english" => format!("index {index} is out of range: there are no elements"),
+                    )
+                } else {
+                    let last = len - 1;
+                    switch_lang!(
+                        "japanese" => format!("添字{index}は範囲外です: 要素は{len}個なので、使える添字は0から{last}までです"),
+                        "simplified_chinese" => format!("索引{index}超出范围: 共有{len}个元素，有效索引为0到{last}"),
+                        "traditional_chinese" => format!("索引{index}超出範圍: 共有{len}個元素，有效索引為0到{last}"),
+                        "english" => format!("index {index} is out of range: there are {len} elements, so the indices are 0 to {last}"),
+                    )
+                },
                 errno,
                 IndexError,
                 loc,

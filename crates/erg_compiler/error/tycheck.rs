@@ -164,7 +164,7 @@ impl TyCheckError {
             "traditional_chinese" => expct.push_str("預期: "),
             "english" => expct.push_str("expected: "),
         );
-        expct.push_str_with_color_and_attr(format!("{expect}"), HINT, ATTR);
+        expct.push_str_with_color_and_attr(type_name(&expect.clone().into_readable()), HINT, ATTR);
 
         let mut fnd = StyledStrings::default();
         switch_lang!(
@@ -173,7 +173,11 @@ impl TyCheckError {
             "traditional_chinese" => fnd.push_str("但找到: "),
             "english" =>fnd.push_str("but found: "),
         );
-        fnd.push_str_with_color_and_attr(format!("{found}"), ERR, ATTR);
+        fnd.push_str_with_color_and_attr(
+            describe_found_type(&found.clone().into_readable()),
+            ERR,
+            ATTR,
+        );
         Self::new(
             ErrorCore::new(
                 vec![SubMessage::ambiguous_new(
@@ -224,7 +228,7 @@ impl TyCheckError {
             "traditional_chinese" => fnd.push_str("但找到: "),
             "english" =>fnd.push_str("but found: "),
         );
-        fnd.push_str_with_color_and_attr(format!("{found}"), ERR, ATTR);
+        fnd.push_str_with_color_and_attr(describe_found_type(found), ERR, ATTR);
         let hint = switch_lang!(
             "japanese" => "自身を返す関数は定義できません",
             "simplified_chinese" => "不能定义返回自身的函数",
@@ -692,40 +696,28 @@ passed type args:     {args_len}"
         pos_args_len: usize,
         kw_args_len: usize,
     ) -> Self {
-        let name = readable_name(callee_name);
+        let name = readable_name(callee_name).with_color_and_attr(WARN, ATTR);
         let expect = format!("{params_len}").with_color_and_attr(HINT, ATTR);
-        let pos_args_len = format!("{pos_args_len}").with_color_and_attr(ERR, ATTR);
-        let kw_args_len = format!("{kw_args_len}").with_color_and_attr(ERR, ATTR);
+        let passed = format!("{}", pos_args_len + kw_args_len).with_color_and_attr(ERR, ATTR);
+        // how the passed ones divide is only worth saying when there are both kinds
+        let breakdown = if kw_args_len == 0 {
+            "".to_string()
+        } else {
+            switch_lang!(
+                "japanese" => format!("（位置引数{pos_args_len}個、キーワード引数{kw_args_len}個）"),
+                "simplified_chinese" => format!("（位置参数{pos_args_len}个，关键字参数{kw_args_len}个）"),
+                "traditional_chinese" => format!("（位置參數{pos_args_len}個，關鍵字參數{kw_args_len}個）"),
+                "english" => format!(" ({pos_args_len} positional, {kw_args_len} keyword)"),
+            )
+        };
         Self::new(
             ErrorCore::new(
                 vec![SubMessage::only_loc(loc)],
                 switch_lang!(
-                    "japanese" => format!(
-                        "{name}に渡された引数の数が多すぎます
-
-必要な引数の合計数: {expect}個
-渡された引数の数:   {pos_args_len}個
-キーワード引数の数: {kw_args_len}個"
-                    ),
-                    "simplified_chinese" => format!("传递给{name}的参数过多
-
-总的预期参数: {expect}
-通过的位置参数: {pos_args_len}
-通过了关键字参数: {kw_args_len}"
-                    ),
-                    "traditional_chinese" => format!("傳遞給{name}的參數過多
-
-所需參數總數: {expect}
-遞的參數數量: {pos_args_len}
-字參數的數量: {kw_args_len}"
-                    ),
-                    "english" => format!(
-                        "too many arguments for {name}
-
-total expected params:  {expect}
-passed positional args: {pos_args_len}
-passed keyword args:    {kw_args_len}"
-                    ),
+                    "japanese" => format!("{name}に渡された引数が多すぎます: 受け取れる引数は{expect}個ですが、{passed}個渡されています{breakdown}"),
+                    "simplified_chinese" => format!("传递给{name}的参数过多: 它接受{expect}个参数，但传入了{passed}个{breakdown}"),
+                    "traditional_chinese" => format!("傳遞給{name}的參數過多: 它接受{expect}個參數，但傳入了{passed}個{breakdown}"),
+                    "english" => format!("too many arguments for {name}: it takes {expect}, but {passed} {} passed{breakdown}", if pos_args_len + kw_args_len == 1 { "was" } else { "were" }),
                 ),
                 errno,
                 TypeError,
@@ -754,7 +746,7 @@ passed keyword args:    {kw_args_len}"
                     "japanese" => format!("{name}に渡された引数が{missing_len}個足りません\n不足している引数: {vec_cxt}" ),
                     "simplified_chinese" => format!("{name}的{missing_len}个位置参数不被传递\n缺少的参数: {vec_cxt}" ),
                     "traditional_chinese" => format!("{name}的{missing_len}個位置參數不被傳遞\n缺少的參數: {vec_cxt}" ),
-                    "english" => format!("missing {missing_len} positional argument(s) for {name}\nmissing: {vec_cxt}"),
+                    "english" => format!("missing {missing_len} argument{} for {name}: {vec_cxt}", if missing_len == 1 { "" } else { "s" }),
                 ),
                 errno,
                 TypeError,
@@ -804,18 +796,7 @@ passed keyword args:    {kw_args_len}"
     ) -> Self {
         let name = StyledStr::new(readable_name(callee_name), Some(WARN), Some(ATTR));
         let found = param_name.with_color_and_attr(ERR, ATTR);
-        let hint = match similar_name {
-            Some(similar_name) => {
-                let similar_name = similar_name.with_color_and_attr(HINT, ATTR);
-                Some(switch_lang!(
-                    "japanese" => format!("似た名前の引数があります: {similar_name}"),
-                    "simplified_chinese" => format!("有相似的关参数: {similar_name}"),
-                    "traditional_chinese" => format!("有相似的關參數: {similar_name}"),
-                    "english" => format!("exists a similar name parameter: {similar_name}"),
-                ))
-            }
-            None => None,
-        };
+        let hint = similar_name.map(did_you_mean);
         Self::new(
             ErrorCore::new(
                 vec![SubMessage::ambiguous_new(loc, vec![], hint)],

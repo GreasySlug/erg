@@ -1,0 +1,6 @@
+a = !1
+a += 1 # ERR
+a -= 1 # ERR
+a *= 2 # ERR
+b = a <= 1
+print! a, b

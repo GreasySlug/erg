@@ -48,10 +48,12 @@ use crate::context::{
     ClassDefType, Context, ContextKind, ContextProvider, MethodContext, ModuleContext,
     RegistrationMode, TypeContext,
 };
+use crate::error::lower::foreign_keyword_hint;
 use crate::error::{
     CompileError, CompileErrors, CompileWarning, Failable, FailableOption, LowerError, LowerErrors,
     LowerResult, LowerWarning, LowerWarnings, SingleLowerResult,
 };
+use crate::error::{known_len, literal_type};
 use crate::hir;
 use crate::hir::HIR;
 use crate::link_ast::ASTLinker;
@@ -1359,20 +1361,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     }
                     Triple::None => {
                         let self_t = obj.t();
-                        let (similar_info, similar_name) = self
+                        let hint = self
                             .module
                             .context
-                            .get_similar_attr_and_info(&self_t, attr.ident.inspect())
-                            .unzip();
-                        let err = LowerError::detailed_no_attr_error(
+                            .get_no_attr_hint(&self_t, attr.ident.inspect());
+                        let err = LowerError::no_attr_error(
                             self.cfg.input.clone(),
                             line!() as usize,
                             attr.ident.loc(),
                             self.module.context.caused_by(),
                             &self_t,
                             attr.ident.inspect(),
-                            similar_name,
-                            similar_info,
+                            hint,
                         );
                         errors.push(err);
                         VarInfo::ILLEGAL
@@ -2169,6 +2169,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         };
         let mut errs = LowerErrors::empty();
         let guard = self.get_call_guard_type(&call);
+        // `def f(x): ...` is read as a call of `def`. The hint on `def` says what to write
+        // instead; that `f` and `x` are not defined either would only bury it.
+        let is_foreign_keyword = call.attr_name.is_none()
+            && call
+                .obj
+                .get_name()
+                .is_some_and(|name| foreign_keyword_hint(name).is_some());
         let mut obj = match self.lower_expr(*call.obj, None) {
             Ok(obj) => obj,
             Err((obj, es)) => {
@@ -2176,7 +2183,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     self.module.context.higher_order_caller.pop();
                 }
                 errs.extend(es);
-                obj.unwrap_or(hir::Expr::Dummy(hir::Dummy::empty()))
+                let obj = obj.unwrap_or(hir::Expr::Dummy(hir::Dummy::empty()));
+                if is_foreign_keyword {
+                    return Err((hir::Call::new(obj, None, hir::Args::empty()), errs));
+                }
+                obj
             }
         };
         let opt_vi = self.module.context.get_call_t_without_args(
@@ -2214,7 +2225,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 if pushed {
                     self.module.context.higher_order_caller.pop();
                 }
-                errs.extend(es);
+                match self.index_out_of_range_error(&obj, &call.attr_name, &hir_args) {
+                    Some(err) => errs.push(err),
+                    None => errs.extend(es),
+                }
                 vi.unwrap_or(VarInfo::ILLEGAL)
             }
         };
@@ -2306,6 +2320,38 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 hir::convert_moved_mutable(&mut arg.expr, param.typ());
             }
         }
+    }
+
+    /// `xs[5]` where `xs` is known to have three elements. The type of the index says
+    /// as much (`{I: Nat | I <= N - 1}`), but the error that comes of it is that no
+    /// overload of `__getitem__` applies, with the overloads listed.
+    fn index_out_of_range_error(
+        &self,
+        obj: &hir::Expr,
+        attr_name: &Option<ast::Identifier>,
+        args: &hir::Args,
+    ) -> Option<LowerError> {
+        if attr_name.as_ref()?.inspect() != "__getitem__" || args.pos_args.len() != 1 {
+            return None;
+        }
+        let index = &args.pos_args[0].expr;
+        let nth = match literal_type(index.ref_t())? {
+            (_, ValueObj::Int(i)) => *i,
+            (_, ValueObj::Nat(n)) => i64::try_from(*n).ok()?,
+            _ => return None,
+        };
+        let len = known_len(obj.ref_t())?;
+        if 0 <= nth && (nth as usize) < len {
+            return None;
+        }
+        Some(LowerError::index_out_of_range(
+            self.cfg.input.clone(),
+            line!() as usize,
+            Location::concat(obj, index),
+            self.module.context.caused_by(),
+            len,
+            nth.to_string(),
+        ))
     }
 
     /// importing is done in [preregister](https://github.com/erg-lang/erg/blob/ffd33015d540ff5a0b853b28c01370e46e0fcc52/crates/erg_compiler/context/register.rs#L819)

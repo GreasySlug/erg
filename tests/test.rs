@@ -1,7 +1,7 @@
 mod common;
 use common::{
     expect_compile_failure, expect_compile_success, expect_end_with, expect_error_hints,
-    expect_error_location_and_msg, expect_success,
+    expect_error_location_and_msg, expect_error_msgs, expect_success,
 };
 use erg_common::error::Location;
 
@@ -1058,6 +1058,130 @@ fn exec_type_spec_hint2_err() -> Result<(), ()> {
             Some("add the `@Inheritable` decorator to the definition of C"),
         ],
     )
+}
+
+/// What a newcomer writes out of habit: each error says what to write instead.
+#[test]
+fn exec_foreign_keyword_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/foreign_keyword.er",
+        vec![
+            Some(
+                "Erg has no `def`: define a function as `f x = x + 1` (a procedure, which may have side effects, as `p! x = ...`)",
+            ),
+            Some("Erg has no `class` statement: define a class as `C = Class {x = Int}`"),
+            Some("Erg has no `lambda`: write an anonymous function as `x -> x + 1`"),
+            Some("`'...'` is a name (an identifier), not a string: write the string as `\"abc\"`"),
+            Some("Do you mean `p!`?"),
+            Some("`len` is a function, not a method: write `len(...)`"),
+            Some("`len` is a function, not a method: write `len(...)`"),
+            None,
+            Some(
+                "the value of a variable does not change once it is defined. Use another name, or an object that can be changed later (define `x = !0`, update it with `x.update! n -> n + 1`)",
+            ),
+            Some(
+                "this argument is a block, passed as a function that takes no argument (it is evaluated only when needed): write `do 1`, or `do:` with the block indented on the next lines",
+            ),
+            Some(
+                "define it with a leading `.` (`.x`) to make it accessible from outside; inside the class that defines it, it is `self::x`",
+            ),
+            Some(
+                "the type of this expression is not known yet, so it has no attributes to look up: state its type (`x: T` for a parameter)",
+            ),
+            None,
+            None,
+            None,
+        ],
+    )
+}
+
+/// The same file: what the errors say, and how they name things (`add`, not the HIR
+/// of it with the type of every node).
+#[test]
+fn exec_foreign_keyword_err_msg() -> Result<(), ()> {
+    expect_error_msgs(
+        "tests/should_err/foreign_keyword.er",
+        vec![
+            (5, "List(Nat, 3) object has no attribute len"),
+            (
+                7,
+                "index 3 is out of range: there are 3 elements, so the indices are 0 to 2",
+            ),
+            (10, "x is a private variable"),
+            (
+                11,
+                "cannot access attribute foo of an object whose type is not known",
+            ),
+            (12, "missing 1 argument for add: b (2nd param)"),
+            (
+                13,
+                "too many arguments for add: it takes 2, but 3 were passed",
+            ),
+            (14, "the type of add::b (the 2nd argument) is mismatched"),
+        ],
+    )
+}
+
+#[test]
+fn exec_syntax_hint_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/syntax_hint.er",
+        vec![
+            Some(
+                "`=` defines a variable; it does not change an object. Give the attribute a mutable type, in a class whose name ends in `!` (`C! = Class {.x = Int!}`), and update it in place: `obj.x.update! _ -> ...`",
+            ),
+            Some(
+                "`=` defines a variable; it does not change an object. In a mutable list (`xs = ![1, 2]`), update an element in place: `xs.update_nth! 0, _ -> ...`",
+            ),
+            Some(
+                "a line is indented only when it belongs to a block, and a block starts after a line that ends in `=`, `->`, `=>` or `:`",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn exec_syntax_hint_lex_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/syntax_hint_lex.er",
+        vec![
+            Some(
+                "a variable is never assigned twice. Make the object mutable (`a = !0`) and update it in place: `a.update! n -> n + 1`",
+            ),
+            Some(
+                "a variable is never assigned twice. Make the object mutable (`a = !0`) and update it in place: `a.update! n -> n - 1`",
+            ),
+            Some(
+                "a variable is never assigned twice. Make the object mutable (`a = !0`) and update it in place: `a.update! n -> n * 1`",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn exec_unclosed_str_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/unclosed_str.er",
+        vec![Some(
+            "write a line break inside a string as `\\n`; enclose a string of several lines in `\"\"\"`",
+        )],
+    )
+}
+
+#[test]
+fn exec_effect_hint_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/effect_hint.er",
+        vec![Some(
+            "a function may not cause side effects. If they are intended, make it a procedure by adding `!` to its name (`h! x = ...`); in a block, use `do!` and `=>` in place of `do` and `->`",
+        )],
+    )
+}
+
+/// Every piece of code the hints suggest compiles and runs.
+#[test]
+fn exec_foreign_keyword() -> Result<(), ()> {
+    expect_success("tests/should_ok/foreign_keyword.er", 0)
 }
 
 #[test]

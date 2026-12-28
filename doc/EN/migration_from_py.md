@@ -23,3 +23,7 @@ s: Str
 i: Int = Int.try_from(s).unwrap()
 f: Float = Float.try_from(s).unwrap()
 ```
+
+## The compiler says a Python keyword is not defined
+
+`def`, `return`, `class`, `lambda`, `while`, `for`, `else`, `pass`, `+=` ... do not exist in Erg. The compiler says what to write in place of each; the whole table is in [Coming from Python](./compiler/errors.md#coming-from-python).

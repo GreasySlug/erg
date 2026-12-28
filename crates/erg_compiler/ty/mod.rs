@@ -4818,6 +4818,28 @@ impl Type {
         }
     }
 
+    /// For an error message. A type that is still being inferred is shown by its bounds
+    /// (`Nat..Obj`: at least a `Nat`, at most an `Obj`), and an upper bound of `Obj`
+    /// says nothing. What is left is the lower bound: `Nat`, which is how the expected
+    /// type of the right-hand side of `1 + "a"` is to be read.
+    /// ```erg
+    /// (Nat..Obj).into_readable() == Nat
+    /// Add({1}..Obj).into_readable() == Add({1})
+    /// (Nat..Int).into_readable() == Nat..Int
+    /// ```
+    pub fn into_readable(self) -> Type {
+        self.ininto_readable_(&SharedFrees::new())
+    }
+
+    fn ininto_readable_(self, tvs: &SharedFrees) -> Type {
+        match self {
+            Self::Bounded { sub, sup } if *sup == Type::Obj && *sub != Type::Never => {
+                sub.ininto_readable_(tvs)
+            }
+            other => other.map(&mut |t| t.ininto_readable_(tvs), tvs),
+        }
+    }
+
     /// Unlike `replace`, this does not make a look-up table.
     /// ```erg
     /// (?T or ?U)._replace(?U, Int) == ?T or Int

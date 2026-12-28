@@ -54,6 +54,13 @@ def contains_operator(y, elem) -> bool:
             return y.__origin__.type_check(elem, y)
         # TODO: trait check
         return False
+    # "a" in 1..3
+    elif _isinstance(y, Range):
+        try:
+            return elem in y
+        except TypeError:
+            # not comparable with what the range is of
+            return False
     # record width: extra fields on the value are allowed
     elif _is_type_record(y) and type(elem).__name__ == "Record":
         return _structurally_contains(y, elem)

@@ -508,6 +508,65 @@ print! z
 ",
     ),
     (
+        "match_other_value",
+        "\
+m(x: Int): Int =
+    match x:
+        0 -> 1
+        _ -> x
+print! m(-3), m(0), m(5)
+r(x: Int): Str =
+    match x:
+        (n: 1..3) -> \"small\"
+        (n: Nat) -> \"nat\"
+        (n: -5..-1) -> \"neg\"
+        _ -> \"other\"
+print! r(2), r(7), r(-2), r(-9)
+u(x: Int or Str or NoneType): Str =
+    match x:
+        1 -> \"one\"
+        \"a\" -> \"a\"
+        (s: Str) -> s
+        (n: Nat) -> \"nat\"
+        (n: Int) -> \"int\"
+        _ -> \"none\"
+print! u(1), u(\"a\"), u(\"b\"), u(4), u(-4), u(None)
+l(x: [Int; 2]): Int =
+    match x:
+        [0, y] -> y
+        [y, 1] -> y
+        [a, b] -> a * b
+print! l([-1, 1]), l([-2, -3]), l([0, -4])
+fib 0 = 0
+fib 1 = 1
+fib(n: Int): Int = if n < 0, do -1, do fib(n - 1) + fib(n - 2)
+print! fib(10), fib(-3)
+fl(x: Ratio): Int =
+    match x:
+        0 -> 0
+        _ -> 1
+print! fl(-0.5), fl(0.0)
+for! [-1, 0, 1], i =>
+    match! i:
+        0 => print! \"zero\"
+        1 => print! \"one\"
+        _ => print! i
+s(x: Int or Str): Str =
+    match x:
+        1 -> \"one\"
+        (n: 1..3) -> \"small\"
+        _ -> \"other\"
+print! s(\"1\"), s(\"a\"), s(2), s(-1)
+o(x: Int or NoneType): Int =
+    match x:
+        0 -> 100
+        (n: Nat) -> n
+        _ -> -1
+print! o(None), o(0), o(3), o(-3)
+print! 1.5 in Nat, 2 in Nat, -1 in Nat
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2

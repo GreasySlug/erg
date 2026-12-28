@@ -267,6 +267,26 @@ pub(crate) fn loop_body_needs_frame(lambda: &Lambda) -> bool {
     !frame.cells(&caps).is_empty()
 }
 
+/// In the guard of a `match` arm the value is not yet known to be of the type the arm is
+/// for, so it must not be converted to it: `Nat(x)` fails for a negative `x`.
+pub(crate) fn forget_type_of(name: &Str, expr: &mut Expr) {
+    match expr {
+        Expr::Accessor(Accessor::Ident(ident)) if ident.inspect() == name => {
+            ident.vi.t = Type::Obj;
+        }
+        Expr::BinOp(bin) => {
+            forget_type_of(name, &mut bin.lhs);
+            forget_type_of(name, &mut bin.rhs);
+        }
+        Expr::Call(call) => {
+            for arg in call.args.pos_args.iter_mut() {
+                forget_type_of(name, &mut arg.expr);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The walk over the module, or over one function's body.
 ///
 /// `into_functions`: whether a function met on the way is walked as a frame
@@ -3101,6 +3121,7 @@ impl PyCodeGenerator {
     fn emit_match_pattern(&mut self, mut params: Params, is_last_arm: bool) -> Vec<usize> {
         let param = params.non_defaults.remove(0);
         log!(info "entered {}({param})", fn_name!());
+        let target = param.inspect().cloned();
         match &param.raw.pat {
             ParamPattern::VarName(name) => {
                 let ident = erg_parser::ast::Identifier::private_from_varname(name.clone());
@@ -3135,14 +3156,16 @@ impl PyCodeGenerator {
                 if rhs.var_info().is_some_and(|vi| vi == &VarInfo::ILLEGAL) {
                     continue;
                 }
-                // *lhs.ref_mut_t().unwrap() = Type::Obj;
                 *rhs.ref_mut_t().unwrap() = Type::Obj;
             }
             match guard {
                 GuardClause::Bind(def) => {
                     self.emit_def(def);
                 }
-                GuardClause::Condition(cond) => {
+                GuardClause::Condition(mut cond) => {
+                    if let Some(target) = &target {
+                        forget_type_of(target, &mut cond);
+                    }
                     self.emit_expr(cond);
                     if is_last_arm {
                         self.emit_pop_top();

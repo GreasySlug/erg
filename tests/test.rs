@@ -62,6 +62,11 @@ fn exec_block_param_scope() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_match_other_value() -> Result<(), ()> {
+    expect_success("tests/should_ok/match_other_value.er", 0)
+}
+
+#[test]
 fn exec_class() -> Result<(), ()> {
     expect_success("examples/class.er", 0)
 }

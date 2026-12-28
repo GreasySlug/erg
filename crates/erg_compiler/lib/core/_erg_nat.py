@@ -13,8 +13,11 @@ class Nat(Int):
             raise ValueError(f"Nat can't be negative: {i}")
 
     def try_new(i):  # -> Result[Nat]
-        if i >= 0:
-            return Nat(i)
+        value = _unwrap_mut(i)
+        if not isinstance(value, int):
+            return Error("not an integer")
+        elif value >= 0:
+            return Nat(value)
         else:
             return Error(f"Nat can't be negative: {i}")
 

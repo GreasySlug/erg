@@ -18,7 +18,7 @@ use crate::artifact::{
     BuildRunnable, Buildable, CompleteArtifact, ErrorArtifact, IncompleteArtifact,
 };
 use crate::build_package::PackageBuilder;
-use crate::codegen::{PyCodeGenerator, loop_body_needs_frame};
+use crate::codegen::{PyCodeGenerator, forget_type_of, loop_body_needs_frame};
 use crate::context::{Context, ContextProvider, ModuleContext};
 use crate::desugar_hir::HIRDesugarer;
 use crate::error::{CompileError, CompileErrors, CompileResult};
@@ -1625,7 +1625,7 @@ impl PyScriptGenerator {
                         continue;
                     }
                     if let Some(target) = &target {
-                        Self::forget_type_of(target, &mut cond);
+                        forget_type_of(target, &mut cond);
                     }
                     line.push_str("if ");
                     self.write_raw_expr(cond, &mut line);
@@ -1659,26 +1659,6 @@ impl PyScriptGenerator {
         };
         let is_illegal = |expr: &Expr| expr.var_info().is_some_and(|vi| vi == &VarInfo::ILLEGAL);
         bin.op.is(TokenKind::ContainsOp) && (is_illegal(&bin.lhs) || is_illegal(&bin.rhs))
-    }
-
-    /// In a guard the value is not yet known to be of the type the arm is for, so it must
-    /// not be converted to it (`Int(x)`).
-    fn forget_type_of(name: &Str, expr: &mut Expr) {
-        match expr {
-            Expr::Accessor(Accessor::Ident(ident)) if ident.inspect() == name => {
-                ident.vi.t = Type::Obj;
-            }
-            Expr::BinOp(bin) => {
-                Self::forget_type_of(name, &mut bin.lhs);
-                Self::forget_type_of(name, &mut bin.rhs);
-            }
-            Expr::Call(call) => {
-                for arg in call.args.pos_args.iter_mut() {
-                    Self::forget_type_of(name, &mut arg.expr);
-                }
-            }
-            _ => {}
-        }
     }
 
     fn write_simple_call(&mut self, call: Call, out: &mut String) {

@@ -137,7 +137,9 @@
     recvmsg_into!: (
         self: RefMut(.Socket!), buffers: Iterable(Writable!), ancbufsize := Int, flags := Int
     ) => (Int, Obj, Int, Obj)
-    recvfrom_into!: (self: RefMut(.Socket!), buffer: Writable!, nbytes := Int, flags := Int) => (Int, (Str, Int))
+    recvfrom_into!: (
+        self: RefMut(.Socket!), buffer: Writable!, nbytes := Int, flags := Int
+    ) => (Int, (Str, Int))
     recv_into!: (self: RefMut(.Socket!), buffer: Writable!, nbytes := Int, flags := Int) => Nat
     send!: (self: RefMut(.Socket!), data: Bytes, flags := Int) => Int
     sendall!: (self: RefMut(.Socket!), data: Bytes, flags := Int) => NoneType

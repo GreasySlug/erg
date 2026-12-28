@@ -20,10 +20,10 @@ assert t in T
 assert t in U
 
 # Width (extra fields) and depth (Nat <: Int) on assignment.
-_ : {x = Int} = {x = 1; y = 2}
-_ : {x = Int} = {x = 1}
+_: {x = Int} = {x = 1; y = 2}
+_: {x = Int} = {x = 1}
 # public <: private
-_ : {i = Int} = {.i = 1}
+_: {i = Int} = {.i = 1}
 
 # A class instance inhabits a structural record type, not the record class.
 C = Class {i = Int}

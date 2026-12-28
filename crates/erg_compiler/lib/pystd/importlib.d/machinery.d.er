@@ -21,7 +21,9 @@
 .FileFinder.
     __call__: (path: Str, *loader_details: Obj) -> .FileFinder
     path: Str
-    find_spec: (self: .FileFinder, fullname: Str, target := Obj or NoneType) -> .ModuleSpec or NoneType
+    find_spec: (
+        self: .FileFinder, fullname: Str, target := Obj or NoneType
+    ) -> .ModuleSpec or NoneType
 
 .SourceFileLoader: ClassType
 .SourcelessFileLoader: ClassType

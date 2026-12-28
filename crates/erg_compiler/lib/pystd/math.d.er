@@ -51,7 +51,9 @@
 .sumprod: (p: Iterable(Ratio or Float), q: Iterable(Ratio or Float)) -> Float
 .prod: |T <: Mul(T)|(iterable: Iterable(T), start := T) -> T.Output
 
-.isclose: (a: Ratio or Float, b: Ratio or Float, rel_tol := Ratio or Float, abs_tol := Ratio or Float) -> Bool
+.isclose: (
+    a: Ratio or Float, b: Ratio or Float, rel_tol := Ratio or Float, abs_tol := Ratio or Float
+) -> Bool
 .isfinite: (x: Ratio or Float) -> Bool
 .isinf: (x: Ratio or Float) -> Bool
 .isnan: (x: Ratio or Float) -> Bool

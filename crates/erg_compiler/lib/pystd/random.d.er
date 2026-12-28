@@ -17,7 +17,10 @@
     shuffle!: |T: Type|(self: RefMut(.Random!), seq: Sequence(T)) => NoneType
     sample!: |T: Type|(self: RefMut(.Random!), population: Sequence(T), k := Nat) => [T; _]
     uniform!: (self: RefMut(.Random!), a: Ratio or Float, b: Ratio or Float) => Float
-    triangular!: (self: RefMut(.Random!), low := Ratio or Float, high := Ratio or Float, mode := Ratio or Float or NoneType) => Float
+    triangular!: (
+        self: RefMut(.Random!), low := Ratio or Float, high := Ratio or Float,
+        mode := Ratio or Float or NoneType
+    ) => Float
     betavariate!: (self: RefMut(.Random!), alpha: Ratio or Float, beta: Ratio or Float) => Float
     binomialvariate!: (self: RefMut(.Random!), n := Nat, p := Ratio or Float) => Nat
     expovariate!: (self: RefMut(.Random!), lambd := Ratio or Float) => Float
@@ -49,7 +52,9 @@
 .random!: () => Float # TODO: 0.0f64..<1.0f64
 .dep_uniform! = 'uniform': |A: Int, B: Int|(a: {A}, b: {B}) => A..B
 .uniform!: (a: Ratio or Float, b: Ratio or Float) => Float
-.triangular!: (low := Ratio or Float, high := Ratio or Float, mode := Ratio or Float or NoneType) => Float
+.triangular!: (
+    low := Ratio or Float, high := Ratio or Float, mode := Ratio or Float or NoneType
+) => Float
 .betavariate!: (alpha: Ratio or Float, beta: Ratio or Float) => Float
 .binomialvariate!: (n := Nat, p := Ratio or Float) => Nat
 .expovariate!: (lambd := Ratio or Float) => Float

@@ -136,4 +136,3 @@ _: Bool = socket.has_ipv6
 _: Nat = socket.htonl(1)
 _: Bytes = socket.inet_aton "127.0.0.1"
 _ = socket.gaierror
-

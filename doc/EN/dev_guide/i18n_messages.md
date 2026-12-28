@@ -56,3 +56,5 @@ A: We currently support the following languages:
 * "traditional_chinese" (Traditional Chinese)
 
 If you would like to add languages ​​other than these, please make a request.
+
+For what a message consists of and what makes one good, see [How error messages are made](./error_messages.md).

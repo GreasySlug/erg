@@ -15,6 +15,7 @@ This file is for generating The Erg Book. Do not add badges, etc.
 - [document guideline](doc_guideline.md)
 - [embedding](embedding.md)
 - [development environment](env.md)
+- [how error messages are made](error_messages.md)
 - [internationalization](i18n_messages.md)
 - [Rust code guideline](rust_code_guideline.md)
 - [test](test.md)

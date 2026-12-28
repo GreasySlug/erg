@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::mem;
 
 use erg_common::Str;
@@ -11,7 +12,7 @@ use erg_common::{fmt_vec, log};
 use crate::hir::GuardClause;
 use crate::module::GeneralizationResult;
 use crate::ty::constructors::*;
-use crate::ty::free::{CanbeFree, Constraint, Free, HasLevel};
+use crate::ty::free::{CanbeFree, Constraint, Free, FreeTyVar, HasLevel};
 use crate::ty::typaram::{TyParam, TyParamLambda};
 use crate::ty::value::ValueObj;
 use crate::ty::{HasType, Predicate, SharedFrees, SubrType, Type};
@@ -451,6 +452,15 @@ impl<'c> Generalizer<'c> {
             }
         }
     }
+}
+
+/// Whether `tp` is a type variable that has a projection as (a part of) its lower bound:
+/// `?R(:> ?L.Output)`, `?R(:> Nat or ?L.Output)`
+pub(crate) fn is_bounded_by_proj(tp: &TyParam) -> bool {
+    <&Type>::try_from(tp)
+        .ok()
+        .and_then(|t| t.get_sub())
+        .is_some_and(|sub| sub.ors().iter().any(|t| matches!(t, Type::Proj { .. })))
 }
 
 pub struct Dereferencer<'c, 'q, 'l, L: Locational> {
@@ -1238,6 +1248,17 @@ impl<'c, 'q, 'l, L: Locational> Dereferencer<'c, 'q, 'l, L> {
         super_t: Type,
         fv_hash: usize,
     ) -> TyCheckResult<Type> {
+        // e.g. {"a"} <: Add(?R(:> ?L.Output)): what `?R` is decides whether this holds, so solve
+        // it first. Compared as it is, any type `?L.Output` could have been would do
+        let super_t =
+            if self.ctx.is_trait(&super_t) && super_t.typarams().iter().any(is_bounded_by_proj) {
+                let solved = self.deref_tyvar(super_t.clone())?;
+                let is_solved = !solved.has_unbound_var()
+                    && !solved.has_type_satisfies(|t| matches!(t, Type::Bounded { .. }));
+                if is_solved { solved } else { super_t }
+            } else {
+                super_t
+            };
         let opt_res = self.ctx.shared().gen_cache.get(&fv_hash);
         if opt_res.is_none() && self.ctx.is_class(&sub_t) && self.ctx.is_trait(&super_t) {
             self.ctx
@@ -1387,7 +1408,60 @@ impl Context {
 
     /// Quantification occurs only once in function types.
     /// Therefore, this method is called only once at the top level, and `generalize_t_inner` is called inside.
+    /// Give the type variables to be generalized distinct names.
+    ///
+    /// A quantified type tells its variables apart by name when it is instantiated, but a
+    /// variable keeps the name it has in the signature it was instantiated from, so those of
+    /// two calls of one function have the same name:
+    /// ```erg
+    /// f x, y, z, w = x + y, z + w
+    /// # (?L, ?R, ?L, ?R) -> ... ==> |L, R, L1, R1| (L, R, L1, R1) -> ...
+    /// ```
+    fn distinguish_tyvars(&self, free_type: &Type) {
+        fn collect(t: &Type, tvs: &RefCell<Vec<FreeTyVar>>) {
+            if let Type::FreeVar(fv) = t
+                && !fv.is_linked()
+            {
+                if tvs.borrow().iter().any(|tv| tv == fv) {
+                    return;
+                }
+                tvs.borrow_mut().push(fv.clone());
+            }
+            t.has_type_satisfies(|t| {
+                collect(t, tvs);
+                false
+            });
+        }
+        let tvs = RefCell::new(vec![]);
+        collect(free_type, &tvs);
+        let tvs = tvs.into_inner();
+        let mut names = tvs
+            .iter()
+            .filter_map(|tv| tv.unbound_name())
+            .collect::<Set<_>>();
+        let mut appeared = set! {};
+        for tv in tvs.iter() {
+            let Some(name) = tv.unbound_name() else {
+                continue;
+            };
+            if appeared.insert(name.clone())
+                || tv.is_generalized()
+                || tv.constraint_is_uninited()
+                || tv.level() <= Some(self.level)
+            {
+                continue;
+            }
+            let new_name = (1..)
+                .map(|i| Str::from(format!("{name}{i}")))
+                .find(|new| !names.contains(new))
+                .unwrap();
+            names.insert(new_name.clone());
+            tv.rename(new_name);
+        }
+    }
+
     pub(crate) fn generalize_t(&self, free_type: Type) -> Type {
+        self.distinguish_tyvars(&free_type);
         let mut generalizer = Generalizer::new(self);
         let maybe_unbound_t = generalizer.generalize_t(free_type, false);
         if maybe_unbound_t.is_subr() && maybe_unbound_t.has_qvar() {

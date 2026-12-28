@@ -1149,6 +1149,13 @@ impl<T: Clone + Send + Sync + 'static> Free<T> {
         Some(prev)
     }
 
+    /// interior-mut: give a named variable another name (its identity, the id, is unchanged)
+    pub fn rename(&self, new_name: Str) {
+        if let FreeKind::NamedUnbound { name, .. } = &mut *self.borrow_mut() {
+            *name = new_name;
+        }
+    }
+
     pub fn detach(&self) -> Self {
         match self.clone().unwrap_unbound() {
             (Some(name), lev, constraint) => Self::new_named_unbound(name, lev, constraint),

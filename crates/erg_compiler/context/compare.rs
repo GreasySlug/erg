@@ -552,7 +552,11 @@ impl Context {
                     }
                 }
             },
-            (_, Proj { .. }) => {
+            // e.g. Int :> {1}.Output
+            (_, Proj { lhs: r, rhs: attr }) => {
+                if let Some(evaled) = self.eval_resolved_proj(r, attr) {
+                    return self.supertype_of(lhs, &evaled);
+                }
                 if let Some(cands) = self.get_candidates(rhs) {
                     for cand in cands.into_iter() {
                         if self.supertype_of(lhs, &cand) {
@@ -562,7 +566,10 @@ impl Context {
                 }
                 false
             }
-            (Proj { .. }, _) => {
+            (Proj { lhs: l, rhs: attr }, _) => {
+                if let Some(evaled) = self.eval_resolved_proj(l, attr) {
+                    return self.supertype_of(&evaled, rhs);
+                }
                 if let Some(cands) = self.get_candidates(lhs) {
                     for cand in cands.into_iter() {
                         if self.supertype_of(&cand, rhs) {

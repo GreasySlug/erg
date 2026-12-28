@@ -737,19 +737,11 @@ impl Parser {
                 Ok(LambdaSignature::new(params, None, TypeBoundSpecs::empty()))
             }
             Expr::TypeAscription(tasc) => Ok(self.convert_type_asc_to_lambda_sig(tasc)?),
-            Expr::BinOp(bin) => match bin.op.kind {
-                TokenKind::OrOp | TokenKind::AndOp => {
-                    let pat = ParamPattern::Discard(bin.op.clone());
-                    let expr = Expr::BinOp(bin);
-                    let t_spec =
-                        Self::expr_to_type_spec(expr.clone()).map_err(|e| self.errs.push(e))?;
-                    let t_spec = TypeSpecWithOp::new(Token::DUMMY, t_spec, expr);
-                    let param = NonDefaultParamSignature::new(pat, Some(t_spec));
-                    let params = Params::single(param);
-                    Ok(LambdaSignature::new(params, None, TypeBoundSpecs::empty()))
-                }
-                _ => self.fail(ParseError::simple_syntax_error(line!() as usize, bin.loc())),
-            },
+            Expr::BinOp(bin) => {
+                let param = self.convert_bin_to_param_sig(bin)?;
+                let params = Params::single(param);
+                Ok(LambdaSignature::new(params, None, TypeBoundSpecs::empty()))
+            }
             other => self.fail(ParseError::simple_syntax_error(
                 line!() as usize,
                 other.loc(),
@@ -783,6 +775,23 @@ impl Parser {
         }
     }
 
+    /// Converts a union or an intersection written as a lambda parameter, like
+    /// `Int or Str` in `(Int or Str, Int) -> ...`, into a discard pattern of that type.
+    ///
+    /// # Errors
+    ///
+    /// For any other operator.
+    fn convert_bin_to_param_sig(&mut self, bin: BinOp) -> ParseResult<NonDefaultParamSignature> {
+        if !matches!(bin.op.kind, TokenKind::OrOp | TokenKind::AndOp) {
+            return self.fail(ParseError::simple_syntax_error(line!() as usize, bin.loc()));
+        }
+        let pat = ParamPattern::Discard(bin.op.clone());
+        let expr = Expr::BinOp(bin);
+        let t_spec = Self::expr_to_type_spec(expr.clone()).map_err(|e| self.errs.push(e))?;
+        let t_spec = TypeSpecWithOp::new(Token::DUMMY, t_spec, expr);
+        Ok(NonDefaultParamSignature::new(pat, Some(t_spec)))
+    }
+
     /// Converts a call written as a lambda parameter, like `List(Int)` in
     /// `List(Int) -> ...`, into a discard pattern typed with the type the call names.
     fn convert_call_to_param_sig(&mut self, call: Call) -> ParseResult<NonDefaultParamSignature> {
@@ -808,7 +817,10 @@ impl Parser {
                 let (pos_args, var_args, kw_args, kw_var, paren) = tup.elems.deconstruct();
                 let mut params = Params::new(vec![], None, vec![], None, paren);
                 for (i, arg) in pos_args.into_iter().enumerate() {
-                    let param = self.convert_pos_arg_to_non_default_param(arg, i == 0)?;
+                    let param = match arg.expr {
+                        Expr::BinOp(bin) => self.convert_bin_to_param_sig(bin)?,
+                        _ => self.convert_pos_arg_to_non_default_param(arg, i == 0)?,
+                    };
                     params.non_defaults.push(param);
                 }
                 if let Some(var_args) = var_args {

@@ -3471,6 +3471,11 @@ impl Context {
         if sub == Type::Never {
             return Ok(proj(lhs, rhs));
         }
+        // The operand is itself the result of an operator whose operands are not known yet:
+        // e.g. `(x + y) + z`: ?L2(:> ?L.Output, <: Add(?R2)).Output
+        if matches!(&sub, Type::Proj { .. }) && sub.has_unbound_var() {
+            return Ok(proj(lhs, rhs));
+        }
         // in Methods
         if let Some(ctx) = self.get_same_name_context(&sub.qual_name()) {
             match ctx.validate_and_project(&sub, opt_sup.as_ref(), &rhs, self, None, level, t_loc) {
@@ -3585,6 +3590,17 @@ impl Context {
             ));
             Err(errs)
         }
+    }
+
+    /// The type a projection stands for, if its operand is already known (`{1}.Output` ==> `Nat`).
+    /// `None` if it still depends on a type variable, or cannot be reduced any further.
+    pub(crate) fn eval_resolved_proj(&self, lhs: &Type, rhs: &Str) -> Option<Type> {
+        if lhs.has_unbound_var() {
+            return None;
+        }
+        self.eval_proj(lhs.clone(), rhs.clone(), self.level, &())
+            .ok()
+            .filter(|evaled| !matches!(evaled, Type::Proj { .. } | Type::Failure))
     }
 
     /// lhs: may be unevaluated

@@ -1415,6 +1415,17 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
                     if !supe.is_recursive() {
                         self.sub_unify(maybe_sub, &supe)?;
                     }
+                    // `sub` is not known yet (e.g. ?R(:> ?L.Output)), so it cannot be merged:
+                    // `union` would absorb it, and what it turns out to be would go unchecked
+                    if matches!(&sub, Type::Proj { .. })
+                        && sub.has_unbound_var()
+                        && maybe_sub != &sub
+                        && !maybe_sub.contains_type(&sub)
+                    {
+                        let new_sub = or(maybe_sub.clone(), sub);
+                        maybe_super.update_tyvar(new_sub, supe, self.undoable, true);
+                        return Ok(());
+                    }
                     let mut new_sub = self.ctx.union(maybe_sub, &sub);
                     if !sub.is_recursive()
                         && maybe_sub.qual_name() == sub.qual_name()

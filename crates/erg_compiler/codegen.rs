@@ -1954,7 +1954,12 @@ impl PyCodeGenerator {
             //     invert self = ...
             // ↓
             // def Invert::invert(self): ...
-            let Expr::Def(mut def) = def else { todo!() };
+            let mut def = match def {
+                Expr::Def(def) => def,
+                // a doc comment
+                Expr::Literal(_) => continue,
+                other => unreachable!("not a method: {other}"),
+            };
             let namespace = self.cur_block_codeobj().name.trim_start_matches("::");
             let name = format!(
                 "{}{}{}",
@@ -2839,8 +2844,9 @@ impl PyCodeGenerator {
                 // let params = self.gen_param_names(&lambda.params);
                 self.emit_simple_block(lambda.body);
             }
+            // a subroutine written elsewhere (`if c, f`)
             other => {
-                self.emit_expr(other);
+                self.emit_expr(other.call_expr(Args::empty()));
             }
         }
         if args.get(0).is_some() {
@@ -2858,7 +2864,7 @@ impl PyCodeGenerator {
                     self.emit_simple_block(lambda.body);
                 }
                 other => {
-                    self.emit_expr(other);
+                    self.emit_expr(other.call_expr(Args::empty()));
                 }
             }
             let idx_end = self.lasti();
@@ -3105,8 +3111,7 @@ impl PyCodeGenerator {
             _other => unreachable!(),
         }
         let mut pop_jump_points = vec![];
-        let last = params.guards.len().saturating_sub(1);
-        for (i, mut guard) in params.guards.into_iter().enumerate() {
+        for mut guard in params.guards {
             if let GuardClause::Condition(Expr::BinOp(BinOp {
                 op:
                     Token {
@@ -3150,15 +3155,17 @@ impl PyCodeGenerator {
                         self.write_instr(self.opcode_set.pop_jump_if_false()); // jump to the next case
                         self.write_arg(0);
                         self.emit_pop_jump_cache();
-                        // if matched, pop original
-                        if i == last {
-                            self.emit_pop_top();
-                        } else {
-                            self.stack_dec();
-                        }
+                        self.stack_dec();
                     }
                 }
             }
+        }
+        if !is_last_arm {
+            // Matched: drop the original kept for the next arm. Whatever the last guard
+            // was, or a loop around finds it on the stack in place of its iterator.
+            // It is still there on the way to the next arm, so it stays counted.
+            self.emit_pop_top();
+            self.stack_inc();
         }
         pop_jump_points
     }

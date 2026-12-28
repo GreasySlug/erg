@@ -102,6 +102,113 @@ print! gc.isenabled!()
 ",
     ),
     (
+        "loop_as_value",
+        "\
+show!(xs: [Int; _]) =
+    for! xs, x =>
+        print! x
+show! [1, 2]
+count!() =
+    i = !0
+    while! do! i < 2, do!:
+        i.inc!()
+    print! i
+    while! do! i < 4, do!:
+        i.inc!()
+count!()
+if! True, do! for! [3], x => print! x
+each!(f!: Int => NoneType) = f! 4
+each! i =>
+    for! [i], x =>
+        print! x
+",
+    ),
+    (
+        "string_escapes",
+        "\
+print! \"a\\\\b\", \"q\\\"x\", \"t\\tn\", \"\\{1}\\\"z\"
+f x: Str =
+    match x:
+        \"a\\\"b\" -> 1
+        _ -> 2
+print! f \"a\\\"b\"
+",
+    ),
+    (
+        "destructured_params",
+        "\
+add([a, b]) = a + b
+print! add([1, 2])
+fst = ((a, b),) -> a
+print! fst((1, 2))
+rec!({x; y}) = print! x, y
+rec! {.x = 1; .y = 2}
+",
+    ),
+    (
+        "match_patterns",
+        "\
+ty(x: Int or Str) =
+    match x:
+        (i: Int) -> \"int\"
+        (_: Str) -> \"str\"
+print! ty(1), ty(\"a\")
+range(x: Int) =
+    match x:
+        (_: {1, 2}) -> \"one or two\"
+        (n: 3..5) -> \"three to five\"
+        _ -> \"other\"
+print! range(1), range(4), range(9)
+name 0 = \"zero\"
+name(n: Int) = str n
+print! name(0), name(7)
+match! {.x = 1; .y = 2}:
+    {x; y} => print! x, y
+priv x: Obj =
+    match x:
+        (s: Str) -> s + \"a\"
+        {foo; bar} -> foo + bar
+        a -> a
+print! priv(\"a\"), priv({foo = \"a\"; bar = \"b\"}), priv(1)
+for! 1..<16, i =>
+    match [i % 3, i % 5]:
+        [0, 0] => print! \"FizzBuzz\"
+        [0, _] => print! \"Fizz\"
+        [_, 0] => print! \"Buzz\"
+        [_, _] => print! i
+",
+    ),
+    (
+        "branch_is_a_subroutine",
+        "\
+one() = 1
+two() = 2
+print! if(True, one), if(False, one, two), if(False, one)
+print! if(False, do 3, two)
+",
+    ),
+    (
+        "record_field_names",
+        "\
+r = {.a = 1; b = 2}
+print! r.a, r
+C = Class {x = Int; .y = Int}
+C.
+    sum self = self::x + self.y
+print! C.new({x = 1; .y = 2}).sum()
+",
+    ),
+    (
+        "patch_doc_comment",
+        "\
+P = Patch Int
+P.
+    '''doc'''
+    foo self = self + 1
+print! 1.foo()
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2
@@ -771,4 +878,57 @@ fn known_divergences_still_diverge() {
             );
         }
     }
+}
+
+/// `erg --target json transpile file.er`
+fn json_output(name: &str, source: &str) -> (bool, String) {
+    let path = tmp_path(name);
+    fs::write(&path, source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+        .args(["--target", "json", "transpile"])
+        .arg(&path)
+        .output()
+        .expect("failed to run the compiler");
+    let json = path.with_extension("json");
+    let code = fs::read_to_string(&json).unwrap_or_default();
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&json);
+    (out.status.success(), code)
+}
+
+#[test]
+fn json_is_valid() {
+    let (ok, code) = json_output(
+        "json",
+        "\
+.a = \"x\\\"y\"
+hidden = \"z\\\\w\"
+.b = hidden
+.c = [True, False]
+.d = None
+.e = [1; 3]
+.f = {.g = 0.5; .h = \"i\"}
+last = 1
+",
+    );
+    assert!(ok);
+    assert_eq!(
+        code,
+        r#"{
+"a": "x\"y",
+"b": "z\\w",
+"c": [true, false],
+"d": null,
+"e": [1, 1, 1],
+"f": {"g": 0.5, "h": "i"}
+}"#
+    );
+}
+
+#[test]
+fn json_of_a_list_without_length() {
+    // an error, not a panic
+    let (ok, code) = json_output("json_unsized", ".a = [1; _]\n");
+    assert!(!ok);
+    assert!(code.is_empty(), "{code}");
 }

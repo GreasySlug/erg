@@ -552,6 +552,11 @@ fn exec_mut_set_len() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_fizzbuzz() -> Result<(), ()> {
+    expect_success("tests/should_ok/fizzbuzz.er", 0)
+}
+
+#[test]
 fn exec_helper_in_branch() -> Result<(), ()> {
     expect_success("tests/should_ok/helper_in_branch.er", 0)
 }

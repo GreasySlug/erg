@@ -524,9 +524,12 @@ impl Transpiler {
                 let mut json_gen = JsonGenerator::new(self.cfg.copy());
                 Ok(TranspiledFile::Json(json_gen.transpile(hir)?))
             }
-            _ => Ok(TranspiledFile::PyScript(
-                self.script_generator.transpile(hir),
-            )),
+            _ => {
+                self.script_generator.filename = self.cfg.input.enclosed_name().to_string();
+                Ok(TranspiledFile::PyScript(
+                    self.script_generator.transpile(hir),
+                ))
+            }
         }
     }
 
@@ -581,6 +584,10 @@ pub struct PyScriptGenerator {
     abc_loaded: bool,
     /// What was imported from Python's own modules
     loaded_names: HashSet<String>,
+    /// The path of the source, which `?` records in the trace of an error
+    filename: String,
+    /// The names of the subroutines around what is being written, the innermost last
+    subr_names: Vec<Str>,
     /// Module-level text that goes above the program: the runtime modules and
     /// the imports it makes.
     prelude: String,
@@ -662,6 +669,8 @@ impl PyScriptGenerator {
                 self.load_module_if_not("_erg_traits");
             }
             "Record" | "Never" | "Dimension" | "pow__" => self.load_std_prelude_if_not(),
+            "Error" | "Option" | "OptionMut" | "Result" | "Either" => self.load_result_if_not(),
+            name if name.starts_with("result_") => self.load_result_if_not(),
             name if name.starts_with("iterable_") => self.load_module_if_not("_erg_iterable"),
             "NoneType" => return Some("type(None)"),
             "list_iterator" => return Some("type(iter([]))"),
@@ -678,6 +687,10 @@ impl PyScriptGenerator {
         if self.loaded_names.insert(name.to_string()) {
             self.prelude += &format!("from {module} import {name}\n");
         }
+    }
+
+    fn load_result_if_not(&mut self) {
+        self.load_modules_if_not(&["_erg_type", "_erg_result"]);
     }
 
     fn load_std_prelude_if_not(&mut self) {
@@ -773,7 +786,7 @@ impl PyScriptGenerator {
 
     /// Writes `expr` where the class of its value does not matter: a condition, or a
     /// chunk whose value is discarded.
-    fn write_raw_expr(&mut self, expr: Expr, out: &mut String) {
+    fn write_raw_expr(&mut self, mut expr: Expr, out: &mut String) {
         // `f::return x` leaves the function it is written in, so what surrounds it can be
         // neither an expression nor a function made up for the purpose
         if Self::is_jump_stmt(&expr) {
@@ -784,6 +797,9 @@ impl PyScriptGenerator {
             self.pending.push(code);
             out.push_str(&tmp);
             return;
+        }
+        if Self::jumps(&expr) {
+            self.keep_eval_order(&mut expr);
         }
         match expr {
             Expr::Literal(lit) => self.write_lit(lit, out),
@@ -1081,10 +1097,110 @@ impl PyScriptGenerator {
         }
     }
 
+    /// `x?`: `x`, unless it is an error, which the subroutine returns at once
+    /// (`PyCodeGenerator::emit_try_instr`)
+    fn write_try(&mut self, unary: UnaryOp, out: &mut String) {
+        self.load_result_if_not();
+        let tmp = Str::from(format!("try_tmp_{}__", self.fresh_var_n));
+        self.fresh_var_n += 1;
+        let line = unary.op.ln_begin().unwrap_or(0);
+        let mut code = String::new();
+        self.write_stmt(*unary.expr, &StoreTmp(tmp.clone()), &mut code);
+        // nothing to return from at the top level
+        let (exit, name) = match self.subr_names.last() {
+            Some(name) => ("return push_err_frame", &name[..]),
+            None => ("panic_err", "<module>"),
+        };
+        push_indent(&mut code, self.level);
+        code += &format!("if is_err({tmp}): {exit}({tmp}, ");
+        Self::write_str_lit(name, &mut code);
+        code += &format!(", {line}, ");
+        Self::write_str_lit(&self.filename, &mut code);
+        code += ")\n";
+        self.pending.push(code);
+        out.push_str(&tmp);
+    }
+
+    /// Whether it makes no difference when `expr` is evaluated
+    fn is_pure(expr: &Expr) -> bool {
+        match expr {
+            Expr::Literal(_) | Expr::Lambda(_) | Expr::Accessor(Accessor::Ident(_)) => true,
+            Expr::Accessor(Accessor::Attr(attr)) => Self::is_pure(&attr.obj),
+            _ => false,
+        }
+    }
+
+    /// A `return` in an operand is written above the expression, and so runs before the
+    /// operands to the left of it. Those are evaluated above it too, in their order.
+    fn keep_eval_order(&mut self, expr: &mut Expr) {
+        fn args(args: &mut Args) -> Vec<&mut Expr> {
+            let pos = args.pos_args.iter_mut().map(|arg| &mut arg.expr);
+            let var = args.var_args.as_deref_mut().map(|arg| &mut arg.expr);
+            let kw = args.kw_args.iter_mut().map(|arg| &mut arg.expr);
+            let kw_var = args.kw_var.as_deref_mut().map(|arg| &mut arg.expr);
+            pos.chain(var).chain(kw).chain(kw_var).collect()
+        }
+        let operands: Vec<&mut Expr> = match expr {
+            Expr::BinOp(bin) => vec![&mut bin.lhs, &mut bin.rhs],
+            Expr::Call(call) => {
+                let mut operands = vec![call.obj.as_mut()];
+                operands.extend(args(&mut call.args));
+                operands
+            }
+            Expr::List(List::Normal(list)) => args(&mut list.elems),
+            Expr::List(List::WithLength(list)) => {
+                let len = list.len.as_deref_mut();
+                std::iter::once(list.elem.as_mut()).chain(len).collect()
+            }
+            Expr::Tuple(Tuple::Normal(tuple)) => args(&mut tuple.elems),
+            Expr::Set(Set::Normal(set)) => args(&mut set.elems),
+            Expr::Dict(Dict::Normal(dict)) => dict
+                .kvs
+                .iter_mut()
+                .flat_map(|kv| [&mut kv.key, &mut kv.value])
+                .collect(),
+            Expr::Record(rec) => {
+                let is_jump = |attr: &Def| attr.body.block.iter().any(Self::jumps);
+                let last = rec.attrs.iter().rposition(is_jump).unwrap_or(0);
+                for attr in rec.attrs.iter_mut().take(last) {
+                    if attr.body.block.len() > 1 || !Self::is_pure(&attr.body.block[0]) {
+                        let t = attr.body.block.last().unwrap().t();
+                        let block = std::mem::replace(&mut attr.body.block, Block::empty());
+                        let tmp = self.eval_above(block, t);
+                        attr.body.block.push(tmp);
+                    }
+                }
+                return;
+            }
+            _ => return,
+        };
+        let Some(last) = operands.iter().rposition(|operand| Self::jumps(operand)) else {
+            return;
+        };
+        for operand in operands.into_iter().take(last) {
+            if !Self::is_pure(operand) {
+                let t = operand.t();
+                let block = Block::new(vec![std::mem::take(operand)]);
+                *operand = self.eval_above(block, t);
+            }
+        }
+    }
+
+    /// Evaluates `block` above the statement being written, and refers to its value
+    fn eval_above(&mut self, block: Block, t: Type) -> Expr {
+        let tmp = Str::from(format!("operand_tmp_{}__", self.fresh_var_n));
+        self.fresh_var_n += 1;
+        let mut code = String::new();
+        self.write_stmts(block, StoreTmp(tmp.clone()), &mut code);
+        self.pending.push(code);
+        let mut ident = Identifier::public(&tmp);
+        ident.vi.t = t;
+        Expr::Accessor(Accessor::Ident(ident))
+    }
+
     fn write_unaryop(&mut self, unary: UnaryOp, out: &mut String) {
         if unary.op.kind == TokenKind::Try {
-            // an early `return` cannot be expressed inside a Python expression
-            todo!("transpiling the `?` operator")
+            return self.write_try(unary, out);
         }
         if unary.op.kind == TokenKind::Mutate {
             self.load_mutate_op_if_not();
@@ -1298,12 +1414,12 @@ impl PyScriptGenerator {
         let mut then_block = Self::branch_block(call.args.remove(0));
         let else_block = call.args.try_remove(0).map(Self::branch_block);
         if then_block.len() == 1 && else_block.as_ref().is_none_or(|blk| blk.len() == 1) {
-            self.write_expr(then_block.remove(0), out);
+            self.write_raw_expr(then_block.remove(0), out);
             out.push_str(" if ");
             out.push_str(&cond);
             out.push_str(" else ");
             if let Some(mut else_block) = else_block {
-                self.write_expr(else_block.remove(0), out);
+                self.write_raw_expr(else_block.remove(0), out);
             } else {
                 out.push_str("None");
             }
@@ -1863,7 +1979,7 @@ impl PyScriptGenerator {
             && (kind == "yield" || call.obj.ref_t().is_callable())
     }
 
-    /// Whether a `return` (or a `yield`) in `expr` is one of the function that `expr` is
+    /// Whether a `return` (or a `?`, or a `yield`) in `expr` is one of the function that `expr` is
     /// written in. The blocks of a control structure belong to that function, as they do
     /// in the bytecode backend.
     fn jumps(expr: &Expr) -> bool {
@@ -1895,7 +2011,7 @@ impl PyScriptGenerator {
                         })
             }
             Expr::BinOp(bin) => Self::jumps(&bin.lhs) || Self::jumps(&bin.rhs),
-            Expr::UnaryOp(unary) => Self::jumps(&unary.expr),
+            Expr::UnaryOp(unary) => unary.op.is(TokenKind::Try) || Self::jumps(&unary.expr),
             Expr::TypeAsc(tasc) => Self::jumps(&tasc.expr),
             Expr::Accessor(Accessor::Attr(attr)) => Self::jumps(&attr.obj),
             Expr::Def(def) => {
@@ -2088,8 +2204,10 @@ impl PyScriptGenerator {
             {
                 return;
             }
-            other if is_discarded => return self.write_raw_expr(other, out),
-            other => return self.write_expr(other, out),
+            // The value of a block is not wrapped here but where it is used, as in
+            // `PyCodeGenerator::emit_chunk`: the type of an `if` may leave out the `None`
+            // of a branch, which the type of the subroutine has.
+            other => return self.write_raw_expr(other, out),
         };
         match call.obj.local_name() {
             Some("assert") => {
@@ -2157,7 +2275,14 @@ impl PyScriptGenerator {
         }
     }
 
-    fn write_lambda(&mut self, mut lambda: Lambda, out: &mut String) {
+    fn write_lambda(&mut self, lambda: Lambda, out: &mut String) {
+        self.subr_names
+            .push(Str::from(format!("<lambda_{}>", lambda.id)));
+        self.write_lambda_func(lambda, out);
+        self.subr_names.pop();
+    }
+
+    fn write_lambda_func(&mut self, mut lambda: Lambda, out: &mut String) {
         lambda.body = Self::body_with_binds(&mut lambda.params, lambda.body);
         if lambda.body.len() == 1 {
             // One chunk can be the body of a Python `lambda` -- unless writing
@@ -2167,7 +2292,7 @@ impl PyScriptGenerator {
             let outer = std::mem::take(&mut self.pending);
             let mut expr = String::new();
             self.level += 1;
-            self.write_expr(lambda.body.remove(0), &mut expr);
+            self.write_raw_expr(lambda.body.remove(0), &mut expr);
             self.level -= 1;
             let needed = std::mem::replace(&mut self.pending, outer);
             if needed.is_empty() {
@@ -2291,12 +2416,14 @@ impl PyScriptGenerator {
                     out.push('\n');
                     push_indent(out, self.level);
                 }
+                self.subr_names.push(subr.ident.inspect().clone());
                 out.push_str("def ");
                 out.push_str(&Self::transpile_ident(subr.ident));
                 out.push('(');
                 self.write_params(subr.params, out);
                 out.push_str("):\n");
                 self.write_block(def.body.block, Return, out);
+                self.subr_names.pop();
             }
             Signature::Glob(_) => todo!(),
         }
@@ -2482,7 +2609,9 @@ impl PyScriptGenerator {
         }
         if let Some(init) = user_init {
             self.level += 1;
+            self.subr_names.push("__init__".into());
             self.write_block(init.body.block, Discard, &mut body);
+            self.subr_names.pop();
             self.level -= 1;
         }
         if body.is_empty() {

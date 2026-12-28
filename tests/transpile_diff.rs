@@ -434,6 +434,80 @@ fs! 9
 ",
     ),
     (
+        "try_operator",
+        "\
+opt(x: Int): Int or NoneType = if x > 0, do x, do None
+fails(x: Int): Int or Error = if x > 0, do x, do Error \"bad\"
+say!(x: Int): Int =
+    print! \"say\", x
+    x
+order!(x: Int): Int or NoneType =
+    print! say!(1), opt(x)?, say!(2)
+    y = say!(3) + opt(x - 1)? * say!(4)
+    l = [say!(5), opt(x - 2)?]
+    d = {say!(6): say!(7), 8: opt(x - 3)?}
+    r = {.a = say!(9); .b = opt(x - 4)?}
+    print! y, l, d, r
+    say!(10)
+for! 0..6, i =>
+    print! order!(i)
+ret!(x: Int): Int =
+    z = say!(1) + say!(if! x == 1, do!(ret!::return 7), do! 2)
+    z
+print! ret!(1), ret!(2)
+loop!(xs: [Int; _]): Int or NoneType =
+    s as Int! = !0
+    for! xs, x =>
+        v = opt(x)?
+        s.update! t -> t + v
+    s.copy()
+print! loop!([1, 2]), loop!([1, -1, 2])
+wh!(n: Int): Int or NoneType =
+    i = !n
+    while! do! opt(i.copy())? > 1, do!:
+        i.dec!()
+    5
+print! wh!(3), wh!(-1)
+mat(x: Int): Int or NoneType =
+    match x:
+        0 -> opt(1)?
+        _ -> opt(x)? + 1
+print! mat(0), mat(3)
+sc(x: Int): Bool or NoneType = x > 5 or opt(x)? == 1
+print! sc(6), sc(1), sc(2), sc(-1)
+h(x: Int): Int or Error =
+    g = (y: Int) -> fails(y)? + 1
+    g(x)?
+e = h(-1)
+print! e, h(3)
+if e in Error, do:
+    discard str(e.stack)
+C = Class {.v = Int}
+C.
+    get(self, x: Int): Int or NoneType = self.v + opt(x)?
+c = C.new {.v = 2}
+print! c.get(1), c.get(-1)
+print! opt(1)? + 1
+",
+    ),
+    (
+        "value_or_none",
+        "\
+li(x: Int): List(Int, 3) or NoneType = if x > 0, do [1, 2, 3], do None
+print! li(1)
+print! li(-1)
+a = li(-1)
+print! a
+f(x: Int): Int or NoneType = if x > 0, do x, do None
+g(x: Int): Int or NoneType =
+    y = f(x)
+    y
+print! g(-1)
+z = str(if False, do 1, do None)
+print! z
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2

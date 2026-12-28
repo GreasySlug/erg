@@ -2364,9 +2364,9 @@ impl Parser {
     /// A binary operator whose precedence is below `min_prec` ends this level and is
     /// left to the caller, which makes every binary operator left-associative without
     /// an operator stack. Postfix-like constructs (`.attr`, `[i]`, `?`, lambdas, type
-    /// ascriptions, paren-less tuples) bind to the nearest operand and are handled at
-    /// any level. Definitions, method blocks and `|>` are only accepted at the
-    /// outermost level, `min_prec == 0`.
+    /// ascriptions) bind to the nearest operand and are handled at any level. Definitions,
+    /// method blocks, paren-less tuples and `|>` are only accepted at the outermost level,
+    /// `min_prec == 0`.
     ///
     /// # Errors
     ///
@@ -2640,6 +2640,8 @@ impl Parser {
                     let r_sqbr = self.expect_or_skip_line(RSqBr)?;
                     lhs = Expr::Accessor(Accessor::subscr(lhs, index, r_sqbr));
                 }
+                // `,` and `:=` bind looser than any operator: `1 + 2, 3` is `(1 + 2), 3`
+                Some(t) if (t.is(Comma) || t.is(Walrus)) && min_prec > 0 => break,
                 Some(t) if t.is(Comma) && ctx.winding => {
                     let first_elem = ArgKind::Pos(PosArg::new(lhs));
                     let tup = self.try_reduce_nonempty_tuple(first_elem, ctx.line_break)?;

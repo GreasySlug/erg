@@ -45,3 +45,17 @@ independent x, y, z, w =
     assert x + y == 3
     z + w
 assert independent(1, 2, "a", "b") == "ab"
+
+# in a tuple
+pair x, y = (x + y, 1)
+assert pair(1, 2) == (3, 1)
+fst, snd = pair(1, 2)
+assert fst + snd == 4
+pairs x, y, z, w = (x + y, z + w)
+assert pairs(1, 2, "a", "b") == (3, "ab")
+sums x, y, z = (x + y + z, x + y)
+assert sums(1, 2, 3) == (6, 3)
+
+# a function type whose parameter is a union
+apply f: (Int or Str, Int) -> Int, x: Int = f(x, 1)
+assert apply((_: Int or Str, b: Int) -> b + 1, 5) == 2

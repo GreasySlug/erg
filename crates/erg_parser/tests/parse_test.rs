@@ -363,6 +363,30 @@ mod regression_tests {
         assert!(parse_str("[1 2]").is_err());
     }
 
+    /// `(1 + 2, 3)` used to be read as `1 + (2, 3)`
+    #[test]
+    fn parse_operator_in_tuple() {
+        for (code, explicit) in [
+            ("a = (1 + 2, 3)", "a = ((1 + 2), 3)"),
+            ("a = 1 + 2, 3", "a = (1 + 2), 3"),
+            ("a = (1 + 2 * 3, 4, 5)", "a = ((1 + 2 * 3), 4, 5)"),
+            ("a = (1 == 2, 3 + 4)", "a = ((1 == 2), (3 + 4))"),
+            ("a = (1 + 2,)", "a = ((1 + 2),)"),
+        ] {
+            assert_eq!(parse_str(code), parse_str(explicit), "{code}");
+        }
+        assert_ne!(parse_str("a = (1 + 2, 3)"), parse_str("a = 1 + (2, 3)"));
+        // `(Int or Str, Int) -> Int` used to be a function of one parameter
+        for code in [
+            "f: (Int or Str, Int) -> Int",
+            "f: (Int or List(Int), Int) -> Int",
+            "f: (Int, Int or List(Int)) -> Int",
+        ] {
+            let ast = parse_str(code).unwrap();
+            assert!(!ast.contains("or ("), "AST: {ast}");
+        }
+    }
+
     /// a literal `}` right after an interpolation used to be dropped
     #[test]
     fn parse_str_interp_literal_brace() {

@@ -255,6 +255,10 @@ Codegen follows CPython's model; the pieces that have to agree are spread out:
   so they leaked into the module's globals and every closure over them read the last
   call's value. `VarInfo::is_fast_value` cannot decide this: it looks at the scope
   lowering gave the variable, which is the block's own.
+- The parameters of those blocks (`for!`, `with!`, `match` arms) get a Python name of
+  their own (`x_0__`, set as `VarInfo::py_name`) from `BlockParamRenamer`
+  (desugar_hir.rs), which runs before both backends. Under their own names they
+  overwrote a parameter of the host frame called the same, and hid builtins.
 - Lowering's `current_true_function_ctx` judges a scope by its kind, not by what it is
   lowering at the moment; otherwise captures inside a `for!` body are never recorded.
 

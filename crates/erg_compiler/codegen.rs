@@ -208,9 +208,11 @@ impl HostFrame {
 
     fn define_params(&mut self, params: &Params) {
         for (name, vi) in param_names_vis(params) {
-            // a parameter's slot is its bare name (see `escape_ident`)
+            // a parameter's slot is its bare name (see `escape_ident`), unless it is one
+            // of a control block, which has a name of its own (`BlockParamRenamer`)
             if let Some(name) = name.filter(|n| &n[..] != "_") {
-                self.define(&vi.def_loc, name.clone());
+                let slot = vi.py_name.as_ref().unwrap_or(name);
+                self.define(&vi.def_loc, slot.clone());
             }
         }
     }
@@ -1598,6 +1600,8 @@ impl PyCodeGenerator {
             .map(|(i, (s, vi))| {
                 if s == "_" {
                     format!("_{i}")
+                } else if let Some(py_name) = &vi.py_name {
+                    py_name.to_string()
                 } else {
                     escape_name(
                         s,

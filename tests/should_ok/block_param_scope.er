@@ -1,0 +1,79 @@
+# A parameter of a control block is a variable of the block: it hides whatever has
+# the same name outside, and does not overwrite it.
+
+arm(x: Int, y: Int): Int =
+    z = match y:
+        (x: 1..3) -> x * 10
+        _ -> 0
+    x + z
+assert arm(1, 2) == 21
+
+# an arm that is not taken does not bind anything
+fall(x: Int, y: Int): Int =
+    match y:
+        (x: 5..6) -> x
+        _ -> x
+assert fall(1, 2) == 1
+assert fall(1, 5) == 5
+
+nest(x: Int): Int =
+    a = match 2:
+        (x: 1..3) ->
+            b = match 3:
+                (x: 1..3) -> x
+                _ -> 0
+            b * 10 + x
+        _ -> 0
+    a * 10 + x
+assert nest(1) == 321
+
+loop!(x: Int) =
+    last = !0
+    for! [7, 8], x =>
+        last.update! _ -> x
+    assert last == 8
+    assert x == 1
+loop! 1
+
+manager!(f: Int) =
+    with! open!("tests/should_ok/block_param_scope.er"), f =>
+        assert str(f) != "1"
+    assert f == 1
+manager! 1
+
+# closures over either of them
+outer(x: Int): Int =
+    k = () -> x
+    z = match 2:
+        (x: 1..3) ->
+            j = () -> x
+            j()
+        _ -> 0
+    k() * 100 + x * 10 + z
+assert outer(1) == 112
+per_element!(x: Int) =
+    fs = ![]
+    for! [1, 2], x =>
+        fs.push! () -> x
+    digits = !0
+    for! fs, f =>
+        digits.update! s -> s * 10 + f()
+    assert digits == 12
+    assert x == 9
+per_element! 9
+
+# a builtin function
+builtin(xs: [Int; 1]): Int =
+    z: Int = match xs:
+        [len] -> len
+        _ -> 0
+    z * 10 + len(xs)
+assert builtin([4]) == 41
+
+# at module level
+.y = 1
+w = match 2:
+    (y: 1..3) -> y * 10
+    _ -> 0
+assert w == 20
+assert .y == 1

@@ -56,6 +56,12 @@ fn exec_bump_version() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_block_param_scope() -> Result<(), ()> {
+    // `len` is hidden on purpose
+    expect_success("tests/should_ok/block_param_scope.er", 1)
+}
+
+#[test]
 fn exec_class() -> Result<(), ()> {
     expect_success("examples/class.er", 0)
 }

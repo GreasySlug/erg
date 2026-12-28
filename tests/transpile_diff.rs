@@ -347,6 +347,93 @@ print! Box.new({.value = 1}).value
 ",
     ),
     (
+        "block_param_scope",
+        "\
+f(x: Int, y: Int): Int =
+    z = match y:
+        (x: 1..3) -> x * 10
+        _ -> 0
+    x + z
+print! f(1, 2)
+g(x: Int, y: Int): Int =
+    z = match y:
+        x -> x * 10
+    x + z
+print! g(1, 2)
+fall(x: Int, y: Int): Int =
+    match y:
+        (x: 5..6) -> x
+        _ -> x
+print! fall(1, 2)
+h!(x: Int) =
+    for! [7, 8], x =>
+        print! x
+    print! x
+h! 1
+nest(x: Int): Int =
+    a = match 2:
+        (x: 1..3) ->
+            b = match 3:
+                (x: 1..3) -> x
+                _ -> 0
+            b * 10 + x
+        _ -> 0
+    a * 10 + x
+print! nest 1
+clo(x: Int): Int =
+    k = () -> x
+    z = match 2:
+        (x: 1..3) -> x
+        _ -> 0
+    k() * 100 + x * 10 + z
+print! clo 1
+cap(x: Int): Int =
+    z = match 2:
+        (x: 1..3) ->
+            j = () -> x
+            j()
+        _ -> 0
+    x * 10 + z
+print! cap 1
+early(x: Int, y: Int): Int =
+    z: Int = match y:
+        (x: 1..3) ->
+            if x == 3, do:
+                early::return 100
+            x * 10
+        _ -> 0
+    x + z
+print! early(1, 2), early(1, 3)
+rec1(x: Int): Int =
+    z = match {.x = 5; .y = 6}:
+        {x; y} -> x + y
+    x + z
+print! rec1 1
+lst(x: Int): Int =
+    z = match [5, 6]:
+        [x, y] -> x + y
+        _ -> 0
+    x + z
+print! lst 1
+bi!(xs: [Int; _]) =
+    z = match xs:
+        [len] -> len
+        _ -> 0
+    for! xs, max =>
+        print! max
+    print! z, len(xs), max(1, 2)
+bi! [4]
+fs!(x: Int) =
+    fs = ![]
+    for! [1, 2], x =>
+        fs.push! () -> x
+    for! fs, f =>
+        print! f()
+    print! x
+fs! 9
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2

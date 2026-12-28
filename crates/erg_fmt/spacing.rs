@@ -155,8 +155,10 @@ const fn is_unsettled(kind: TokenKind) -> bool {
 /// Operands, because juxtaposition is application; and `ref`/`ref!`, which take
 /// their argument the same way -- `ref!(x)` is a call, and spacing it out to
 /// `ref! (x)` changes what it is called on just as `f(x)` versus `f (x)` does.
+/// And a postfix `?`, which ends an operand: `xs?[0]` is `xs[0]` with a `?` in it.
 const fn takes_argument(kind: TokenKind) -> bool {
-    is_operand(kind) || matches!(kind, TokenKind::RefOp | TokenKind::RefMutOp)
+    use TokenKind::*;
+    is_operand(kind) || matches!(kind, RefOp | RefMutOp | Try)
 }
 
 /// The separator to put between `prev` and `next`, both on the same line.
@@ -338,6 +340,14 @@ mod tests {
     fn ref_takes_its_argument_the_way_a_function_does() {
         assert_eq!(respace("_ = ref!(x)\n"), "_ = ref!(x)");
         assert_eq!(respace("_ = ref! self\n"), "_ = ref! self");
+    }
+
+    /// `xs?[0]` indexes what `xs?` is, the way `xs[0]` does.
+    #[test]
+    fn a_postfix_try_is_indexed_the_way_an_operand_is() {
+        assert_eq!(respace("_ = f(x)?[0]\n"), "_ = f(x)?[0]");
+        assert_eq!(respace("_ = f(x) ?.g() + y\n"), "_ = f(x)?.g() + y");
+        assert_eq!(respace("_ = f(x)?+ y\n"), "_ = f(x)? + y");
     }
 
     /// Neither spelling is the convention, so neither is imposed.

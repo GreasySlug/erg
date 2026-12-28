@@ -87,6 +87,15 @@ impl Parser {
                 let pat = VarPattern::Ident(ident);
                 Ok(VarSignature::new(pat, None, Some(bounds)))
             }
+            Accessor::Attr(attr) => self.fail(ParseError::attr_assign_error(
+                line!() as usize,
+                attr.loc(),
+                attr.ident.inspect(),
+            )),
+            Accessor::Subscr(subscr) => self.fail(ParseError::subscr_assign_error(
+                line!() as usize,
+                subscr.loc(),
+            )),
             other => self.fail(ParseError::simple_syntax_error(
                 line!() as usize,
                 other.loc(),

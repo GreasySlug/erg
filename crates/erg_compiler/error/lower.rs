@@ -1,4 +1,4 @@
-use erg_common::error::{ErrorCore, ErrorKind::*, Location, SubMessage};
+use erg_common::error::{ErrorCore, ErrorKind::*, Location, SubMessage, did_you_mean};
 use erg_common::io::Input;
 use erg_common::style::{StyledStr, StyledString, StyledStrings, Stylize};
 use erg_common::traits::Locational;
@@ -15,6 +15,114 @@ pub type LowerErrors = CompileErrors;
 pub type LowerWarnings = LowerErrors;
 pub type LowerResult<T> = CompileResult<T>;
 pub type SingleLowerResult<T> = SingleCompileResult<T>;
+
+/// What to write in Erg for a keyword of Python (or of another language) that Erg does
+/// not have. Such a word is an ordinary, undefined name here, so without this the only
+/// thing said about `def f(x):` is that `def` is not defined.
+///
+/// Every piece of code suggested here is checked by `tests/should_ok/foreign_keyword.er`.
+pub fn foreign_keyword_hint(name: &str) -> Option<String> {
+    let hint = match name {
+        "def" | "fn" | "func" | "fun" | "function" => switch_lang!(
+            "japanese" => format!("Ergに`{name}`はありません。関数は`f x = x + 1`のように定義します（副作用を持つプロシージャは`p! x = ...`）"),
+            "simplified_chinese" => format!("Erg没有`{name}`。函数写作`f x = x + 1`（有副作用的过程写作`p! x = ...`）"),
+            "traditional_chinese" => format!("Erg沒有`{name}`。函數寫作`f x = x + 1`（有副作用的過程寫作`p! x = ...`）"),
+            "english" => format!("Erg has no `{name}`: define a function as `f x = x + 1` (a procedure, which may have side effects, as `p! x = ...`)"),
+        ),
+        "return" => switch_lang!(
+            "japanese" => "Ergに`return`はありません。ブロックの最後の式がそのブロックの値になります",
+            "simplified_chinese" => "Erg没有`return`。代码块最后一个表达式的值就是该代码块的值",
+            "traditional_chinese" => "Erg沒有`return`。程式碼區塊最後一個表達式的值就是該區塊的值",
+            "english" => "Erg has no `return`: the value of a block is its last expression",
+        )
+        .to_string(),
+        "class" => switch_lang!(
+            "japanese" => "Ergに`class`文はありません。クラスは`C = Class {x = Int}`のように定義します",
+            "simplified_chinese" => "Erg没有`class`语句。类写作`C = Class {x = Int}`",
+            "traditional_chinese" => "Erg沒有`class`陳述式。類別寫作`C = Class {x = Int}`",
+            "english" => "Erg has no `class` statement: define a class as `C = Class {x = Int}`",
+        )
+        .to_string(),
+        "lambda" => switch_lang!(
+            "japanese" => "Ergに`lambda`はありません。無名関数は`x -> x + 1`のように書きます",
+            "simplified_chinese" => "Erg没有`lambda`。匿名函数写作`x -> x + 1`",
+            "traditional_chinese" => "Erg沒有`lambda`。匿名函數寫作`x -> x + 1`",
+            "english" => "Erg has no `lambda`: write an anonymous function as `x -> x + 1`",
+        )
+        .to_string(),
+        "while" => switch_lang!(
+            "japanese" => "ループは`while! do! cond, do!:`と書き、本体を次の行から字下げして続けます",
+            "simplified_chinese" => "循环写作`while! do! cond, do!:`，循环体从下一行开始缩进",
+            "traditional_chinese" => "迴圈寫作`while! do! cond, do!:`，迴圈主體從下一行開始縮排",
+            "english" => "write the loop as `while! do! cond, do!:` with its body indented on the next lines",
+        )
+        .to_string(),
+        "for" => switch_lang!(
+            "japanese" => "ループは`for! xs, x =>`と書き、本体を次の行から字下げして続けます",
+            "simplified_chinese" => "循环写作`for! xs, x =>`，循环体从下一行开始缩进",
+            "traditional_chinese" => "迴圈寫作`for! xs, x =>`，迴圈主體從下一行開始縮排",
+            "english" => "write the loop as `for! xs, x =>` with its body indented on the next lines",
+        )
+        .to_string(),
+        "else" | "elif" => switch_lang!(
+            "japanese" => format!("Ergに`{name}`はありません。`if`は分岐を引数として受け取ります: `if cond, do a, do b`（場合分けが多いときは`match`）"),
+            "simplified_chinese" => format!("Erg没有`{name}`。`if`把分支作为参数接收: `if cond, do a, do b`（分支较多时用`match`）"),
+            "traditional_chinese" => format!("Erg沒有`{name}`。`if`把分支作為引數接收: `if cond, do a, do b`（分支較多時用`match`）"),
+            "english" => format!("Erg has no `{name}`: `if` takes its branches as arguments, `if cond, do a, do b` (use `match` for several cases)"),
+        ),
+        "switch" | "case" => switch_lang!(
+            "japanese" => format!("Ergに`{name}`はありません。`match x:`と書き、次の行から`パターン -> 値`を1行ずつ並べます"),
+            "simplified_chinese" => format!("Erg没有`{name}`。写作`match x:`，然后每行写一个`模式 -> 值`"),
+            "traditional_chinese" => format!("Erg沒有`{name}`。寫作`match x:`，然後每行寫一個`模式 -> 值`"),
+            "english" => format!("Erg has no `{name}`: write `match x:` with one `pattern -> value` on each of the next lines"),
+        ),
+        "pass" => switch_lang!(
+            "japanese" => "Ergに`pass`はありません。何もしない箇所には`None`と書きます",
+            "simplified_chinese" => "Erg没有`pass`。什么都不做的地方写`None`",
+            "traditional_chinese" => "Erg沒有`pass`。什麼都不做的地方寫`None`",
+            "english" => "Erg has no `pass`: write `None` where nothing is to be done",
+        )
+        .to_string(),
+        "break" | "continue" => switch_lang!(
+            "japanese" => format!("Ergに`{name}`はありません。ループを続ける条件は`while! do! cond, ...`の`cond`に書き、残りの処理を飛ばすには`if!`で囲みます"),
+            "simplified_chinese" => format!("Erg没有`{name}`。循环继续的条件写在`while! do! cond, ...`的`cond`中，要跳过其余部分就用`if!`包起来"),
+            "traditional_chinese" => format!("Erg沒有`{name}`。迴圈繼續的條件寫在`while! do! cond, ...`的`cond`中，要跳過其餘部分就用`if!`包起來"),
+            "english" => format!("Erg has no `{name}`: state when the loop goes on in the `cond` of `while! do! cond, ...`, and wrap what is to be skipped in an `if!`"),
+        ),
+        "try" | "except" | "finally" | "raise" | "throw" | "catch" => switch_lang!(
+            "japanese" => format!("Ergに`{name}`はありません。エラーは値（`Result`）として返し、`?`で呼び出し元に伝えます。回復できない場合は`panic \"...\"`で停止します"),
+            "simplified_chinese" => format!("Erg没有`{name}`。错误作为值（`Result`）返回，用`?`传给调用者；无法恢复时用`panic \"...\"`终止"),
+            "traditional_chinese" => format!("Erg沒有`{name}`。錯誤作為值（`Result`）回傳，用`?`傳給呼叫者；無法恢復時用`panic \"...\"`終止"),
+            "english" => format!("Erg has no `{name}`: an error is a value (a `Result`), handed on to the caller with `?`; `panic \"...\"` stops the program"),
+        ),
+        "let" | "var" | "val" | "const" | "auto" => switch_lang!(
+            "japanese" => format!("Ergに`{name}`はありません。変数はキーワードなしで`x = 1`と定義します（後から変更するオブジェクトは`x = !1`）"),
+            "simplified_chinese" => format!("Erg没有`{name}`。变量不用关键字，直接写`x = 1`（之后要修改的对象写`x = !1`）"),
+            "traditional_chinese" => format!("Erg沒有`{name}`。變數不用關鍵字，直接寫`x = 1`（之後要修改的物件寫`x = !1`）"),
+            "english" => format!("Erg has no `{name}`: a variable is defined without a keyword, `x = 1` (an object to be changed later, `x = !1`)"),
+        ),
+        "from" => switch_lang!(
+            "japanese" => "モジュールの一部だけを取り込むには`{name;} = import \"module\"`と書きます（Pythonのモジュールは`pyimport`）",
+            "simplified_chinese" => "只导入模块的一部分时写作`{name;} = import \"module\"`（Python模块用`pyimport`）",
+            "traditional_chinese" => "只匯入模組的一部分時寫作`{name;} = import \"module\"`（Python模組用`pyimport`）",
+            "english" => "to take some names out of a module write `{name;} = import \"module\"` (`pyimport` for a Python module)",
+        )
+        .to_string(),
+        "null" | "nil" | "none" | "undefined" => did_you_mean("None"),
+        // `'abc'` is a name that may contain any character, not a string
+        _ if name.len() >= 2 && name.starts_with('\'') && name.ends_with('\'') => {
+            let content = &name[1..name.len() - 1];
+            switch_lang!(
+                "japanese" => format!("`'...'`は文字列ではなく名前（識別子）です。文字列は`\"{content}\"`と書きます"),
+                "simplified_chinese" => format!("`'...'`不是字符串，而是名称（标识符）。字符串写作`\"{content}\"`"),
+                "traditional_chinese" => format!("`'...'`不是字串，而是名稱（識別字）。字串寫作`\"{content}\"`"),
+                "english" => format!("`'...'` is a name (an identifier), not a string: write the string as `\"{content}\"`"),
+            )
+        }
+        _ => return None,
+    };
+    Some(hint)
+}
 
 impl LowerError {
     pub fn syntax_error(
@@ -187,15 +295,7 @@ impl LowerError {
         similar_name: Option<&str>,
     ) -> Self {
         let name = readable_name(name);
-        let hint = similar_name.map(|n| {
-            let n = n.with_color_and_attr(HINT, ATTR);
-            switch_lang!(
-                "japanese" => format!("似た名前の変数があります: {n}"),
-                "simplified_chinese" => format!("存在相同名称变量: {n}"),
-                "traditional_chinese" => format!("存在相同名稱變量: {n}"),
-                "english" => format!("exists a similar name variable: {n}"),
-            )
-        });
+        let hint = foreign_keyword_hint(name).or_else(|| similar_name.map(did_you_mean));
         let found = name.with_color_and_attr(ERR, ATTR);
         Self::new(
             ErrorCore::new(
@@ -224,15 +324,7 @@ impl LowerError {
         similar_name: Option<&str>,
     ) -> Self {
         let name = readable_name(name);
-        let hint = similar_name.map(|n| {
-            let n = n.with_color_and_attr(HINT, ATTR);
-            switch_lang!(
-                "japanese" => format!("似た名前の関数があります: {n}"),
-                "simplified_chinese" => format!("存在相同名称函数: {n}"),
-                "traditional_chinese" => format!("存在相同名稱函數: {n}"),
-                "english" => format!("exists a similar name function: {n}"),
-            )
-        });
+        let hint = similar_name.map(did_you_mean);
         let found = name.with_color_and_attr(ERR, ATTR);
         Self::new(
             ErrorCore::new(
@@ -260,19 +352,10 @@ impl LowerError {
         caused_by: String,
         name: &str,
         similar_name: Option<&str>,
-        similar_info: Option<&VarInfo>,
+        _similar_info: Option<&VarInfo>,
     ) -> Self {
         let name = readable_name(name);
-        let hint = similar_name.map(|n| {
-            let vis = similar_info.map_or("".into(), |vi| vi.vis.modifier.display());
-            let n = n.with_color_and_attr(HINT, ATTR);
-            switch_lang!(
-                "japanese" => format!("似た名前の{vis}変数があります: {n}"),
-                "simplified_chinese" => format!("存在相同名称{vis}变量: {n}"),
-                "traditional_chinese" => format!("存在相同名稱{vis}變量: {n}"),
-                "english" => format!("exists a similar name {vis} variable: {n}"),
-            )
-        });
+        let hint = foreign_keyword_hint(name).or_else(|| similar_name.map(did_you_mean));
         let found = name.with_color_and_attr(ERR, ATTR);
         Self::new(
             ErrorCore::new(
@@ -302,15 +385,19 @@ impl LowerError {
         similar_name: Option<&str>,
     ) -> Self {
         let name = readable_name(name);
-        let hint = similar_name.map(|n| {
-            let n = n.with_color_and_attr(HINT, ATTR);
-            switch_lang!(
-                "japanese" => format!("似た名前の変数があります: {n}"),
-                "simplified_chinese" => format!("存在相同名称变量: {n}"),
-                "traditional_chinese" => format!("存在相同名稱變量: {n}"),
-                "english" => format!("exists a similar name variable: {n}"),
-            )
-        });
+        // the most similar name of all is the one below, which is the name itself
+        let hint = similar_name
+            .filter(|similar| *similar != name)
+            .map(did_you_mean)
+            .unwrap_or_else(|| {
+                switch_lang!(
+                    "japanese" => format!("変数は定義した行より下でしか使えません。外側のスコープの{name}を使うつもりなら、{defined_line}行目で定義している方の名前を変えてください"),
+                    "simplified_chinese" => format!("变量只能在定义它的那一行之后使用。如果想用的是外层作用域的{name}，请给第{defined_line}行定义的那个变量换个名称"),
+                    "traditional_chinese" => format!("變數只能在定義它的那一行之後使用。如果想用的是外層作用域的{name}，請給第{defined_line}行定義的那個變數換個名稱"),
+                    "english" => format!("a variable can be used only below the line that defines it. If the {name} of an outer scope is meant, give the one defined in line {defined_line} another name"),
+                )
+            });
+        let hint = Some(hint);
         let found = name.with_color_and_attr(ERR, ATTR);
         Self::new(
             ErrorCore::new(
@@ -340,15 +427,7 @@ impl LowerError {
         similar_name: Option<&str>,
     ) -> Self {
         let name = readable_name(name);
-        let hint = similar_name.map(|n| {
-            let n = n.with_color_and_attr(HINT, ATTR);
-            switch_lang!(
-                "japanese" => format!("似た名前の変数があります: {n}"),
-                "simplified_chinese" => format!("存在相同名称变量: {n}"),
-                "traditional_chinese" => format!("存在相同名稱變量: {n}"),
-                "english" => format!("exists a similar name variable: {n}"),
-            )
-        });
+        let hint = similar_name.map(did_you_mean);
         let found = name.with_color_and_attr(ERR, ATTR);
         Self::new(
             ErrorCore::new(
@@ -377,15 +456,7 @@ impl LowerError {
         similar_name: Option<&str>,
     ) -> Self {
         let name = readable_name(name);
-        let hint = similar_name.map(|n| {
-            let n = StyledStr::new(n, Some(HINT), Some(ATTR));
-            switch_lang!(
-                "japanese" => format!("似た名前の型があります: {n}"),
-                "simplified_chinese" => format!("存在相同名称类型: {n}"),
-                "traditional_chinese" => format!("存在相同名稱類型: {n}"),
-                "english" => format!("exists a similar name type: {n}"),
-            )
-        });
+        let hint = similar_name.map(did_you_mean);
         let found = StyledString::new(name, Some(ERR), Some(ATTR));
         Self::new(
             ErrorCore::new(
@@ -544,55 +615,27 @@ impl LowerError {
         hint: Option<String>,
     ) -> Self {
         let found = StyledString::new(name, Some(ERR), Some(ATTR));
-        Self::new(
-            ErrorCore::new(
-                vec![SubMessage::ambiguous_new(loc, vec![], hint)],
-                switch_lang!(
-                    "japanese" => format!("{obj_t}型オブジェクトに{found}という属性はありません"),
-                    "simplified_chinese" => format!("{obj_t}对象没有属性{found}"),
-                    "traditional_chinese" => format!("{obj_t}對像沒有屬性{found}"),
-                    "english" => format!("{obj_t} object has no attribute {found}"),
-                ),
-                errno,
-                AttributeError,
-                loc,
-            ),
-            input,
-            caused_by,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn detailed_no_attr_error(
-        input: Input,
-        errno: usize,
-        loc: Location,
-        caused_by: String,
-        obj_t: &Type,
-        name: &str,
-        similar_name: Option<&str>,
-        similar_info: Option<&VarInfo>,
-    ) -> Self {
-        let hint = similar_name.map(|n| {
-            let vis = similar_info.map_or("".into(), |vi| vi.vis.modifier.display());
-            let kind = similar_info.map_or("", |vi| vi.kind.display());
+        let main_message = if obj_t.is_unbound_var() {
             switch_lang!(
-                "japanese" => format!("似た名前の{vis}{kind}属性があります: {n}"),
-                "simplified_chinese" => format!("具有相同名称的{vis}{kind}属性: {n}"),
-                "traditional_chinese" => format!("具有相同名稱的{vis}{kind}屬性: {n}"),
-                "english" => format!("has a similar name {vis} {kind} attribute: {n}"),
+                "japanese" => format!("型の分からないオブジェクトの属性{found}は参照できません"),
+                "simplified_chinese" => format!("无法访问类型未知的对象的属性{found}"),
+                "traditional_chinese" => format!("無法存取型別未知的物件的屬性{found}"),
+                "english" => format!("cannot access attribute {found} of an object whose type is not known"),
             )
-        });
-        let found = StyledString::new(name, Some(ERR), Some(ATTR));
+        } else {
+            // `[1, 2, 3]` is a `List({1, 2, 3}, 3)`; its attributes are those of a `List(Nat, 3)`
+            let obj_t = type_name(&attribute_owner(obj_t).derefine());
+            switch_lang!(
+                "japanese" => format!("{obj_t}型オブジェクトに{found}という属性はありません"),
+                "simplified_chinese" => format!("{obj_t}对象没有属性{found}"),
+                "traditional_chinese" => format!("{obj_t}對像沒有屬性{found}"),
+                "english" => format!("{obj_t} object has no attribute {found}"),
+            )
+        };
         Self::new(
             ErrorCore::new(
                 vec![SubMessage::ambiguous_new(loc, vec![], hint)],
-                switch_lang!(
-                    "japanese" => format!("{obj_t}型オブジェクトに{found}という属性はありません"),
-                    "simplified_chinese" => format!("{obj_t}对象没有属性{found}"),
-                    "traditional_chinese" => format!("{obj_t}對像沒有屬性{found}"),
-                    "english" => format!("{obj_t} object has no attribute {found}"),
-                ),
+                main_message,
                 errno,
                 AttributeError,
                 loc,
@@ -613,15 +656,7 @@ impl LowerError {
         name: &str,
         similar_name: Option<&str>,
     ) -> Self {
-        let hint = similar_name.map(|n| {
-            let n = StyledStr::new(n, Some(HINT), Some(ATTR));
-            switch_lang!(
-                "japanese" => format!("似た名前の属性があります: {n}"),
-                "simplified_chinese" => format!("具有相同名称的属性: {n}"),
-                "traditional_chinese" => format!("具有相同名稱的屬性: {n}"),
-                "english" => format!("has a similar name attribute: {n}"),
-            )
-        });
+        let hint = similar_name.map(did_you_mean);
         let found = StyledString::new(name, Some(ERR), Some(ATTR));
         Self::new(
             ErrorCore::new(
@@ -674,10 +709,16 @@ impl LowerError {
         caused_by: String,
         name: &str,
     ) -> Self {
+        let hint = switch_lang!(
+            "japanese" => format!("変数の値は定義した後で変えられません。別の名前を使うか、後から変更するオブジェクトにしてください（`{name} = !0`と定義し、`{name}.update! n -> n + 1`で更新）"),
+            "simplified_chinese" => format!("变量定义后其值不能改变。请使用另一个名称，或者使用可修改的对象（定义为`{name} = !0`，用`{name}.update! n -> n + 1`更新）"),
+            "traditional_chinese" => format!("變數定義後其值不能改變。請使用另一個名稱，或者使用可修改的物件（定義為`{name} = !0`，用`{name}.update! n -> n + 1`更新）"),
+            "english" => format!("the value of a variable does not change once it is defined. Use another name, or an object that can be changed later (define `{name} = !0`, update it with `{name}.update! n -> n + 1`)"),
+        );
         let name = StyledStr::new(readable_name(name), Some(WARN), Some(ATTR));
         Self::new(
             ErrorCore::new(
-                vec![SubMessage::only_loc(loc)],
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
                 switch_lang!(
                     "japanese" => format!("変数{name}に複数回代入することはできません"),
                     "simplified_chinese" => format!("不能为变量{name}分配多次"),
@@ -742,16 +783,24 @@ impl LowerError {
         name: &str,
         vis: Visibility,
     ) -> Self {
+        let hint = vis.is_private().then(|| {
+            switch_lang!(
+                "japanese" => format!("名前の前に`.`を付けて定義すると外から参照できます（`.{name}`）。定義したクラスの中からは`self::{name}`で参照できます"),
+                "simplified_chinese" => format!("在名称前加`.`来定义（`.{name}`）即可从外部访问；在定义它的类内部用`self::{name}`访问"),
+                "traditional_chinese" => format!("在名稱前加`.`來定義（`.{name}`）即可從外部存取；在定義它的類別內部用`self::{name}`存取"),
+                "english" => format!("define it with a leading `.` (`.{name}`) to make it accessible from outside; inside the class that defines it, it is `self::{name}`"),
+            )
+        });
         let visibility = vis.modifier.display();
         let found = StyledString::new(readable_name(name), Some(ERR), Some(ATTR));
         Self::new(
             ErrorCore::new(
-                vec![SubMessage::only_loc(loc)],
+                vec![SubMessage::ambiguous_new(loc, vec![], hint)],
                 switch_lang!(
                     "japanese" => format!("{found}は{visibility}変数です"),
                     "simplified_chinese" => format!("{found}是{visibility}变量",),
                     "traditional_chinese" => format!("{found}是{visibility}變量",),
-                    "english" => format!("{found} is {visibility} variable",),
+                    "english" => format!("{found} is a {visibility} variable",),
                 ),
                 errno,
                 VisibilityError,

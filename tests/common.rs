@@ -210,6 +210,36 @@ pub(crate) fn expect_error_location_and_msg(
     }
 }
 
+/// The compilation fails, and for each `(i, msg)` the main message of the `i`th error
+/// is `msg`. Styles are stripped before comparing.
+pub(crate) fn expect_error_msgs(
+    file_path: &'static str,
+    msgs: Vec<(usize, &str)>,
+) -> Result<(), ()> {
+    match exec_compiler(file_path) {
+        Ok(_) => {
+            println!("err[{file_path}]: compilation should fail, but end with 0");
+            Err(())
+        }
+        Err(errs) => {
+            let found_msgs = errs
+                .iter()
+                .map(|err| remove_style(&err.core.main_message))
+                .collect::<Vec<_>>();
+            for (nth, msg) in msgs {
+                let found = found_msgs.get(nth);
+                if found.map(|found| &found[..]) != Some(msg) {
+                    println!(
+                        "err[{file_path}]: the message of error #{nth} should be {msg:?}, but got {found:?}"
+                    );
+                    return Err(());
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 /// The compilation fails with exactly `hints.len()` errors, and the `i`th error
 /// carries the `i`th hint (`None`: no hint). Styles are stripped before comparing.
 pub(crate) fn expect_error_hints(

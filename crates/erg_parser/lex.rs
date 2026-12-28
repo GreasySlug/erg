@@ -484,6 +484,23 @@ impl Lexer /*<'a>*/ {
         self.chars.get(self.cursor + 1).copied()
     }
 
+    /// The operator of an augmented assignment (`+` of `+=`) if one starts at the cursor.
+    ///
+    /// Caught here and not in the parser because there it is not one construct: `a += 1`
+    /// is read as a call of `a` with a signed argument, `a *= 1` as a multiplication.
+    fn augmented_assign_op(&self) -> Option<&'static str> {
+        const OPS: [&str; 10] = ["**", "//", "<<", ">>", "+", "-", "*", "/", "%", "@"];
+        let rest = self.chars.get(self.cursor..)?;
+        OPS.into_iter().find(|op| {
+            let len = op.len();
+            rest.len() > len
+                && op.chars().zip(rest).all(|(l, r)| l == *r)
+                && rest[len] == '='
+                // not `==` or `=>` after an operator, whatever that would be
+                && !matches!(rest.get(len + 1), Some('=' | '>'))
+        })
+    }
+
     fn lex_comment(&mut self) -> LexResult<Option<Token>> {
         // debug_power_assert!(self.consume(), ==, Some('#'));
         let start = self.cursor;
@@ -679,7 +696,12 @@ impl Lexer /*<'a>*/ {
                             "traditional_chinese" => "無效縮進",
                             "english" => "invalid indent",
                         ),
-                        hint,
+                        hint.or_else(|| Some(switch_lang!(
+                            "japanese" => "この行の字下げは、外側のどのブロックとも揃っていません。上の行のいずれかと同じ深さにしてください",
+                            "simplified_chinese" => "这一行的缩进与外层任何代码块都不对齐。请与上面某一行的缩进保持一致",
+                            "traditional_chinese" => "這一行的縮排與外層任何區塊都不對齊。請與上面某一行的縮排保持一致",
+                            "english" => "the indent of this line matches none of the enclosing blocks: align it with one of the lines above",
+                        ).to_string())),
                     )))
                 }
             }
@@ -923,17 +945,17 @@ impl Lexer /*<'a>*/ {
             line,
             token.loc(),
             switch_lang!(
-                "japanese" => "文字列内で改行をすることはできません",
-                "simplified_chinese" => "在一个字符串中不允许有换行符",
-                "traditional_chinese" => "在一個字符串中不允許有換行符",
-                "english" => "Line breaks are not allowed within a string",
+                "japanese" => "文字列が閉じられていません: 行末までに`\"`がありません",
+                "simplified_chinese" => "字符串没有闭合: 行尾之前缺少`\"`",
+                "traditional_chinese" => "字串沒有閉合: 行尾之前缺少`\"`",
+                "english" => "the string is not closed: there is no `\"` before the end of the line",
             ),
             Some(
                 switch_lang!(
-                    "japanese" => "\"\"内で改行を使いたい場合は'\\n'を利用してください",
-                    "simplified_chinese" => "如果你想在\"\"中使用换行符,请使用'\\n'",
-                    "traditional_chinese" => "如果你想在\"\"中使用換行符,請使用'\\n'",
-                    "english" => "If you want to use line breaks within \"\", use '\\n'",
+                    "japanese" => "文字列の中で改行するには`\\n`と書きます。複数行にわたる文字列は`\"\"\"`で囲みます",
+                    "simplified_chinese" => "字符串中的换行写作`\\n`；跨多行的字符串用`\"\"\"`括起来",
+                    "traditional_chinese" => "字串中的換行寫作`\\n`；跨多行的字串用`\"\"\"`括起來",
+                    "english" => "write a line break inside a string as `\\n`; enclose a string of several lines in `\"\"\"`",
                 )
                 .into(),
             ),
@@ -1015,7 +1037,9 @@ impl Lexer /*<'a>*/ {
         while let Some(c) = self.peek_cur_ch() {
             match c {
                 '\n' => match self.interpol_stack.last().unwrap() {
-                    Interpolation::SingleLine if self.interpol_stack.len() == 1 => {
+                    // not in an interpolation (the stack is never empty: `Not` is its
+                    // bottom), so what is open at the end of the line is the string
+                    Interpolation::Not => {
                         let token = self.emit_singleline_token(Illegal, &s);
                         return Err(Self::str_line_break_error(token, line!() as usize));
                     }
@@ -1377,6 +1401,22 @@ impl Iterator for Lexer /*<'a>*/ {
                 Ok(None) => {}
                 Err(e) => return Some(Err(e)),
             }
+        }
+        if let Some(op) = self.augmented_assign_op() {
+            let name = if self.prev_token.is(Symbol) {
+                self.prev_token.content.clone()
+            } else {
+                "a".into()
+            };
+            let assign = format!("{op}=");
+            self.cursor += assign.len();
+            let token = self.emit_singleline_token(Illegal, &assign);
+            return Some(Err(LexError::augmented_assign_error(
+                line!() as usize,
+                token.loc(),
+                op,
+                &name,
+            )));
         }
         // the token starts here; string lexers read this back to recover the
         // source text their `content` has already decoded away

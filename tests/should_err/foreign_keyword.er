@@ -1,0 +1,37 @@
+# What a newcomer writes out of habit, and the hint that says what Erg has for it.
+# What the hints suggest is run by tests/should_ok/foreign_keyword.er.
+
+def f(x): # ERR: one error, not one each for `def`, `f` and `x`
+    return x
+
+class C: # ERR
+    pass
+
+y = lambda x: x # ERR
+
+print! 'abc' # ERR: a raw identifier, not a string
+
+p!() = None
+p() # ERR: `p!`
+
+l = [1, 2, 3]
+print! l.len() # ERR: a function
+print! l.length # ERR: called `len` here
+print! l[3] # ERR
+
+x = 1
+x = 2 # ERR
+
+k = if True, 1, do 2 # ERR: a branch is a block
+
+D = Class {x = Int}
+d = D.new {x = 1}
+print! d.x # ERR: private
+
+g z = z.foo # ERR: nothing is known of `z`
+
+add(a: Int, b: Int) = a + b
+print! add(1) # ERR
+print! add(1, 2, 3) # ERR
+print! add(1, "a") # ERR
+print! y, k, g

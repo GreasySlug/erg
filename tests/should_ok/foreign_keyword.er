@@ -1,0 +1,94 @@
+# What the hints say to write instead: those of `foreign_keyword_hint`
+# (erg_compiler/error/lower.rs) and the other "write this" hints.
+# A hint that does not compile is worse than no hint, so each one is run here.
+
+# `def`, `fn`, `function`
+f x = x + 1
+p! x =
+    print! x
+assert f(1) == 2
+p! 1
+
+# `lambda`
+g = x -> x + 1
+assert g(1) == 2
+
+# `class`
+C = Class {x = Int}
+c = C.new {x = 1}
+print! c
+
+# `while`, `break`
+i = !0
+while! do! i < 3, do!:
+    i.inc!()
+assert i == 3
+
+# `for`
+for! [1, 2], x =>
+    print! x
+
+# `else`, `elif`
+r = if True, do 1, do 2
+assert r == 1
+
+# `switch`, `case`
+m = match r:
+    1 -> "one"
+    _ -> "other"
+assert m == "one"
+
+# `pass`
+nothing() = None
+assert nothing() == None
+
+# `let`, `var`; `+=`; an assignment to a variable that is already defined
+a = !1
+a.update! n -> n + 1
+assert a == 2
+
+# `try`, `raise`
+checked x: Int =
+    if x < 0, do: panic "negative"
+    x
+assert checked(1) == 1
+
+# `from`
+{pi;} = pyimport "math"
+print! pi
+
+# a branch that is not a block
+k = if True:
+    do: "t"
+    do: "f"
+assert k == "t"
+if! True, do!:
+    print! k
+
+# an assignment to an attribute
+D! = Class {.x = Int!}
+d = D!.new {.x = !1}
+d.x.update! _ -> 2
+assert d.x == 2
+
+# an assignment to an element
+xs = ![1, 2]
+xs.update_nth! 0, _ -> 5
+assert xs[0] == 5
+
+# a function that is a method elsewhere
+assert len([1, 2]) == 2
+
+# a private attribute, from inside its class
+E_ = Class {x = Int}
+E_.
+    get self = self::x
+assert E_.new({x = 1}).get() == 1
+
+# a mutable object that was moved
+v = ![1]
+w = v.copy()
+v.push! 2
+w.push! 3
+assert v == [1, 2]
+assert w == [1, 3]

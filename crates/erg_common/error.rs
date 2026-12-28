@@ -723,6 +723,11 @@ impl SubMessage {
         self.msg.as_ref()
     }
 
+    /// Adds a line under the pointer, after the ones given at construction.
+    pub fn push_msg<S: Into<String>>(&mut self, msg: S) {
+        self.msg.push(msg.into());
+    }
+
     // Line breaks are not included except for line breaks that signify the end of a sentence.
     // In other words, do not include blank lines for formatting purposes.
     fn format_code_and_pointer<E: ErrorDisplay + ?Sized>(
@@ -932,6 +937,15 @@ impl ErrorCore {
             }
         }
         None
+    }
+
+    /// Adds a line under the pointer of the first sub-message: a fact about the place
+    /// the error points at (the signature of the callee, where a name was defined).
+    /// Advice on what to write instead is a hint, not a note.
+    pub fn push_note<S: Into<String>>(&mut self, note: S) {
+        if let Some(sub) = self.sub_messages.first_mut() {
+            sub.push_msg(note);
+        }
     }
 
     pub fn hints(&self) -> Vec<&str> {

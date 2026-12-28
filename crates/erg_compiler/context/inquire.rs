@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use erg_common::Str;
 use erg_common::consts::{DEBUG_MODE, ERG_MODE, PYTHON_MODE};
-use erg_common::error::{ErrorCore, Location, SubMessage};
+use erg_common::error::{ErrorCore, Location, SubMessage, did_you_mean};
 use erg_common::io::Input;
 use erg_common::pathutil::NormalizedPathBuf;
 use erg_common::set::Set;
@@ -53,6 +53,33 @@ pub enum SubstituteResult {
     Ok,
     __Call__(Type),
     Coerced(Type),
+}
+
+/// How a callee is named in an error: `f`, `C.new`, `xs.push!`. Not `{callee}`, which is
+/// the HIR with the type of every node in it.
+///
+/// `callee` already ends in `attr_name` when the call is not a method call (`C.new`: the
+/// receiver is the class, `new` takes no `self`), and is the receiver alone when it is.
+pub(crate) fn callee_name(callee: &hir::Expr, attr_name: &Option<Identifier>) -> String {
+    let base = callee
+        .show_acc()
+        .unwrap_or_else(|| callee.to_string_notype());
+    match attr_name {
+        Some(attr) if !matches!(callee, hir::Expr::Accessor(hir::Accessor::Attr(a)) if a.ident.inspect() == attr.inspect()) =>
+        {
+            format!("{base}.{}", readable_name(attr.inspect()))
+        }
+        _ => base,
+    }
+}
+
+/// How a parameter is named in an error: `f::x`, or the callee alone if the parameter
+/// has no name.
+fn param_name(callee: String, param: Option<&str>) -> String {
+    match param {
+        Some(param) => format!("{callee}::{}", readable_name(param)),
+        None => callee,
+    }
 }
 
 impl Context {
@@ -1612,14 +1639,39 @@ impl Context {
         }
     }
 
+    /// `xs.len()`: what is a method in Python and elsewhere is a function here.
+    /// `length` and `size` are what `len` is called in other languages.
+    fn get_function_not_method_hint(&self, attr: &str) -> Option<String> {
+        if self.cfg.fast_error_report {
+            return None;
+        }
+        let name = match attr {
+            "length" | "size" => "len",
+            other => other,
+        };
+        let (_, vi) = self.get_builtins()?.get_var_kv(name)?;
+        if !vi.t.is_callable() {
+            return None;
+        }
+        Some(switch_lang!(
+            "japanese" => format!("`{name}`はメソッドではなく関数です。`{name}(...)`と書きます"),
+            "simplified_chinese" => format!("`{name}`是函数而不是方法，请写作`{name}(...)`"),
+            "traditional_chinese" => format!("`{name}`是函式而不是方法，請寫作`{name}(...)`"),
+            "english" => format!("`{name}` is a function, not a method: write `{name}(...)`"),
+        ))
+    }
+
     pub(crate) fn get_no_attr_hint(&self, self_t: &Type, attr: &str) -> Option<String> {
-        self.get_similar_attr(self_t, attr).map(|n| {
-            switch_lang!(
-                "japanese" => format!("似た名前の属性があります: {n}"),
-                "simplified_chinese" => format!("具有相同名称的属性: {n}"),
-                "traditional_chinese" => format!("具有相同名稱的屬性: {n}"),
-                "english" => format!("has a similar name attribute: {n}"),
-            )
+        self.get_similar_attr(self_t, attr).map(did_you_mean).or_else(|| {
+            self.get_function_not_method_hint(attr)
+        }).or_else(|| {
+            // `f x = x.foo`: nothing is known about `x`, so nothing can be looked up in it
+            self_t.is_unbound_var().then(|| switch_lang!(
+                "japanese" => "この式の型はまだ決まっていないため、属性を調べられません。型を明示してください（引数なら`x: T`）",
+                "simplified_chinese" => "这个表达式的类型尚未确定，无法查找属性。请标注类型（参数写作`x: T`）",
+                "traditional_chinese" => "這個表達式的型別尚未確定，無法查找屬性。請標註型別（參數寫作`x: T`）",
+                "english" => "the type of this expression is not known yet, so it has no attributes to look up: state its type (`x: T` for a parameter)",
+            ).to_string())
         }).or_else(|| {
             let unions = self_t.union_types()?;
             let mismatches = unions.iter().filter(|t| {
@@ -2495,14 +2547,12 @@ impl Context {
         other: &Type,
         hint: Option<String>,
     ) -> TyCheckErrors {
-        let (loc, name) = if let Some(attr_name) = attr_name {
-            (
-                Location::concat(obj, attr_name),
-                (obj.to_string() + &attr_name.to_string()),
-            )
+        let loc = if let Some(attr_name) = attr_name {
+            Location::concat(obj, attr_name)
         } else {
-            (obj.loc(), obj.to_string())
+            obj.loc()
         };
+        let name = callee_name(obj, attr_name);
         let other = self.readable_type(other.clone());
         TyCheckErrors::from(TyCheckError::type_mismatch_error(
             self.cfg.input.clone(),
@@ -2733,6 +2783,7 @@ impl Context {
         {
             return Err(self.gen_too_many_args_error(
                 &callee,
+                attr_name,
                 subr,
                 is_method_call,
                 pos_args,
@@ -2870,7 +2921,12 @@ impl Context {
                 .filter(|(_, pt)| pt.name().is_none_or(|name| !passed_params.contains(name)))
                 .map(|(i, pt)| {
                     let n = if is_method_call { i } else { i + 1 };
-                    let nth = format!("({} param)", ordinal_num(n));
+                    let nth = switch_lang!(
+                        "japanese" => format!("({n}番目の引数)"),
+                        "simplified_chinese" => format!("(第{n}个参数)"),
+                        "traditional_chinese" => format!("(第{n}個參數)"),
+                        "english" => format!("({} param)", ordinal_num(n)),
+                    );
                     pt.name()
                         .map_or(nth.clone(), |name| format!("{name} {nth}"))
                         .into()
@@ -2917,26 +2973,30 @@ impl Context {
                 errs.push(err);
             }
             if missing_params.is_empty() && (var_args.is_some() || kw_var_args.is_some()) {
-                return Err(TyCheckErrors::from(TyCheckError::too_many_args_error(
+                let name = callee_name(&callee, attr_name);
+                let err = TyCheckError::too_many_args_error(
                     self.cfg.input.clone(),
                     line!() as usize,
                     callee.loc(),
-                    &callee.to_string(),
+                    &name,
                     self.caused_by(),
                     params_len,
                     pos_args.len(),
                     kw_args.len(),
-                )));
+                );
+                return Err(TyCheckErrors::from(self.with_signature(err, &name, subr)));
             }
             if !missing_params.is_empty() && var_args.is_none() && kw_var_args.is_none() {
-                return Err(TyCheckErrors::from(TyCheckError::args_missing_error(
+                let name = callee_name(&callee, attr_name);
+                let err = TyCheckError::args_missing_error(
                     self.cfg.input.clone(),
                     line!() as usize,
                     callee.loc(),
-                    &callee.to_string(),
+                    &name,
                     self.caused_by(),
                     missing_params,
-                )));
+                );
+                return Err(TyCheckErrors::from(self.with_signature(err, &name, subr)));
             }
         }
         if errs.is_empty() {
@@ -3064,9 +3124,19 @@ impl Context {
         Err(self.not_callable_error(obj, attr_name, instance, hint))
     }
 
+    /// Puts the signature of the callee under the pointer of an error about the number
+    /// of arguments: what it takes is the first thing to look up.
+    fn with_signature(&self, mut err: TyCheckError, name: &str, subr: &SubrType) -> TyCheckError {
+        let sig = self.readable_type(Type::Subr(subr.clone())).into_readable();
+        err.core
+            .push_note(format!("{name}: {}", crate::error::type_name(&sig)));
+        err
+    }
+
     fn gen_too_many_args_error(
         &self,
         callee: &hir::Expr,
+        attr_name: &Option<Identifier>,
         subr_ty: &SubrType,
         is_method: bool,
         pos_args: &[hir::PosArg],
@@ -3104,16 +3174,18 @@ impl Context {
             } else {
                 subr_ty.non_default_params.len() + subr_ty.default_params.len()
             };
-            TyCheckErrors::from(TyCheckError::too_many_args_error(
+            let name = callee_name(callee, attr_name);
+            let err = TyCheckError::too_many_args_error(
                 self.cfg.input.clone(),
                 line!() as usize,
                 callee.loc(),
-                &callee.to_string(),
+                &name,
                 self.caused_by(),
                 params_len,
                 pos_args.len(),
                 kw_args.len(),
-            ))
+            );
+            TyCheckErrors::from(self.with_signature(err, &name, subr_ty))
         } else {
             let unknown_arg_errors = unknown_args.into_iter().map(|arg| {
                 let similar =
@@ -3122,7 +3194,7 @@ impl Context {
                     self.cfg.input.clone(),
                     line!() as usize,
                     arg.loc(),
-                    &callee.to_string(),
+                    &callee_name(callee, attr_name),
                     self.caused_by(),
                     arg.keyword.inspect(),
                     similar,
@@ -3133,7 +3205,7 @@ impl Context {
                     self.cfg.input.clone(),
                     line!() as usize,
                     arg.loc(),
-                    &callee.to_string(),
+                    &callee_name(callee, attr_name),
                     self.caused_by(),
                     arg.keyword.inspect(),
                 )
@@ -3159,7 +3231,7 @@ impl Context {
                     self.cfg.input.clone(),
                     line!() as usize,
                     callee.loc(),
-                    &callee.to_string(),
+                    &callee_name(callee, attr_name),
                     self.caused_by(),
                     name,
                 )));
@@ -3172,12 +3244,8 @@ impl Context {
         self.sub_unify_with_coercion(arg_t, param_t, arg, param.name())
             .map_err(|errs| {
                 log!(err "semi-unification failed with {callee}\n{arg_t} !<: {param_t}");
-                let name = if let Some(attr) = attr_name {
-                    format!("{callee}{attr}")
-                } else {
-                    callee.show_acc().unwrap_or_default()
-                };
-                let name = name + "::" + param.name().map(|s| readable_name(&s[..])).unwrap_or("");
+                let name = callee_name(callee, attr_name);
+                let name = param_name(name, param.name().map(|s| &s[..]));
                 let mut hint = self.get_call_type_mismatch_hint(
                     callee.ref_t(),
                     attr_name.as_ref().map(|i| &i.inspect()[..]),
@@ -3223,12 +3291,8 @@ impl Context {
         self.sub_unify_with_coercion(arg_t, param_t, arg, param.name())
             .map_err(|errs| {
                 log!(err "semi-unification failed with {callee}\n{arg_t} !<: {param_t}");
-                let name = if let Some(attr) = attr_name {
-                    format!("{callee}{attr}")
-                } else {
-                    callee.show_acc().unwrap_or_default()
-                };
-                let name = name + "::" + param.name().map(|s| readable_name(&s[..])).unwrap_or("");
+                let name = callee_name(callee, attr_name);
+                let name = param_name(name, param.name().map(|s| &s[..]));
                 let hint = self.get_simple_type_mismatch_hint(param_t, arg_t);
                 TyCheckErrors::new(
                     errs.into_iter()
@@ -3267,7 +3331,7 @@ impl Context {
                 self.cfg.input.clone(),
                 line!() as usize,
                 callee.loc(),
-                &callee.to_string(),
+                &callee_name(callee, attr_name),
                 self.caused_by(),
                 arg.keyword.inspect(),
             )));
@@ -3283,12 +3347,8 @@ impl Context {
             self.sub_unify_with_coercion(arg_t, param_t, arg, Some(kw_name))
                 .map_err(|errs| {
                     log!(err "semi-unification failed with {callee}\n{arg_t} !<: {}", pt.typ());
-                    let name = if let Some(attr) = attr_name {
-                        format!("{callee}{attr}")
-                    } else {
-                        callee.show_acc().unwrap_or_default()
-                    };
-                    let name = name + "::" + readable_name(kw_name);
+                    let name = callee_name(callee, attr_name);
+                    let name = param_name(name, Some(kw_name));
                     let hint = self.get_simple_type_mismatch_hint(param_t, arg_t);
                     let param_t = self.readable_type(param_t.clone());
                     let arg_t = self.readable_type(arg_t.clone());
@@ -3320,7 +3380,7 @@ impl Context {
                 self.cfg.input.clone(),
                 line!() as usize,
                 arg.keyword.loc(),
-                &callee.to_string(),
+                &callee_name(callee, attr_name),
                 self.caused_by(),
                 kw_name,
                 similar,
@@ -3586,10 +3646,27 @@ impl Context {
         if self.cfg.fast_error_report {
             return None;
         }
+        if let Some((_, found)) = self.get_bang_variant(name) {
+            return Some(found);
+        }
         levenshtein::get_similar_name(
             self.dir().into_iter().map(|(vn, _)| &vn.inspect()[..]),
             name,
         )
+    }
+
+    /// `p` for `p!` and the reverse. The edit distance allowed for a name grows with
+    /// its length and is zero for a short one, so `p()` for a procedure `p!` would
+    /// get no suggestion, and the `!` is the first thing a newcomer leaves out.
+    fn get_bang_variant(&self, name: &str) -> Option<(&VarInfo, &str)> {
+        let variant = match name.strip_suffix('!') {
+            Some(base) => base.to_string(),
+            None => format!("{name}!"),
+        };
+        self.dir()
+            .into_iter()
+            .find(|(vn, _)| vn.inspect()[..] == variant)
+            .map(|(vn, vi)| (vi, &vn.inspect()[..]))
     }
 
     pub(crate) fn exists_name(&self, name: &str) -> bool {
@@ -3599,6 +3676,9 @@ impl Context {
     pub(crate) fn get_similar_name_and_info(&self, name: &str) -> Option<(&VarInfo, &str)> {
         if self.cfg.fast_error_report {
             return None;
+        }
+        if let Some(found) = self.get_bang_variant(name) {
+            return Some(found);
         }
         levenshtein::get_similar_name_and_some(
             self.dir()
@@ -3645,22 +3725,6 @@ impl Context {
             }
         }
         false
-    }
-
-    pub(crate) fn get_similar_attr_and_info<'a>(
-        &'a self,
-        self_t: &'a Type,
-        name: &str,
-    ) -> Option<(&'a VarInfo, &'a str)> {
-        if self.cfg.fast_error_report {
-            return None;
-        }
-        for ctx in self.get_nominal_super_type_ctxs(self_t)? {
-            if let Some((vi, name)) = ctx.get_similar_name_and_info(name) {
-                return Some((vi, name));
-            }
-        }
-        None
     }
 
     // Returns what kind of variance the type has for each parameter Type.

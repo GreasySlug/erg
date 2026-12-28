@@ -1,0 +1,2 @@
+print! "abc # ERR: the string, not an interpolation, is what is open
+print! 1

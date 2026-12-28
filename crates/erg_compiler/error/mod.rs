@@ -19,7 +19,8 @@ pub use crate::error::eval::*;
 pub use crate::error::lower::*;
 pub use crate::error::tycheck::*;
 use crate::hir::Expr;
-use crate::ty::HasType;
+use crate::ty::value::ValueObj;
+use crate::ty::{HasType, Predicate, TyParam, Type};
 
 pub(crate) fn concat_result(l: CompileResult<()>, r: CompileResult<()>) -> CompileResult<()> {
     match (l, r) {
@@ -176,6 +177,72 @@ pub fn readable_name(name: &str) -> &str {
         "__rshift__" => "`>>`",
         other => other,
     }
+}
+
+/// A literal has the type that holds it and nothing else: `"a"` is a `{"a"}`. Returns
+/// the class and the value of such a type (`Str` and `"a"`).
+///
+/// That type is what makes `[1, 2][5]` a compile error, but in a message it reads as
+/// something exotic to anyone who has not met refinement types, where the plain fact
+/// is "this is a `Str`".
+pub fn literal_type(t: &Type) -> Option<(&Type, &ValueObj)> {
+    let Type::Refinement(refine) = t else {
+        return None;
+    };
+    match refine.pred.as_ref() {
+        Predicate::Equal {
+            rhs: TyParam::Value(value),
+            ..
+        } if !matches!(value, ValueObj::Type(_)) => Some((refine.t.as_ref(), value)),
+        _ => None,
+    }
+}
+
+/// A type as it is written in the file being compiled: a class defined there is
+/// `<module>::C` in full, and `C` to the reader.
+pub fn type_name(t: &Type) -> String {
+    t.to_string().replace("<module>::", "")
+}
+
+/// The number of elements of a list or a tuple, if its type says: `[1, 2, 3]` (a
+/// literal), `[Int; 3]`, `(Int, Str)`.
+pub fn known_len(t: &Type) -> Option<usize> {
+    if let Some((_, value)) = literal_type(t) {
+        return match value {
+            ValueObj::List(elems) | ValueObj::Tuple(elems) => Some(elems.len()),
+            _ => None,
+        };
+    }
+    let Type::Poly { name, params } = t else {
+        return None;
+    };
+    match (&name[..], &params[..]) {
+        ("List" | "List!", [_, TyParam::Value(ValueObj::Nat(len))]) => Some(*len as usize),
+        ("Tuple", [TyParam::List(elems)]) => Some(elems.len()),
+        _ => None,
+    }
+}
+
+/// How the type an expression turned out to have is shown: `Str (the value "a")` for a
+/// literal (see `literal_type`), the type itself otherwise.
+pub fn describe_found_type(t: &Type) -> String {
+    match literal_type(t) {
+        // `None` is all a `NoneType` can be
+        Some((class, ValueObj::None)) => class.to_string(),
+        Some((class, value)) => switch_lang!(
+            "japanese" => format!("{class} (値は{value})"),
+            "simplified_chinese" => format!("{class} (值为{value})"),
+            "traditional_chinese" => format!("{class} (值為{value})"),
+            "english" => format!("{class} (the value {value})"),
+        ),
+        None => type_name(t),
+    }
+}
+
+/// The type whose attributes are looked up for an object of type `t`: for a literal,
+/// its class.
+pub fn attribute_owner(t: &Type) -> &Type {
+    literal_type(t).map_or(t, |(class, _)| class)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -396,9 +463,21 @@ pub type EffectErrors = TyCheckErrors;
 
 impl EffectError {
     pub fn has_effect(input: Input, errno: usize, expr: &Expr, caused_by: String) -> Self {
+        // `<module>::f` => `f`; a block has no name of its own (`<lambda>`)
+        let name = match caused_by.rsplit("::").next() {
+            Some(name) if !name.is_empty() && !name.starts_with('<') => name,
+            _ => "f",
+        };
+        let name = name.trim_start_matches('.');
+        let hint = switch_lang!(
+            "japanese" => format!("関数は副作用を起こせません。意図したものなら、名前に`!`を付けてプロシージャにしてください（`{name}! x = ...`）。ブロックでは`do`と`->`の代わりに`do!`と`=>`を使います"),
+            "simplified_chinese" => format!("函数不能产生副作用。如果确实需要，请在名称后加`!`把它定义为过程（`{name}! x = ...`）；在代码块中用`do!`和`=>`代替`do`和`->`"),
+            "traditional_chinese" => format!("函式不能產生副作用。如果確實需要，請在名稱後加`!`把它定義為過程（`{name}! x = ...`）；在程式碼區塊中用`do!`和`=>`代替`do`和`->`"),
+            "english" => format!("a function may not cause side effects. If they are intended, make it a procedure by adding `!` to its name (`{name}! x = ...`); in a block, use `do!` and `=>` in place of `do` and `->`"),
+        );
         Self::new(
             ErrorCore::new(
-                vec![SubMessage::only_loc(expr.loc())],
+                vec![SubMessage::ambiguous_new(expr.loc(), vec![], Some(hint))],
                 switch_lang!(
                     "japanese" => "この式には副作用があります",
                     "simplified_chinese" => "此表达式会产生副作用",
@@ -713,10 +792,16 @@ impl OwnershipError {
         moved_loc: Location,
         caused_by: String,
     ) -> Self {
+        let hint = switch_lang!(
+            "japanese" => format!("可変オブジェクトの所有者は1つだけです。別の変数に代入したり引数として渡したりすると所有権が移り、元の名前は使えなくなります。移動先を使うか、コピーを渡してください（リスト・集合・辞書なら`{name}.copy()`）"),
+            "simplified_chinese" => format!("可变对象只有一个所有者: 赋给另一个变量或作为参数传入都会转移所有权，原来的名称不能再使用。请使用新的所有者，或传入副本（列表、集合、字典可用`{name}.copy()`）"),
+            "traditional_chinese" => format!("可變物件只有一個擁有者: 賦給另一個變數或作為引數傳入都會轉移所有權，原來的名稱不能再使用。請使用新的擁有者，或傳入副本（串列、集合、字典可用`{name}.copy()`）"),
+            "english" => format!("a mutable object has one owner: assigning it to another variable or passing it as an argument hands it over, and the old name can no longer be used. Use the new owner, or give away a copy (`{name}.copy()` for a list, a set or a dict)"),
+        );
         let found = StyledString::new(name, Some(ERR), Some(ATTR));
         Self::new(
             ErrorCore::new(
-                vec![SubMessage::only_loc(name_loc)],
+                vec![SubMessage::ambiguous_new(name_loc, vec![], Some(hint))],
                 switch_lang!(
                     "japanese" => format!(
                         "{found}は{}行目ですでに移動されています",

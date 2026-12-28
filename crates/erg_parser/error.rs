@@ -196,6 +196,90 @@ impl LexError {
         Self::syntax_error(errno, loc, msg, Some(hint))
     }
 
+    /// `a += 1`: `op` is the operator before the `=`, `name` the name on the left.
+    pub fn augmented_assign_error(errno: usize, loc: Location, op: &str, name: &str) -> Self {
+        let hint = switch_lang!(
+            "japanese" => format!("変数に再代入することはできません。オブジェクトを可変にして（`{name} = !0`）、`{name}.update! n -> n {op} 1`のようにその場で更新します"),
+            "simplified_chinese" => format!("变量不能重新赋值。请把对象设为可变（`{name} = !0`），然后原地更新: `{name}.update! n -> n {op} 1`"),
+            "traditional_chinese" => format!("變數不能重新賦值。請把物件設為可變（`{name} = !0`），然後原地更新: `{name}.update! n -> n {op} 1`"),
+            "english" => format!("a variable is never assigned twice. Make the object mutable (`{name} = !0`) and update it in place: `{name}.update! n -> n {op} 1`"),
+        );
+        Self::syntax_error(
+            errno,
+            loc,
+            switch_lang!(
+                "japanese" => format!("Ergに`{op}=`はありません"),
+                "simplified_chinese" => format!("Erg没有`{op}=`"),
+                "traditional_chinese" => format!("Erg沒有`{op}=`"),
+                "english" => format!("Erg has no `{op}=`"),
+            ),
+            Some(hint),
+        )
+    }
+
+    /// `c.x = 2`: `=` with an attribute on its left.
+    pub fn attr_assign_error(errno: usize, loc: Location, attr: &str) -> Self {
+        let hint = switch_lang!(
+            "japanese" => format!("`=`は変数を定義するもので、オブジェクトを書き換えるものではありません。名前が`!`で終わるクラスで属性を可変型にし（`C! = Class {{.{attr} = Int!}}`）、`obj.{attr}.update! _ -> ...`のようにその場で更新します"),
+            "simplified_chinese" => format!("`=`用于定义变量，不会修改对象。请在名称以`!`结尾的类中把属性声明为可变类型（`C! = Class {{.{attr} = Int!}}`），然后原地更新: `obj.{attr}.update! _ -> ...`"),
+            "traditional_chinese" => format!("`=`用於定義變數，不會修改物件。請在名稱以`!`結尾的類別中把屬性宣告為可變型別（`C! = Class {{.{attr} = Int!}}`），然後原地更新: `obj.{attr}.update! _ -> ...`"),
+            "english" => format!("`=` defines a variable; it does not change an object. Give the attribute a mutable type, in a class whose name ends in `!` (`C! = Class {{.{attr} = Int!}}`), and update it in place: `obj.{attr}.update! _ -> ...`"),
+        );
+        Self::syntax_error(
+            errno,
+            loc,
+            switch_lang!(
+                "japanese" => "属性に代入することはできません",
+                "simplified_chinese" => "不能给属性赋值",
+                "traditional_chinese" => "不能給屬性賦值",
+                "english" => "cannot assign to an attribute",
+            ),
+            Some(hint),
+        )
+    }
+
+    /// `xs[0] = 2`: `=` with an element on its left.
+    pub fn subscr_assign_error(errno: usize, loc: Location) -> Self {
+        let hint = switch_lang!(
+            "japanese" => "`=`は変数を定義するもので、オブジェクトを書き換えるものではありません。可変なリスト（`xs = ![1, 2]`）なら、`xs.update_nth! 0, _ -> ...`で要素をその場で更新できます",
+            "simplified_chinese" => "`=`用于定义变量，不会修改对象。对于可变列表（`xs = ![1, 2]`），可以用`xs.update_nth! 0, _ -> ...`原地更新元素",
+            "traditional_chinese" => "`=`用於定義變數，不會修改物件。對於可變串列（`xs = ![1, 2]`），可以用`xs.update_nth! 0, _ -> ...`原地更新元素",
+            "english" => "`=` defines a variable; it does not change an object. In a mutable list (`xs = ![1, 2]`), update an element in place: `xs.update_nth! 0, _ -> ...`",
+        );
+        Self::syntax_error(
+            errno,
+            loc,
+            switch_lang!(
+                "japanese" => "要素に代入することはできません",
+                "simplified_chinese" => "不能给元素赋值",
+                "traditional_chinese" => "不能給元素賦值",
+                "english" => "cannot assign to an element",
+            ),
+            Some(hint.to_string()),
+        )
+    }
+
+    /// A line indented more than the one before it, with no block to belong to.
+    pub fn unexpected_indent_error(errno: usize, loc: Location) -> Self {
+        let hint = switch_lang!(
+            "japanese" => "字下げするのはブロックの中の行だけです。ブロックは`=`, `->`, `=>`, `:`で終わる行の次の行から始まります",
+            "simplified_chinese" => "只有属于代码块的行才缩进。代码块从以`=`、`->`、`=>`或`:`结尾的行的下一行开始",
+            "traditional_chinese" => "只有屬於程式碼區塊的行才縮排。區塊從以`=`、`->`、`=>`或`:`結尾的行的下一行開始",
+            "english" => "a line is indented only when it belongs to a block, and a block starts after a line that ends in `=`, `->`, `=>` or `:`",
+        );
+        Self::syntax_error(
+            errno,
+            loc,
+            switch_lang!(
+                "japanese" => "予期しないインデントです",
+                "simplified_chinese" => "意外的缩进",
+                "traditional_chinese" => "意外的縮排",
+                "english" => "unexpected indent",
+            ),
+            Some(hint.to_string()),
+        )
+    }
+
     pub fn expect_next_line_error(errno: usize, loc: Location, caused: &str) -> Self {
         Self::new(ErrorCore::new(
             vec![SubMessage::ambiguous_new(

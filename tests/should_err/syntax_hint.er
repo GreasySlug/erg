@@ -1,0 +1,8 @@
+c = !1
+c.x = 2 # ERR
+xs = ![1, 2]
+xs[0] = 5 # ERR
+y = 1
+    z = 2 # ERR: the whole indented block is one error
+    w = 3
+print! c, xs, y

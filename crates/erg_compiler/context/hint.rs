@@ -91,6 +91,22 @@ impl Context {
         };
         let mut hint = StyledStrings::default();
         match (&expected, &found) {
+            // `if cond, 1, 2`, or `if cond:` with the branch itself on the next lines
+            (Type::Subr(expt), found)
+                if expt.non_default_params.is_empty()
+                    && expt.var_params.is_none()
+                    && expt.default_params.is_empty()
+                    && !found.is_callable()
+                    && !found.is_unbound_var() =>
+            {
+                let do_ = if expt.kind.is_proc() { "do!" } else { "do" };
+                return Some(switch_lang!(
+                    "japanese" => format!("この引数はブロックで、引数を取らない関数として渡します（必要になるまで評価されません）。`{do_} 1`のように書いてください。複数行なら`{do_}:`と書き、次の行から字下げして続けます"),
+                    "simplified_chinese" => format!("这个参数是一个代码块，以无参函数的形式传入（需要时才求值）。请写作`{do_} 1`；多行时写`{do_}:`，并从下一行开始缩进"),
+                    "traditional_chinese" => format!("這個引數是一個程式碼區塊，以無參數函式的形式傳入（需要時才求值）。請寫作`{do_} 1`；多行時寫`{do_}:`，並從下一行開始縮排"),
+                    "english" => format!("this argument is a block, passed as a function that takes no argument (it is evaluated only when needed): write `{do_} 1`, or `{do_}:` with the block indented on the next lines"),
+                ));
+            }
             (Type::Subr(expt), Type::Subr(fnd)) => {
                 if let Some(hint) = self.get_subr_type_mismatch_hint(expt, fnd) {
                     return Some(hint);

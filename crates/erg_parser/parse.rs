@@ -773,6 +773,23 @@ impl Parser {
     #[track_caller]
     fn skip_and_throw_syntax_err<T>(&mut self) -> ParseResult<T> {
         let loc = self.peek().map(|t| t.loc()).unwrap_or_default();
+        if self.peek().is_some_and(|t| t.is(Indent)) {
+            // the lines indented that far are one mistake, not one each: drop them all
+            let mut depth = 0;
+            while let Some(t) = self.peek() {
+                match t.kind {
+                    Indent => depth += 1,
+                    Dedent => depth -= 1,
+                    EOF => break,
+                    _ => {}
+                }
+                self.skip();
+                if depth == 0 {
+                    break;
+                }
+            }
+            return self.fail(ParseError::unexpected_indent_error(Self::errno(), loc));
+        }
         self.next_expr();
         self.fail(ParseError::simple_syntax_error(Self::errno(), loc))
     }

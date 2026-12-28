@@ -346,35 +346,28 @@ impl Deserializer {
         v: &mut Vec<u8>,
         python_ver: PythonVersion,
     ) -> DeserializeResult<(Vec<Str>, Vec<Str>, Vec<Str>)> {
-        if python_ver.minor >= Some(11) {
-            let names =
-                self.deserialize_str_vec(v, python_ver, Some("varnames, freevars, cellvars"))?;
-            let kinds = self.deserialize_bytes(v)?;
-            assert_eq!(names.len(), kinds.len());
-            // partition
-            let mut varnames = vec![];
-            let mut freevars = vec![];
-            let mut cellvars = vec![];
-            for (name, kind) in names.into_iter().zip(kinds) {
-                // the kinds are flags: a local some closure reads is a local and a cell
-                if kind & FastKind::Free as u8 != 0 {
-                    freevars.push(name);
-                    continue;
-                }
-                if kind & FastKind::Cell as u8 != 0 {
-                    cellvars.push(name.clone());
-                }
-                if kind & FastKind::Local as u8 != 0 {
-                    varnames.push(name);
-                }
+        let names =
+            self.deserialize_str_vec(v, python_ver, Some("varnames, freevars, cellvars"))?;
+        let kinds = self.deserialize_bytes(v)?;
+        assert_eq!(names.len(), kinds.len());
+        // partition
+        let mut varnames = vec![];
+        let mut freevars = vec![];
+        let mut cellvars = vec![];
+        for (name, kind) in names.into_iter().zip(kinds) {
+            // the kinds are flags: a local some closure reads is a local and a cell
+            if kind & FastKind::Free as u8 != 0 {
+                freevars.push(name);
+                continue;
             }
-            Ok((varnames, freevars, cellvars))
-        } else {
-            let varnames = self.deserialize_str_vec(v, python_ver, Some("varnames"))?;
-            let freevars = self.deserialize_str_vec(v, python_ver, Some("freevars"))?;
-            let cellvars = self.deserialize_str_vec(v, python_ver, Some("cellvars"))?;
-            Ok((varnames, freevars, cellvars))
+            if kind & FastKind::Cell as u8 != 0 {
+                cellvars.push(name.clone());
+            }
+            if kind & FastKind::Local as u8 != 0 {
+                varnames.push(name);
+            }
         }
+        Ok((varnames, freevars, cellvars))
     }
 
     pub fn deserialize_str(

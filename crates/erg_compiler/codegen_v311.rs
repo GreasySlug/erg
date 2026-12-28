@@ -1,13 +1,14 @@
 //! Version-specific code generation for Python 3.11+.
 //!
-//! This module contains instruction sequences that differ structurally from
-//! earlier Python versions. Simple opcode substitutions are handled by
+//! This module contains the instruction sequences 3.11 introduced and their
+//! later variations. Simple opcode substitutions are handled by
 //! [`erg_common::opcode_set::OpcodeSetVersion`] instead.
 
 use erg_common::error::ErrorDisplay;
 use erg_common::traits::{Locational, Stream};
 use erg_common::{fn_name, log};
 
+use erg_common::opcode::CommonOpcode::{BUILD_LIST, BUILD_MAP};
 use erg_common::opcode311::BinOpCode;
 use erg_parser::token::{Token, TokenKind};
 
@@ -15,7 +16,7 @@ use crate::codegen::PyCodeGenerator;
 use crate::compile::AccessKind;
 use crate::context::ControlKind;
 use crate::error::CompileError;
-use crate::hir::{Args, Expr, Identifier};
+use crate::hir::{Args, Expr, Identifier, PosArg};
 use crate::ty::TypePair;
 use crate::ty::value::ValueObj;
 
@@ -222,11 +223,46 @@ impl PyCodeGenerator {
             | TokenKind::Closed
             | TokenKind::ContainsOp => {
                 self.stack_dec();
-                if self.opcode_set.is_3_11_plus() {
-                    self.stack_dec();
-                }
+                self.stack_dec();
             }
             _ => {}
         }
+    }
+
+    /// Var args (BUILD_LIST + LIST_EXTEND + LIST_TO_TUPLE).
+    pub(crate) fn emit_var_args_311(&mut self, pos_len: usize, var_args: &PosArg) {
+        if pos_len > 0 {
+            self.write_opcode(BUILD_LIST);
+            self.write_arg(pos_len);
+        }
+        self.emit_expr(var_args.expr.clone());
+        if pos_len > 0 {
+            self.write_instr(self.opcode_set.list_extend());
+            self.write_arg(1);
+            if self.opcode_set.is_3_12_plus() {
+                // 3.12: LIST_TO_TUPLE removed; use CALL_INTRINSIC_1(ListToTuple=6)
+                self.write_instr(self.opcode_set.call_intrinsic_1());
+                self.write_arg(6);
+            } else {
+                self.write_instr(self.opcode_set.list_to_tuple());
+                self.write_arg(0);
+            }
+        }
+        self.stack_dec();
+    }
+
+    /// Keyword var args (BUILD_MAP + DICT_MERGE).
+    /// If `has_kw_dict`, a dict of the explicit keyword args is already on the stack
+    /// and `**kwargs` is merged into it.
+    pub(crate) fn emit_kw_var_args_311(&mut self, has_kw_dict: bool, kw_var: &PosArg) {
+        if !has_kw_dict {
+            self.write_opcode(BUILD_MAP);
+            self.write_arg(0);
+            self.stack_inc();
+        }
+        self.emit_expr(kw_var.expr.clone());
+        self.write_instr(self.opcode_set.dict_merge());
+        self.write_arg(1);
+        self.stack_dec();
     }
 }

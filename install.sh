@@ -87,7 +87,7 @@ fi
 echo "installed $("$INSTALL_DIR/bin/erg" --version 2>/dev/null || echo erg) to $INSTALL_DIR/bin/erg"
 
 if ! command -v python3 >/dev/null 2>&1 && ! command -v python >/dev/null 2>&1; then
-    echo "warning: no Python interpreter found. Erg compiles to Python bytecode and needs Python 3.7+." >&2
+    echo "warning: no Python interpreter found. Erg compiles to Python bytecode and needs Python 3.11+." >&2
 fi
 
 case ":$PATH:" in

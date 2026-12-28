@@ -12,12 +12,10 @@ use erg_common::python_util::{env_magic_number, env_python_version};
 const LIB_DIR: &str = "crates/erg_compiler/lib";
 
 fn main() -> std::io::Result<()> {
+    // panics if there is no interpreter of a supported version
     let Some(version) = env_python_version() else {
         panic!("Failed to get python version");
     };
-    if version.major != 3 {
-        panic!("Python 3 is required");
-    }
     println!(
         "cargo:rustc-env=PYTHON_VERSION_MINOR={}",
         version.minor.unwrap_or(11)

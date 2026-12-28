@@ -616,7 +616,7 @@ pub fn _opt_which_python() -> Result<String, String> {
 }
 
 fn which_python() -> &'static str {
-    opt_which_python().as_ref().unwrap()
+    opt_which_python().unwrap_or_else(|err| panic!("{err}"))
 }
 
 pub fn detect_magic_number(py_command: &str) -> u32 {
@@ -685,11 +685,15 @@ impl Default for PythonVersion {
 }
 
 impl PythonVersion {
-    pub const V3_07: Self = Self::new(3, Some(7), Some(0));
-    pub const V3_08: Self = Self::new(3, Some(8), Some(0));
-    pub const V3_09: Self = Self::new(3, Some(9), Some(0));
-    pub const V3_10: Self = Self::new(3, Some(10), Some(0));
     pub const V3_11: Self = Self::new(3, Some(11), Some(0));
+    pub const V3_12: Self = Self::new(3, Some(12), Some(0));
+    pub const V3_13: Self = Self::new(3, Some(13), Some(0));
+    pub const V3_14: Self = Self::new(3, Some(14), Some(0));
+    pub const V3_15: Self = Self::new(3, Some(15), Some(0));
+
+    /// The minor versions of Python 3 Erg generates code for, oldest and newest.
+    /// The range follows the versions CPython itself still maintains.
+    pub const SUPPORTED_MINORS: std::ops::RangeInclusive<u8> = 11..=15;
 
     pub const fn new(major: u8, minor: Option<u8>, micro: Option<u8>) -> Self {
         Self {
@@ -709,6 +713,19 @@ impl PythonVersion {
         self.major == major && self.minor == Some(minor)
     }
 
+    pub fn is_supported(&self) -> bool {
+        self.major == 3
+            && self
+                .minor
+                .is_some_and(|minor| Self::SUPPORTED_MINORS.contains(&minor))
+    }
+
+    /// e.g. `Python 3.11-3.15`
+    pub fn supported_range() -> String {
+        let minors = Self::SUPPORTED_MINORS;
+        format!("Python 3.{}-3.{}", minors.start(), minors.end())
+    }
+
     pub fn to_command(&self) -> String {
         match (self.minor, self.micro) {
             (None, None) => format!("python{}", self.major),
@@ -716,6 +733,16 @@ impl PythonVersion {
             (None, Some(_)) => format!("python{}", self.major),
             (Some(minor), Some(micro)) => format!("python{}.{}.{}", self.major, minor, micro),
         }
+    }
+}
+
+impl std::fmt::Display for PythonVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.major)?;
+        for part in [self.minor, self.micro].into_iter().map_while(|part| part) {
+            write!(f, ".{part}")?;
+        }
+        Ok(())
     }
 }
 

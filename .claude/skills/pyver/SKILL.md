@@ -14,11 +14,11 @@ Compile, run, or test Erg code targeting a specific Python version.
 
 | Version | Path |
 | ------- | ---- |
-| 3.10 | `~/.local/share/uv/python/cpython-3.10.19-linux-x86_64-gnu/bin/python3.10` |
 | 3.11 | `~/.local/share/uv/python/cpython-3.11.14-linux-x86_64-gnu/bin/python3.11` |
 | 3.12 | `~/.local/share/uv/python/cpython-3.12.11-linux-x86_64-gnu/bin/python3.12` |
 | 3.13 | `~/.local/share/uv/python/cpython-3.13.12-linux-x86_64-gnu/bin/python3.13` |
 | 3.14 | `~/.local/share/uv/python/cpython-3.14.0-linux-x86_64-gnu/bin/python3.14` |
+| 3.15 | `~/.local/share/uv/python/cpython-3.15.3-linux-x86_64-gnu/bin/python3.15` |
 
 Install new versions: `uv python install 3.XX`
 
@@ -96,9 +96,10 @@ ls ~/.local/share/uv/python/
 
 | Version | Directory | Status |
 | ------- | --------- | ------ |
-| 3.12 | `tests/bytecode312/` | 13 pass |
-| 3.13 | `tests/bytecode313/` | WIP (segfault — cache + stack layout) |
-| 3.14 | `tests/bytecode314/` | 13 pass |
+| 3.12 | `tests/bytecode312/` | 16 pass |
+| 3.13 | `tests/bytecode313/` | 20 pass |
+| 3.14 | `tests/bytecode314/` | 20 pass |
+| 3.15 | `tests/bytecode315/` | 22 pass |
 
 Each suite contains:
 - `*.er` — Erg test files

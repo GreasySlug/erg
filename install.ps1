@@ -56,7 +56,7 @@ $bin = Join-Path $installDir 'bin'
 Write-Host "installed to $(Join-Path $bin 'erg.exe')"
 
 if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-    Write-Warning 'no Python interpreter found. Erg compiles to Python bytecode and needs Python 3.7+.'
+    Write-Warning 'no Python interpreter found. Erg compiles to Python bytecode and needs Python 3.11+.'
 }
 
 # The user's own PATH, not the session's: a line added here would be gone at the next prompt.

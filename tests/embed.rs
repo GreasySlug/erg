@@ -1,8 +1,7 @@
 use erg::DummyVM;
 use erg_common::config::ErgConfig;
 use erg_common::error::MultiErrorDisplay;
-use erg_common::fn_name;
-use erg_common::python_util::{env_python_version, exec_py_code_with_output};
+use erg_common::python_util::exec_py_code_with_output;
 use erg_compiler::HIRBuilder;
 use erg_compiler::Transpiler;
 use erg_compiler::artifact::Buildable;
@@ -70,10 +69,6 @@ while! do! c < 7, do!:
 
 #[test]
 fn test_transpiler_embedding3() -> Result<(), ()> {
-    if env_python_version().unwrap().minor < Some(10) {
-        println!("skipped: {}", fn_name!());
-        return Ok(());
-    }
     let mut trans = Transpiler::default();
     let res = trans
         .transpile(
@@ -144,10 +139,6 @@ print!(1 isnot! 2, end:=\"\")
 
 #[test]
 fn test_transpiler_embedding4() -> Result<(), ()> {
-    if env_python_version().unwrap().minor < Some(10) {
-        println!("skipped: {}", fn_name!());
-        return Ok(());
-    }
     let mut trans = Transpiler::default();
     let res = trans
         .transpile(

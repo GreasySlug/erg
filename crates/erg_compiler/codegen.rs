@@ -522,7 +522,6 @@ pub struct PyCodeGenUnit {
     pub(crate) py_version: PythonVersion,
     pub(crate) kind: UnitKind,
     pub(crate) codeobj: CodeObj,
-    pub(crate) captured_vars: Vec<Str>,
     /// The locals whose slot holds a cell (3.11+): a local some nested function
     /// closes over is made a cell where it is bound, and is read and written
     /// through the cell from then on.
@@ -569,7 +568,6 @@ impl PyCodeGenUnit {
             py_version,
             kind: UnitKind::Function,
             codeobj: CodeObj::empty(params, kwonlyargcount, filename, name, firstlineno, flags),
-            captured_vars: vec![],
             cells: vec![],
             stack_len: 0,
             prev_lineno: firstlineno,
@@ -602,9 +600,7 @@ pub struct PyCodeGenerator {
     traits_loaded: bool,
     operators_loaded: bool,
     union_loaded: bool,
-    fake_generic_loaded: bool,
     abc_loaded: bool,
-    builtins_loaded: bool,
     true_div_loaded: bool,
     err_ops_loaded: bool,
     unit_size: usize,
@@ -640,9 +636,7 @@ impl PyCodeGenerator {
             traits_loaded: false,
             operators_loaded: false,
             union_loaded: false,
-            fake_generic_loaded: false,
             abc_loaded: false,
-            builtins_loaded: false,
             true_div_loaded: false,
             err_ops_loaded: false,
             unit_size: 0,
@@ -669,9 +663,7 @@ impl PyCodeGenerator {
             traits_loaded: false,
             operators_loaded: false,
             union_loaded: false,
-            fake_generic_loaded: false,
             abc_loaded: false,
-            builtins_loaded: false,
             true_div_loaded: false,
             err_ops_loaded: false,
             unit_size: 0,
@@ -701,9 +693,7 @@ impl PyCodeGenerator {
         self.traits_loaded = false;
         self.operators_loaded = false;
         self.union_loaded = false;
-        self.fake_generic_loaded = false;
         self.abc_loaded = false;
-        self.builtins_loaded = false;
         self.true_div_loaded = false;
         self.err_ops_loaded = false;
     }
@@ -729,14 +719,6 @@ impl PyCodeGenerator {
 
     fn is_toplevel(&self) -> bool {
         self.cur_block() == self.toplevel_block()
-    }
-
-    fn captured_vars(&self) -> Vec<&str> {
-        let mut caps = vec![];
-        for unit in self.units.iter() {
-            caps.extend(unit.captured_vars.iter().map(|s| &**s));
-        }
-        caps
     }
 
     #[inline]
@@ -793,10 +775,8 @@ impl PyCodeGenerator {
         self.write_instr(self.opcode_set.compare_op());
         self.write_arg(self.opcode_set.encode_compare_arg(op as usize));
         self.stack_dec();
-        if self.opcode_set.is_3_11_plus() {
-            let cache = self.opcode_set.cache_entries_compare_op() * 2;
-            self.write_bytes(&vec![0; cache]); // CACHE
-        }
+        let cache = self.opcode_set.cache_entries_compare_op() * 2;
+        self.write_bytes(&vec![0; cache]); // CACHE
     }
 
     /// shut down the interpreter
@@ -806,46 +786,29 @@ impl PyCodeGenerator {
         self.emit_load_name_instr(Identifier::static_public("exit"));
         self.fixup_push_null_order();
         self.emit_load_const(1);
-        self.emit_call_instr(1, Name);
+        self.emit_call_instr(1);
         self.stack_dec();
     }
 
     /// swap TOS and TOS1
     #[allow(unused)]
     fn rot2(&mut self) {
-        if self.opcode_set.is_3_11_plus() {
-            self.write_instr(self.opcode_set.swap());
-            self.write_arg(2);
-        } else {
-            self.write_instr(self.opcode_set.rot_two());
-            self.write_arg(0);
-        }
+        self.write_instr(self.opcode_set.swap());
+        self.write_arg(2);
     }
 
     #[allow(unused)]
     fn dup_top(&mut self) {
-        if self.opcode_set.is_3_11_plus() {
-            self.write_instr(self.opcode_set.copy());
-            self.write_arg(1);
-        } else {
-            self.write_instr(self.opcode_set.dup_top());
-            self.write_arg(0);
-        }
+        self.write_instr(self.opcode_set.copy());
+        self.write_arg(1);
         self.stack_inc();
     }
 
     /// COPY(1) == DUP_TOP
     fn copy(&mut self, i: usize) {
         debug_power_assert!(i, >, 0);
-        if self.opcode_set.is_3_11_plus() {
-            self.write_instr(self.opcode_set.copy());
-            self.write_arg(i);
-        } else if i == 1 {
-            self.write_instr(self.opcode_set.dup_top());
-            self.write_arg(0);
-        } else {
-            todo!()
-        }
+        self.write_instr(self.opcode_set.copy());
+        self.write_arg(i);
         self.stack_inc();
     }
 
@@ -857,7 +820,7 @@ impl PyCodeGenerator {
     }
 
     pub(crate) fn fill_jump(&mut self, idx: usize, jump_to: usize) {
-        let arg = jump_to / self.opcode_set.jump_unit_size();
+        let arg = jump_to / 2;
         let bytes = u16::try_from(arg).unwrap().to_be_bytes();
         *self.mut_cur_block_codeobj().code.get_mut(idx).unwrap() = bytes[0];
         *self.mut_cur_block_codeobj().code.get_mut(idx + 2).unwrap() = bytes[1];
@@ -865,7 +828,7 @@ impl PyCodeGenerator {
 
     /// returns: shift bytes
     pub(crate) fn calc_edit_jump(&mut self, idx: usize, jump_to: usize) -> usize {
-        let arg = jump_to / self.opcode_set.jump_unit_size();
+        let arg = jump_to / 2;
         if idx == 0
             || !self
                 .opcode_set
@@ -1055,15 +1018,6 @@ impl PyCodeGenerator {
     }
 
     fn local_search(&self, name: &str, acc_kind: AccessKind) -> Option<Name> {
-        if !self.opcode_set.is_3_11_plus()
-            && let Some(idx) = self
-                .cur_block_codeobj()
-                .cellvars
-                .iter()
-                .position(|v| &**v == name)
-        {
-            return Some(Name::deref(idx));
-        }
         match acc_kind {
             AccessKind::Name => {
                 if let Some(idx) = self
@@ -1074,19 +1028,14 @@ impl PyCodeGenerator {
                 {
                     // in 3.11+ deref args index into the unified varnames (localsplus);
                     // before, into cellvars then freevars
-                    let idx = if self.opcode_set.is_3_11_plus() {
-                        self.cur_block_codeobj()
-                            .varnames
-                            .iter()
-                            .position(|v| &**v == name)
-                            .unwrap_or(idx)
-                    } else {
-                        self.cur_block_codeobj().cellvars.len() + idx
-                    };
+                    let idx = self
+                        .cur_block_codeobj()
+                        .varnames
+                        .iter()
+                        .position(|v| &**v == name)
+                        .unwrap_or(idx);
                     Some(Name::deref(idx))
-                } else if self.opcode_set.is_3_11_plus()
-                    && self.cur_block().cells.iter().any(|c| &**c == name)
-                {
+                } else if self.cur_block().cells.iter().any(|c| &**c == name) {
                     // a local that was made a cell where it was bound
                     let idx = self
                         .cur_block_codeobj()
@@ -1101,11 +1050,7 @@ impl PyCodeGenerator {
                     .iter()
                     .position(|v| &**v == name)
                 {
-                    if self.captured_vars().contains(&name) {
-                        None
-                    } else {
-                        Some(Name::fast(idx))
-                    }
+                    Some(Name::fast(idx))
                 } else if let Some(idx) = self
                     .cur_block_codeobj()
                     .names
@@ -1163,7 +1108,6 @@ impl PyCodeGenerator {
             return Some(StoreLoadKind::Global);
         };
         let cur_idx = self.units.len() - 1;
-        let is_3_11_plus = self.opcode_set.is_3_11_plus();
         for (nth, block) in self.units.iter_mut().enumerate() {
             if nth == def_idx {
                 if !block.codeobj.cellvars.iter().any(|c| &**c == name)
@@ -1180,7 +1124,7 @@ impl PyCodeGenerator {
                     && !block.codeobj.cellvars.iter().any(|c| &**c == name)
                 {
                     block.codeobj.freevars.push(Str::rc(name));
-                    if is_3_11_plus && !block.codeobj.varnames.iter().any(|v| &**v == name) {
+                    if !block.codeobj.varnames.iter().any(|v| &**v == name) {
                         // in 3.11 freevars are unified with varnames
                         block.codeobj.varnames.push(Str::rc(name));
                     }
@@ -1209,16 +1153,9 @@ impl PyCodeGenerator {
             }
             Some(StoreLoadKind::Deref) => {
                 self.mut_cur_block_codeobj().freevars.push(name.clone());
-                if self.opcode_set.is_3_11_plus() {
-                    // in 3.11 freevars are unified with varnames
-                    self.mut_cur_block_codeobj().varnames.push(name);
-                    Name::deref(self.cur_block_codeobj().varnames.len() - 1)
-                } else {
-                    // cellvarsのpushはrec_search()で行われる
-                    // a deref indexes cellvars then freevars
-                    let codeobj = self.cur_block_codeobj();
-                    Name::deref(codeobj.cellvars.len() + codeobj.freevars.len() - 1)
-                }
+                // in 3.11 freevars are unified with varnames
+                self.mut_cur_block_codeobj().varnames.push(name);
+                Name::deref(self.cur_block_codeobj().varnames.len() - 1)
             }
             None => {
                 // new variable
@@ -1316,7 +1253,7 @@ impl PyCodeGenerator {
                 self.fixup_push_null_order();
                 let none = Expr::Literal(Literal::new(ValueObj::None, Token::DUMMY));
                 let args = Args::single(PosArg::new(none));
-                self.emit_args_311(args, AccessKind::Name);
+                self.emit_args_311(args);
                 return;
             }
             "list_iterator" => {
@@ -1374,22 +1311,10 @@ impl PyCodeGenerator {
         self.write_arg(name.idx);
         self.stack_inc();
         self.mut_cur_block_codeobj().stacksize += 2;
-        if instr == self.common_byte(LOAD_GLOBAL) && self.opcode_set.is_3_11_plus() {
+        if instr == self.common_byte(LOAD_GLOBAL) {
             let cache = self.opcode_set.cache_entries_load_global() * 2;
             self.write_bytes(&vec![0; cache]); // CACHE
         }
-    }
-
-    pub(crate) fn emit_load_global_instr(&mut self, ident: Identifier) {
-        log!(info "entered {} ({ident})", fn_name!());
-        let escaped = escape_ident(ident);
-        let name = self
-            .local_search(&escaped, Name)
-            .unwrap_or_else(|| self.register_name(escaped, NonFast));
-        let instr = LOAD_GLOBAL;
-        self.write_opcode(instr);
-        self.write_arg(name.idx);
-        self.stack_inc();
     }
 
     fn emit_import_name_instr(&mut self, ident: Identifier, items_len: usize) {
@@ -1399,7 +1324,7 @@ impl PyCodeGenerator {
             .local_search(&escaped, Name)
             .unwrap_or_else(|| self.register_name(escaped, Import));
         self.write_opcode(IMPORT_NAME);
-        self.write_arg(name.idx);
+        self.write_arg(self.opcode_set.encode_import_name_arg(name.idx));
         self.stack_inc_n(items_len);
         self.stack_dec(); // (level + from_list) -> module object
     }
@@ -1424,7 +1349,7 @@ impl PyCodeGenerator {
             .local_search(&escaped, Name)
             .unwrap_or_else(|| self.register_name(escaped, Import));
         self.write_opcode(IMPORT_NAME);
-        self.write_arg(name.idx);
+        self.write_arg(self.opcode_set.encode_import_name_arg(name.idx));
         self.stack_inc();
         if self.opcode_set.is_3_12_plus() {
             self.write_instr(self.opcode_set.call_intrinsic_1());
@@ -1478,7 +1403,7 @@ impl PyCodeGenerator {
             self.write_bytes(&[0; 18]); // 9 CACHE entries
         } else {
             self.write_arg(name.idx);
-            if instr == self.common_byte(LOAD_ATTR) && self.opcode_set.is_3_11_plus() {
+            if instr == self.common_byte(LOAD_ATTR) {
                 self.write_bytes(&[0; 8]); // 4 CACHE entries
             }
         }
@@ -1499,10 +1424,8 @@ impl PyCodeGenerator {
             self.write_bytes(&[0; 18]); // 9 CACHE entries
         } else {
             self.write_arg(name.idx);
-            if self.opcode_set.is_3_11_plus() {
-                self.stack_inc(); // instead of PUSH_NULL
-                self.write_bytes(&[0; 20]); // 10 CACHE entries
-            }
+            self.stack_inc(); // instead of PUSH_NULL
+            self.write_bytes(&[0; 20]); // 10 CACHE entries
         }
     }
 
@@ -1559,10 +1482,7 @@ impl PyCodeGenerator {
                 self.register_attr(escaped)
             }
         });
-        if captured
-            && self.opcode_set.is_3_11_plus()
-            && matches!(name.kind, StoreLoadKind::Fast | StoreLoadKind::FastConst)
-        {
+        if captured && matches!(name.kind, StoreLoadKind::Fast | StoreLoadKind::FastConst) {
             self.emit_make_cell(name.idx);
             name = Name::deref(name.idx);
         }
@@ -1571,9 +1491,7 @@ impl PyCodeGenerator {
         self.write_arg(name.idx);
         self.stack_dec();
         if instr == self.common_byte(STORE_ATTR) {
-            if self.opcode_set.is_3_11_plus() {
-                self.write_bytes(&[0; 8]); // CACHE
-            }
+            self.write_bytes(&[0; 8]); // CACHE
             self.stack_dec();
         } else if instr == self.common_byte(STORE_FAST) {
             self.mut_cur_block_codeobj().nlocals += 1;
@@ -1728,18 +1646,16 @@ impl PyCodeGenerator {
             return self.emit_trait_def(def);
         }
         match def.sig {
-            Signature::Subr(sig) => self.emit_subr_def(None, sig, def.body),
+            Signature::Subr(sig) => self.emit_subr_def(sig, def.body),
             Signature::Var(sig) => self.emit_var_def(sig, def.body),
             Signature::Glob(sig) => self.emit_glob_def(sig, def.body),
         }
     }
 
     pub(crate) fn emit_push_null(&mut self) {
-        if self.opcode_set.is_3_11_plus() {
-            self.write_instr(self.opcode_set.push_null());
-            self.write_arg(0);
-            self.stack_inc();
-        }
+        self.write_instr(self.opcode_set.push_null());
+        self.write_arg(0);
+        self.stack_inc();
     }
 
     /// In 3.13+, CALL expects [callable, NULL, args...] instead of [NULL, callable, args...].
@@ -1800,16 +1716,8 @@ impl PyCodeGenerator {
         self.stack_dec();
     }
 
-    pub(crate) fn emit_call_instr(&mut self, argc: usize, kind: AccessKind) {
-        if self.opcode_set.is_3_11_plus() {
-            self.emit_precall_and_call(argc);
-        } else {
-            match kind {
-                AccessKind::BoundAttr => self.write_instr(self.opcode_set.call_method()),
-                _ => self.write_instr(self.opcode_set.call()),
-            }
-            self.write_arg(argc);
-        }
+    pub(crate) fn emit_call_instr(&mut self, argc: usize) {
+        self.emit_precall_and_call(argc);
     }
 
     pub(crate) fn emit_call_kw_instr(&mut self, argc: usize, kws: Vec<ValueObj>) {
@@ -1821,16 +1729,27 @@ impl PyCodeGenerator {
             let cache = self.opcode_set.cache_entries_call_kw() * 2;
             self.write_bytes(&vec![0; cache]); // CACHE
             self.stack_dec_n(2); // the kw names tuple (+ parity with `emit_precall_and_call`)
-        } else if self.opcode_set.is_3_11_plus() {
+        } else {
             let idx = self.register_const(kws);
             self.write_instr(self.opcode_set.kw_names());
             self.write_arg(idx);
             self.emit_precall_and_call(argc);
-        } else {
-            self.emit_load_const(kws);
-            self.write_instr(self.opcode_set.call_function_kw());
-            self.write_arg(argc);
         }
+    }
+
+    /// `RESUME`, which every frame starts with.
+    fn emit_resume(&mut self) {
+        self.write_instr(self.opcode_set.resume());
+        self.write_arg(0);
+        let cache = self.opcode_set.cache_entries_resume() * 2;
+        self.write_bytes(&vec![0; cache]);
+    }
+
+    fn emit_call_function_ex_instr(&mut self, arg: usize) {
+        self.write_opcode(CALL_FUNCTION_EX);
+        self.write_arg(arg);
+        let cache = self.opcode_set.cache_entries_call_function_ex() * 2;
+        self.write_bytes(&vec![0; cache]);
     }
 
     fn emit_trait_def(&mut self, def: Def) {
@@ -1846,22 +1765,14 @@ impl PyCodeGenerator {
         let kind = def.def_kind();
         let code = self.emit_trait_block(kind, &def.sig, def.body.block);
         self.emit_load_const(code);
-        if !self.opcode_set.is_3_11_plus() {
-            self.emit_load_const(def.sig.ident().inspect().clone());
-        } else {
-            self.stack_inc();
-        }
+        self.stack_inc();
         self.write_opcode(MAKE_FUNCTION);
         self.write_arg(0);
         self.emit_load_const(def.sig.ident().inspect().clone());
         self.emit_load_name_instr(Identifier::private("#ABCMeta"));
         let subclasses_len = 1;
         self.emit_call_kw_instr(2 + subclasses_len, vec![ValueObj::from("metaclass")]);
-        let sum = if self.opcode_set.is_3_11_plus() {
-            1 + 2 + subclasses_len
-        } else {
-            1 + 2 + 1 + subclasses_len
-        };
+        let sum = 1 + 2 + subclasses_len;
         self.stack_dec_n(sum - 1);
         self.emit_store_instr(def.sig.into_ident(), Name);
         self.stack_dec();
@@ -1917,7 +1828,6 @@ impl PyCodeGenerator {
         self.emit_store_instr(Identifier::static_public("__qualname__"), Name);
         for def in req {
             self.emit_empty_func(
-                Some(sig.ident().inspect()),
                 def.sig.into_ident(),
                 Some(Identifier::private("#abstractmethod")),
             );
@@ -1957,12 +1867,7 @@ impl PyCodeGenerator {
         unit.codeobj
     }
 
-    fn emit_empty_func(
-        &mut self,
-        class_name: Option<&str>,
-        ident: Identifier,
-        deco: Option<Identifier>,
-    ) {
+    fn emit_empty_func(&mut self, ident: Identifier, deco: Option<Identifier>) {
         log!(info "entered {} ({ident})", fn_name!());
         self.emit_push_null();
         let deco_is_some = deco.is_some();
@@ -2000,19 +1905,11 @@ impl PyCodeGenerator {
             unit.codeobj
         };
         self.emit_load_const(code);
-        if !self.opcode_set.is_3_11_plus() {
-            if let Some(class) = class_name {
-                self.emit_load_const(Str::from(format!("{class}.{}", ident.inspect())));
-            } else {
-                self.emit_load_const(ident.inspect().clone());
-            }
-        } else {
-            self.stack_inc();
-        }
+        self.stack_inc();
         self.write_opcode(MAKE_FUNCTION);
         self.write_arg(0);
         if deco_is_some {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
         // stack_dec: (<abstractmethod>) + <code obj> + <name> -> <function>
@@ -2025,7 +1922,7 @@ impl PyCodeGenerator {
         // For a polymorphic class, type application (e.g. `Box(Int)`) is emitted as a
         // subscript (`Box[Int]`), so the class must support `__class_getitem__`
         // (registered in `emit_class_block`; the runtime `GenericAlias` is imported here)
-        if !class_def.obj.typ().is_monomorphic() && self.opcode_set.is_3_10_plus() {
+        if !class_def.obj.typ().is_monomorphic() {
             self.load_generic_alias();
         }
         self.emit_push_null();
@@ -2038,17 +1935,13 @@ impl PyCodeGenerator {
         self.fixup_push_null_order();
         let code = self.emit_class_block(class_def);
         self.emit_load_const(code);
-        if !self.opcode_set.is_3_11_plus() {
-            self.emit_load_const(ident.inspect().clone());
-        } else {
-            self.stack_inc();
-        }
+        self.stack_inc();
         self.write_opcode(MAKE_FUNCTION);
         self.write_arg(0);
         self.emit_load_const(ident.inspect().clone());
         // LOAD subclasses
         let subclasses_len = self.emit_require_type(obj, require_or_sup);
-        self.emit_call_instr(2 + subclasses_len, Name);
+        self.emit_call_instr(2 + subclasses_len);
         self.stack_dec_n((1 + 2 + subclasses_len) - 1);
         self.emit_store_instr(ident, Name);
         self.stack_dec();
@@ -2124,7 +2017,7 @@ impl PyCodeGenerator {
             self.emit_simple_block(body.block);
         }
         if cast.is_some() {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
         if sig.global {
@@ -2197,7 +2090,7 @@ impl PyCodeGenerator {
         }
     }
 
-    fn emit_subr_def(&mut self, class_name: Option<&str>, sig: SubrSignature, body: DefBody) {
+    fn emit_subr_def(&mut self, sig: SubrSignature, body: DefBody) {
         log!(info "entered {} ({sig} = {})", fn_name!(), body.block);
         let name = sig.ident.inspect().clone();
         let mut make_function_flag = 0;
@@ -2214,13 +2107,8 @@ impl PyCodeGenerator {
             && self.captures.defs.contains(&sig.ident.vi.def_loc)
         {
             let escaped = escape_ident(sig.ident.clone());
-            if self.opcode_set.is_3_11_plus() {
-                let idx = self.register_fast_local(escaped);
-                self.emit_make_cell(idx);
-            } else if !self.cur_block_codeobj().cellvars.contains(&escaped) {
-                // the frame makes the cell; the name only has to be found here
-                self.mut_cur_block_codeobj().cellvars.push(escaped);
-            }
+            let idx = self.register_fast_local(escaped);
+            self.emit_make_cell(idx);
         }
         let kwonlyargcount = if sig.params.var_params.is_some() {
             sig.params.defaults.len()
@@ -2254,26 +2142,11 @@ impl PyCodeGenerator {
         for deco in sig.decorators {
             self.emit_expr(deco);
         }
-        self.rewrite_captured_fast(&code);
         self.emit_load_const(code);
-        if !self.opcode_set.is_3_11_plus() {
-            if let Some(class) = class_name {
-                self.emit_load_const(Str::from(format!("{class}.{name}")));
-            } else {
-                self.emit_load_const(name);
-            }
-        } else {
-            self.stack_inc();
-        }
+        self.stack_inc();
         self.emit_make_function(make_function_flag);
         for _ in 0..n_decos {
-            let argc = if self.opcode_set.is_3_11_plus() {
-                0
-            } else {
-                self.stack_dec();
-                1
-            };
-            self.emit_call_instr(argc, Name);
+            self.emit_call_instr(0);
         }
         // stack_dec: <code obj> + <name> -> <function>
         self.stack_dec();
@@ -2319,13 +2192,8 @@ impl PyCodeGenerator {
             flags,
         );
         self.enclose_vars(&code, &mut make_function_flag);
-        self.rewrite_captured_fast(&code);
         self.emit_load_const(code);
-        if !self.opcode_set.is_3_11_plus() {
-            self.emit_load_const(format!("<lambda_{}>", lambda.id));
-        } else {
-            self.stack_inc();
-        }
+        self.stack_inc();
         self.emit_make_function(make_function_flag);
         // stack_dec: <lambda code obj> + <name "<lambda>"> -> <function>
         self.stack_dec();
@@ -2390,7 +2258,6 @@ impl PyCodeGenerator {
     /// Turn the slot into a cell (3.11+). Whatever the slot holds goes into the
     /// cell, and the variable is read and written through the cell from here on.
     fn emit_make_cell(&mut self, idx: usize) {
-        debug_assert!(self.opcode_set.is_3_11_plus());
         let name = self.cur_block_codeobj().varnames[idx].clone();
         if self.cur_block().cells.contains(&name) {
             return;
@@ -2409,13 +2276,8 @@ impl PyCodeGenerator {
     /// they do in Python.
     fn emit_frame_cells(&mut self, names: Vec<Str>) {
         for name in names {
-            if self.opcode_set.is_3_11_plus() {
-                let idx = self.register_fast_local(name);
-                self.emit_make_cell(idx);
-            } else if !self.cur_block_codeobj().cellvars.contains(&name) {
-                // the frame makes the cells; every access goes through them
-                self.mut_cur_block_codeobj().cellvars.push(name);
-            }
+            let idx = self.register_fast_local(name);
+            self.emit_make_cell(idx);
         }
     }
 
@@ -2428,9 +2290,6 @@ impl PyCodeGenerator {
     /// [`CodeObj::localsplus_layout`] does. Reordering the names is not enough:
     /// every instruction that named a slot named it by the old number.
     fn remap_localsplus(&mut self) {
-        if !self.opcode_set.is_3_11_plus() {
-            return;
-        }
         let codeobj = self.cur_block_codeobj();
         if codeobj.freevars.is_empty() {
             return;
@@ -2488,133 +2347,41 @@ impl PyCodeGenerator {
     }
 
     fn enclose_vars(&mut self, code: &CodeObj, flag: &mut usize) {
-        if self.opcode_set.is_3_11_plus() {
-            // Since 3.11, LOAD_CLOSURE is simply an alias for LOAD_FAST.
-            // The closure tuple must be built in the order of the child's freevars
-            // (which may include variables passed through this block as its own freevars)
-            let freevars = code.freevars.clone();
-            let mut nloaded = 0;
-            for name in freevars.iter() {
-                let Some(idx) = self
-                    .cur_block_codeobj()
-                    .varnames
-                    .iter()
-                    .position(|n| n == name)
-                else {
-                    continue;
-                };
-                // What goes into the closure is the cell. The slot holds one
-                // when the variable was made a cell where it was bound, and
-                // when it is itself a closure variable passing through. Any
-                // other is a capture lowering did not record: make the cell
-                // now, late -- a use of the variable before this point that
-                // runs again (in a loop) would read the cell, so this is a
-                // fallback, not the design.
-                let holds_cell = self.cur_block().cells.iter().any(|c| c == name)
-                    || self.cur_block_codeobj().freevars.iter().any(|f| f == name);
-                if !holds_cell {
-                    log!(err "unrecorded capture of {name}, making its cell late");
-                    self.emit_make_cell(idx);
-                }
-                self.write_instr(self.opcode_set.load_closure());
-                self.write_arg(idx);
-                nloaded += 1;
+        // Since 3.11, LOAD_CLOSURE is simply an alias for LOAD_FAST.
+        // The closure tuple must be built in the order of the child's freevars
+        // (which may include variables passed through this block as its own freevars)
+        let freevars = code.freevars.clone();
+        let mut nloaded = 0;
+        for name in freevars.iter() {
+            let Some(idx) = self
+                .cur_block_codeobj()
+                .varnames
+                .iter()
+                .position(|n| n == name)
+            else {
+                continue;
+            };
+            // What goes into the closure is the cell. The slot holds one
+            // when the variable was made a cell where it was bound, and
+            // when it is itself a closure variable passing through. Any
+            // other is a capture lowering did not record: make the cell
+            // now, late -- a use of the variable before this point that
+            // runs again (in a loop) would read the cell, so this is a
+            // fallback, not the design.
+            let holds_cell = self.cur_block().cells.iter().any(|c| c == name)
+                || self.cur_block_codeobj().freevars.iter().any(|f| f == name);
+            if !holds_cell {
+                log!(err "unrecorded capture of {name}, making its cell late");
+                self.emit_make_cell(idx);
             }
-            if nloaded > 0 {
-                self.write_opcode(BUILD_TUPLE);
-                self.write_arg(nloaded);
-                *flag += MakeFunctionFlags::Closure as usize;
-            }
-        } else {
-            // The closure is the child's freevars, in the child's order. Before
-            // 3.11 a deref and LOAD_CLOSURE index cellvars then freevars.
-            let freevars = code.freevars.clone();
-            let mut nloaded = 0;
-            for name in freevars.iter() {
-                let codeobj = self.cur_block_codeobj();
-                let idx = if let Some(i) = codeobj.cellvars.iter().position(|c| c == name) {
-                    i
-                } else if let Some(j) = codeobj.freevars.iter().position(|f| f == name) {
-                    codeobj.cellvars.len() + j
-                } else {
-                    continue;
-                };
-                self.write_instr(self.opcode_set.load_closure());
-                self.write_arg(idx);
-                nloaded += 1;
-            }
-            if nloaded > 0 {
-                self.write_opcode(BUILD_TUPLE);
-                self.write_arg(nloaded);
-                *flag += MakeFunctionFlags::Closure as usize;
-            }
+            self.write_instr(self.opcode_set.load_closure());
+            self.write_arg(idx);
+            nloaded += 1;
         }
-    }
-
-    /// ```erg
-    /// f = i ->
-    ///     log i
-    ///     do i
-    /// ```
-    /// ↓
-    /// ```pyc
-    /// Disassembly of <code object f ...>
-    /// 0 LOAD_NAME                0 (print)
-    /// 2 LOAD_NAME                1 (Nat)
-    /// 4 LOAD_DEREF               0 (::i) # not LOAD_FAST!
-    /// 6 CALL_FUNCTION            1
-    /// 8 CALL_FUNCTION            1
-    /// 10 POP_TOP
-    /// 12 LOAD_CLOSURE             0 (::i)
-    /// 14 BUILD_TUPLE              1
-    /// 16 LOAD_CONST               0 (<code object ...>)
-    /// 18 LOAD_CONST               1 ("<lambda>")
-    /// 20 MAKE_FUNCTION            8 (closure)
-    /// 22 RETURN_VALUE
-    /// ```
-    fn rewrite_captured_fast(&mut self, code: &CodeObj) {
-        if self.opcode_set.is_3_11_plus() {
-            return;
-        }
-        let cellvars = self.cur_block_codeobj().cellvars.clone();
-        for cellvar in cellvars {
-            if code.freevars.iter().any(|n| n == &cellvar) {
-                // a nested function bound straight to a cell has no local slot
-                let Some(old_idx) = self
-                    .cur_block_codeobj()
-                    .varnames
-                    .iter()
-                    .position(|n| n == &cellvar)
-                else {
-                    continue;
-                };
-                let new_idx = self
-                    .cur_block_codeobj()
-                    .cellvars
-                    .iter()
-                    .position(|n| n == &cellvar)
-                    .unwrap();
-                self.mut_cur_block().captured_vars.push(cellvar);
-                let load_deref_op = self.opcode_set.load_deref();
-                let store_deref_op = self.opcode_set.store_deref();
-                let load_fast_byte = self.common_byte(LOAD_FAST);
-                let store_fast_byte = self.common_byte(STORE_FAST);
-                let mut op_idx = 0;
-                while let Some([op, arg]) = self
-                    .mut_cur_block_codeobj()
-                    .code
-                    .get_mut(op_idx..=op_idx + 1)
-                {
-                    if *op == load_fast_byte && *arg == old_idx as u8 {
-                        *op = load_deref_op;
-                        *arg = new_idx as u8;
-                    } else if *op == store_fast_byte && *arg == old_idx as u8 {
-                        *op = store_deref_op;
-                        *arg = new_idx as u8;
-                    }
-                    op_idx += 2;
-                }
-            }
+        if nloaded > 0 {
+            self.write_opcode(BUILD_TUPLE);
+            self.write_arg(nloaded);
+            *flag += MakeFunctionFlags::Closure as usize;
         }
     }
 
@@ -2653,7 +2420,7 @@ impl PyCodeGenerator {
         self.emit_load_name_instr(Identifier::private("#is_err"));
         self.fixup_push_null_order();
         self.emit_load_name_instr(tmp.clone());
-        self.emit_call_instr(1, Name);
+        self.emit_call_instr(1);
         self.stack_dec();
         self.emit_to_bool();
         let idx_pop_jump_if_false = self.lasti();
@@ -2680,16 +2447,12 @@ impl PyCodeGenerator {
         self.emit_load_const(subr_name);
         self.emit_load_const(line);
         self.emit_load_const(filename);
-        self.emit_call_instr(4, Name);
+        self.emit_call_instr(4);
         self.stack_dec_n(4);
         self.write_opcode(RETURN_VALUE);
         self.write_arg(0);
         self.stack_dec();
-        let idx_ok_begin = if self.opcode_set.is_3_11_plus() {
-            self.lasti() - idx_pop_jump_if_false - 4 - pjc
-        } else {
-            self.lasti()
-        };
+        let idx_ok_begin = self.lasti() - idx_pop_jump_if_false - 4 - pjc;
         self.fill_jump(idx_pop_jump_if_false + 1, idx_ok_begin);
         // success path: the value is already narrowed to the success type
         self.emit_load_name_instr(tmp);
@@ -2744,7 +2507,7 @@ impl PyCodeGenerator {
             self.write_opcode(instr);
             self.write_arg(tycode as usize);
         } else {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -2776,8 +2539,7 @@ impl PyCodeGenerator {
     /// written. `Fraction(0.1)` would take the float route and give it its binary
     /// value instead.
     ///
-    /// Digit separators are dropped first: `Fraction` only learned to skip them
-    /// in 3.11, and erg targets 3.7 up, where `Fraction("1_000.5")` raises.
+    /// Digit separators are dropped first; they are no part of the value.
     fn emit_ratio(&mut self, content: Str) {
         self.emit_push_null();
         self.emit_load_name_instr(Identifier::static_public("Ratio"));
@@ -2785,7 +2547,7 @@ impl PyCodeGenerator {
         let content = Str::from(content.replace('_', ""));
         let arg = Expr::Literal(Literal::new(ValueObj::Str(content), Token::DUMMY));
         let args = Args::single(PosArg::new(arg));
-        self.emit_args_311(args, Name);
+        self.emit_args_311(args);
     }
 
     fn emit_binop(&mut self, bin: BinOp) {
@@ -2815,15 +2577,15 @@ impl PyCodeGenerator {
                 self.emit_load_name_instr(Identifier::static_public("OpenRange"));
                 self.fixup_push_null_order();
             }
-            // From 3.10, `or` can be used for types.
-            // But Erg supports Python 3.7~, so we should use `typing.Union`.
+            // Python's `|` takes classes only; an Erg type may be a run-time object
+            // of `_erg_type` (a refinement, a structural type), so its union is used.
             TokenKind::OrOp if bin.lhs.ref_t().is_type() => {
                 self.load_union();
                 let args = Args::pos_only(vec![PosArg::new(*bin.lhs), PosArg::new(*bin.rhs)], None);
                 self.emit_push_null();
                 self.emit_load_name_instr(Identifier::private("#UnionType"));
                 self.fixup_push_null_order();
-                self.emit_args_311(args, Name);
+                self.emit_args_311(args);
                 return;
             }
             // short circuiting
@@ -2854,11 +2616,7 @@ impl PyCodeGenerator {
                     self.write_instr(self.opcode_set.jump_if_true_or_pop());
                     self.write_arg(0);
                     self.emit_expr(*bin.rhs);
-                    let arg = if self.opcode_set.is_3_11_plus() {
-                        self.lasti() - idx - 4
-                    } else {
-                        self.lasti()
-                    };
+                    let arg = self.lasti() - idx - 4;
                     self.fill_jump(idx + 1, arg);
                     self.stack_dec();
                 }
@@ -2891,11 +2649,7 @@ impl PyCodeGenerator {
                     self.write_instr(self.opcode_set.jump_if_false_or_pop());
                     self.write_arg(0);
                     self.emit_expr(*bin.rhs);
-                    let arg = if self.opcode_set.is_3_11_plus() {
-                        self.lasti() - idx - 4
-                    } else {
-                        self.lasti()
-                    };
+                    let arg = self.lasti() - idx - 4;
                     self.fill_jump(idx + 1, arg);
                     self.stack_dec();
                 }
@@ -2969,7 +2723,7 @@ impl PyCodeGenerator {
             self.emit_load_name_instr(Identifier::private("#true_div"));
             self.fixup_push_null_order();
             let args = Args::pos_only(vec![PosArg::new(*bin.lhs), PosArg::new(*bin.rhs)], None);
-            self.emit_args_311(args, Name);
+            self.emit_args_311(args);
             debug_assert_eq!(self.stack_len(), init_stack_len + 1);
             return;
         }
@@ -2991,7 +2745,7 @@ impl PyCodeGenerator {
             self.emit_load_name_instr(Identifier::static_public("Ratio"));
             self.fixup_push_null_order();
             let args = Args::single(PosArg::new(*bin.lhs));
-            self.emit_args_311(args, Name);
+            self.emit_args_311(args);
             self.emit_expr(*bin.rhs);
         } else {
             self.emit_expr(*bin.lhs);
@@ -3002,16 +2756,10 @@ impl PyCodeGenerator {
     }
 
     pub(crate) fn emit_binop_instr(&mut self, binop: Token, type_pair: TypePair) {
-        if self.opcode_set.is_3_11_plus() {
-            self.emit_binop_instr_311(binop, type_pair);
-        } else if self.opcode_set.is_3_9_plus() {
-            self.emit_binop_instr_309(binop, type_pair);
-        } else {
-            self.emit_binop_instr_307(binop, type_pair);
-        }
+        self.emit_binop_instr_311(binop, type_pair);
     }
 
-    // Binop implementations are in codegen_v307.rs, codegen_v309.rs, codegen_v311.rs
+    // The binop implementation is in codegen_v311.rs
 
     fn emit_del_instr(&mut self, mut args: Args) {
         let ident = match args.remove_left_or_key("obj") {
@@ -3102,11 +2850,7 @@ impl PyCodeGenerator {
             self.write_instr(self.opcode_set.jump_forward()); // jump to end
             self.write_arg(0);
             // else block
-            let idx_else_begin = if self.opcode_set.is_3_11_plus() {
-                self.lasti() - idx_pop_jump_if_false - 4 - pjc
-            } else {
-                self.lasti()
-            };
+            let idx_else_begin = self.lasti() - idx_pop_jump_if_false - 4 - pjc;
             self.fill_jump(idx_pop_jump_if_false + 1, idx_else_begin);
             match args.remove(0) {
                 Expr::Lambda(lambda) => {
@@ -3125,14 +2869,9 @@ impl PyCodeGenerator {
             }
         } else {
             self.write_instr(self.opcode_set.jump_forward());
-            let jump_to = if self.opcode_set.is_3_10_plus() { 1 } else { 2 };
-            self.write_arg(jump_to);
+            self.write_arg(1);
             // no else block
-            let idx_end = if self.opcode_set.is_3_11_plus() {
-                self.lasti() - idx_pop_jump_if_false - 3 - pjc
-            } else {
-                self.lasti()
-            };
+            let idx_end = self.lasti() - idx_pop_jump_if_false - 3 - pjc;
             self.fill_jump(idx_pop_jump_if_false + 1, idx_end);
             self.emit_load_const(ValueObj::None);
             while self.stack_len() != init_stack_len + 1 {
@@ -3154,6 +2893,12 @@ impl PyCodeGenerator {
         self.emit_expr(iterable);
         self.write_opcode(GET_ITER);
         self.write_arg(0);
+        let cache = self.opcode_set.cache_entries_get_iter() * 2;
+        self.write_bytes(&vec![0; cache]);
+        if self.opcode_set.is_3_15_plus() {
+            // 3.15: an index goes with the iterator, and POP_ITER pops both
+            self.stack_inc();
+        }
         let idx_for_iter = self.lasti();
         self.write_opcode(EXTENDED_ARG);
         self.write_arg(0);
@@ -3183,17 +2928,10 @@ impl PyCodeGenerator {
         let idx = self.lasti();
         self.write_opcode(EXTENDED_ARG);
         self.write_arg(0);
-        if self.opcode_set.is_3_11_plus() {
-            self.write_instr(self.opcode_set.jump_backward());
-            self.write_arg(0);
-            let jbc = self.emit_jump_backward_cache();
-            self.fill_jump(idx + 1, self.lasti() - idx_for_iter);
-            let _ = jbc; // cache included in lasti
-        } else {
-            self.write_instr(self.opcode_set.jump_absolute());
-            self.write_arg(0);
-            self.fill_jump(idx + 1, idx_for_iter);
-        }
+        self.write_instr(self.opcode_set.jump_backward());
+        self.write_arg(0);
+        self.emit_jump_backward_cache(); // counted in `lasti`
+        self.fill_jump(idx + 1, self.lasti() - idx_for_iter);
         // 3.12+: emit END_FOR after the loop (FOR_ITER's exhausted path jumps to END_FOR)
         if self.opcode_set.is_3_12_plus() {
             self.write_instr(self.opcode_set.end_for());
@@ -3222,6 +2960,9 @@ impl PyCodeGenerator {
             self.fill_jump(idx_for_iter + 1, idx_end - idx_for_iter - 2 - 2);
         }
         self.stack_dec();
+        if self.opcode_set.is_3_15_plus() {
+            self.stack_dec();
+        }
         self.emit_load_const(ValueObj::None);
         debug_assert_eq!(self.stack_len(), _init_stack_len + 1);
     }
@@ -3283,7 +3024,7 @@ impl PyCodeGenerator {
             self.fill_jump(idx + 1, self.lasti() - idx - 4 - pjc2);
             // Fill first POP_JUMP_IF_FALSE: forward to end (self.lasti())
             self.fill_jump(idx_while + 1, self.lasti() - idx_while - 4 - pjc1);
-        } else if self.opcode_set.is_3_11_plus() {
+        } else {
             let arg = self.lasti() - (idx_while + 2);
             self.write_instr(self.opcode_set.pop_jump_backward_if_true());
             self.write_arg(0);
@@ -3291,12 +3032,6 @@ impl PyCodeGenerator {
             self.stack_dec();
             let idx_end = self.lasti() - idx_while - 3;
             self.fill_jump(idx_while + 1, idx_end);
-        } else {
-            self.write_instr(self.opcode_set.pop_jump_if_true());
-            self.write_arg(0);
-            self.fill_jump(idx + 1, idx_while + 4);
-            self.stack_dec();
-            self.fill_jump(idx_while + 1, self.lasti());
         }
         self.emit_load_const(ValueObj::None);
         debug_assert_eq!(self.stack_len(), _init_stack_len + 1);
@@ -3327,18 +3062,14 @@ impl PyCodeGenerator {
             // so `self.stack_dec();` for now (+1 at the end).
             self.stack_dec();
             for pop_jump_point in pop_jump_points {
-                let idx = if self.opcode_set.is_3_11_plus() {
-                    // The arm to jump to starts after the EXTENDED_ARG + JUMP_FORWARD
-                    // written just below, so the target is `lasti + 4`; a relative
-                    // jump counts from after POP_JUMP_IF_FALSE *and its cache*, at
-                    // `pop_jump_point + 4 + cache`. The two fours cancel; the cache
-                    // does not, and 3.13 is where it stopped being zero.
-                    self.lasti()
-                        - pop_jump_point
-                        - self.opcode_set.cache_entries_pop_jump_if_false() * 2
-                } else {
-                    self.lasti() + 4
-                };
+                // The arm to jump to starts after the EXTENDED_ARG + JUMP_FORWARD
+                // written just below, so the target is `lasti + 4`; a relative
+                // jump counts from after POP_JUMP_IF_FALSE *and its cache*, at
+                // `pop_jump_point + 4 + cache`. The two fours cancel; the cache
+                // does not, and 3.13 is where it stopped being zero.
+                let idx = self.lasti()
+                    - pop_jump_point
+                    - self.opcode_set.cache_entries_pop_jump_if_false() * 2;
                 self.fill_jump(pop_jump_point + 1, idx); // jump to the next arm
             }
             jump_forward_points.push(self.lasti());
@@ -3432,7 +3163,7 @@ impl PyCodeGenerator {
         pop_jump_points
     }
 
-    // WITH implementations are in codegen_v307.rs, codegen_v309.rs, codegen_v311.rs
+    // The WITH implementation is in codegen_v311.rs
 
     fn emit_call(&mut self, call: Call) {
         log!(info "entered {} ({call})", fn_name!());
@@ -3453,7 +3184,7 @@ impl PyCodeGenerator {
                     self.emit_push_null();
                     self.emit_expr(other);
                     self.fixup_push_null_order();
-                    self.emit_args_311(call.args, Name);
+                    self.emit_args_311(call.args);
                 }
             }
         }
@@ -3483,32 +3214,13 @@ impl PyCodeGenerator {
                 self.emit_push_null();
                 self.emit_load_name_instr(Identifier::private("#StructuralType"));
                 self.fixup_push_null_order();
-                self.emit_args_311(args, Name);
+                self.emit_args_311(args);
             }
             "for" | "for!" => self.emit_for_instr(args),
             "while!" => self.emit_while_instr(args),
             "if" | "if!" => self.emit_if_instr(args),
             "match" | "match!" => self.emit_match_instr(args, true),
-            "with!" => match self.opcode_set {
-                OpcodeSetVersion::V311
-                | OpcodeSetVersion::V312
-                | OpcodeSetVersion::V313
-                | OpcodeSetVersion::V314 => self.emit_with_instr_311(args),
-                OpcodeSetVersion::V310 => self.emit_with_instr_310(args),
-                OpcodeSetVersion::V309 => self.emit_with_instr_309(args),
-                OpcodeSetVersion::V308 => {
-                    if self.py_version.minor == Some(7) {
-                        self.emit_with_instr_307(args)
-                    } else {
-                        self.emit_with_instr_308(args)
-                    }
-                }
-            },
-            "sum" if self.py_version.minor <= Some(7) && args.get_kw("start").is_some() => {
-                self.load_builtins();
-                self.emit_load_name_instr(Identifier::private("#sum"));
-                self.emit_args_311(args, Name);
-            }
+            "with!" => self.emit_with_instr_311(args),
             "ListIterator" => {
                 let list = Expr::Literal(Literal::new(ValueObj::List(vec![].into()), Token::DUMMY));
                 let iter = Identifier::static_public("iter");
@@ -3550,23 +3262,15 @@ impl PyCodeGenerator {
                 self.emit_call(typ_call);
             }
             other if local.ref_t().is_poly_meta_type() && other != "classof" => {
-                if !self.opcode_set.is_3_10_plus() {
-                    self.load_fake_generic();
-                    self.emit_load_name_instr(Identifier::private("#FakeGenericAlias"));
-                    let mut args = args;
-                    args.insert_pos(0, PosArg::new(Expr::Accessor(Accessor::Ident(local))));
-                    self.emit_args_311(args, Name);
-                } else {
-                    self.emit_load_name_instr(local);
-                    self.emit_index_args(args);
-                }
+                self.emit_load_name_instr(local);
+                self.emit_index_args(args);
             }
             // "pyimport" | "py" are here
             _ => {
                 self.emit_push_null();
                 self.emit_load_name_instr(local);
                 self.fixup_push_null_order();
-                self.emit_args_311(args, Name);
+                self.emit_args_311(args);
             }
         }
     }
@@ -3587,26 +3291,18 @@ impl PyCodeGenerator {
             return self.emit_call_fake_method(obj, func_name, method_name, args);
         }
         let is_type = method_name.ref_t().is_poly_meta_type();
-        let kind = if self.opcode_set.is_3_11_plus()
-            || (method_name.vi.t.is_method() && args.kw_args.is_empty())
-        {
-            BoundAttr
-        } else {
-            UnboundAttr
-        };
         self.emit_expr(obj);
-        self.emit_load_method_instr(method_name, kind);
+        self.emit_load_method_instr(method_name, BoundAttr);
         if is_type {
             self.emit_index_args(args);
         } else {
-            self.emit_args_311(args, kind);
+            self.emit_args_311(args);
         }
     }
 
-    // var_args implementations are in codegen_v307.rs (emit_var_args_308, emit_kw_var_args_308)
-    // and codegen_v309.rs (emit_var_args_311, emit_kw_var_args_311)
+    // var_args implementations are in codegen_v311.rs (emit_var_args_311, emit_kw_var_args_311)
 
-    pub(crate) fn emit_args_311(&mut self, mut args: Args, kind: AccessKind) {
+    pub(crate) fn emit_args_311(&mut self, mut args: Args) {
         let argc = args.len();
         let pos_len = args.pos_args.len();
         let kw_len = args.kw_len();
@@ -3615,41 +3311,24 @@ impl PyCodeGenerator {
         while let Some(arg) = args.try_remove_pos(0) {
             self.emit_expr(arg.expr);
         }
-        if use_ex && self.opcode_set.is_3_9_plus() {
+        if use_ex {
             return self.emit_call_function_ex(args, pos_len, kw_len);
-        }
-        if let Some(var_args) = &args.var_args {
-            self.emit_var_args_308(pos_len, var_args);
         }
         while let Some(arg) = args.try_remove_kw(0) {
             kws.push(ValueObj::Str(arg.keyword.content));
             self.emit_expr(arg.expr);
         }
-        if let Some(kw_var) = &args.kw_var {
-            self.emit_kw_var_args_308(pos_len, kw_var);
-        }
-        let kwsc = if !kws.is_empty() {
+        if !kws.is_empty() {
             self.emit_call_kw_instr(argc, kws);
-            #[allow(clippy::bool_to_int_with_if)]
-            if self.opcode_set.is_3_11_plus() { 0 } else { 1 }
-        } else if args.var_args.is_some() || args.kw_var.is_some() {
-            self.write_opcode(CALL_FUNCTION_EX);
-            if args.kw_var.is_none() {
-                self.write_arg(0);
-            } else {
-                self.write_arg(1);
-            }
-            if args.kw_var.is_some() { 1 } else { 0 }
         } else {
-            self.emit_call_instr(argc, kind);
-            0
-        };
-        // (1 (subroutine) + argc + kwsc) input objects -> 1 return object
-        self.stack_dec_n((1 + argc + kwsc) - 1);
+            self.emit_call_instr(argc);
+        }
+        // (1 (subroutine) + argc) input objects -> 1 return object
+        self.stack_dec_n(argc);
     }
 
-    /// Call with `*args`/`**kwargs` expansion for Python 3.9+.
-    /// Stack layout: `f, NULL (3.11+), callargs: Tuple, kwargs: Dict (or NULL on 3.14)`.
+    /// Call with `*args`/`**kwargs` expansion.
+    /// Stack layout: `f, NULL, callargs: Tuple, kwargs: Dict (or NULL on 3.14+)`.
     /// The positional args (`pos_len` items) are already on the stack.
     fn emit_call_function_ex(&mut self, mut args: Args, pos_len: usize, kw_len: usize) {
         if let Some(var_args) = &args.var_args {
@@ -3682,16 +3361,13 @@ impl PyCodeGenerator {
                 self.write_arg(0);
                 self.stack_inc();
             }
-            self.write_opcode(CALL_FUNCTION_EX);
-            self.write_arg(0);
+            self.emit_call_function_ex_instr(0);
             // func + NULL + callargs + kwargs -> result
             self.stack_dec_n(3);
         } else {
-            self.write_opcode(CALL_FUNCTION_EX);
-            self.write_arg(has_kwargs as usize);
-            // func (+ NULL on 3.11+) + callargs (+ kwargs) -> result
-            let null = self.opcode_set.is_3_11_plus() as usize;
-            self.stack_dec_n(null + has_kwargs as usize + 1);
+            self.emit_call_function_ex_instr(has_kwargs as usize);
+            // func + NULL + callargs (+ kwargs) -> result
+            self.stack_dec_n(has_kwargs as usize + 2);
         }
     }
 
@@ -3713,10 +3389,8 @@ impl PyCodeGenerator {
         } else {
             self.write_instr(self.opcode_set.binary_subscr());
             self.write_arg(0);
-            if self.opcode_set.is_3_11_plus() {
-                let cache = self.opcode_set.cache_entries_binary_subscr() * 2;
-                self.write_bytes(&vec![0; cache]); // CACHE
-            }
+            let cache = self.opcode_set.cache_entries_binary_subscr() * 2;
+            self.write_bytes(&vec![0; cache]); // CACHE
         }
         // (1 (subroutine) + argc) input objects -> 1 return object
         self.stack_dec_n((1 + argc) - 1);
@@ -3765,7 +3439,7 @@ impl PyCodeGenerator {
         if !matches!(obj.ref_t(), crate::ty::Type::Patch) {
             args.insert_pos(0, PosArg::new(obj));
         }
-        self.emit_args_311(args, Name);
+        self.emit_args_311(args);
     }
 
     // assert takes 1 or 2 arguments (0: cond, 1: message)
@@ -3786,28 +3460,19 @@ impl PyCodeGenerator {
             self.write_instr(self.opcode_set.load_common_constant());
             self.write_arg(0); // 0 = AssertionError
             self.stack_inc();
-        } else if self.opcode_set.is_3_10_plus() {
+        } else {
             self.write_instr(self.opcode_set.load_assertion_error());
             self.write_arg(0);
             self.stack_inc();
-        } else {
-            self.emit_load_global_instr(Identifier::static_public("AssertionError"));
         }
         if let Some(expr) = args.try_remove(0) {
             self.emit_expr(expr);
-            self.emit_call_instr(if self.opcode_set.is_3_11_plus() { 0 } else { 1 }, Name);
-            if !self.opcode_set.is_3_11_plus() {
-                self.stack_dec();
-            }
+            self.emit_call_instr(0);
         }
         self.write_opcode(RAISE_VARARGS);
         self.write_arg(1);
         self.stack_dec();
-        let idx = if self.opcode_set.is_3_11_plus() {
-            self.lasti() - pop_jump_point - 4 - pjc
-        } else {
-            self.lasti()
-        };
+        let idx = self.lasti() - pop_jump_point - 4 - pjc;
         self.fill_jump(pop_jump_point + 1, idx);
         self.emit_load_const(ValueObj::None);
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -3847,7 +3512,7 @@ impl PyCodeGenerator {
                 self.emit_expr(*elem);
                 self.write_opcode(BUILD_LIST);
                 self.write_arg(1);
-                self.emit_call_instr(1, Name);
+                self.emit_call_instr(1);
                 self.stack_dec();
                 self.emit_expr(*len);
                 self.emit_binop_instr(Token::dummy(TokenKind::Star, "*"), TypePair::ListNat);
@@ -3861,7 +3526,7 @@ impl PyCodeGenerator {
             other => todo!("{other}"),
         }
         if !self.cfg.no_std {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -3921,7 +3586,7 @@ impl PyCodeGenerator {
             }
         }
         if !self.cfg.no_std {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -3952,7 +3617,7 @@ impl PyCodeGenerator {
             other => todo!("{other}"),
         }
         if !self.cfg.no_std {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -3980,7 +3645,7 @@ impl PyCodeGenerator {
         } else {
             self.stack_dec_n(attrs_len - 1);
         }
-        self.emit_call_instr(2, Name);
+        self.emit_call_instr(2);
         // (1 (subroutine) + argc + kwsc) input objects -> 1 return object
         self.stack_dec_n((1 + 2 + 0) - 1);
         let ident = Identifier::private("#rec");
@@ -3993,7 +3658,7 @@ impl PyCodeGenerator {
         for field in rec.attrs.into_iter() {
             self.emit_simple_block(field.body.block);
         }
-        self.emit_call_instr(attrs_len, Name);
+        self.emit_call_instr(attrs_len);
         // (1 (subroutine) + argc + kwsc) input objects -> 1 return object
         self.stack_dec_n((1 + attrs_len + 0) - 1);
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -4030,7 +3695,7 @@ impl PyCodeGenerator {
             .local_search(&full_name, Name)
             .unwrap_or_else(|| self.register_name(full_name, Import));
         self.write_opcode(IMPORT_NAME);
-        self.write_arg(name.idx);
+        self.write_arg(self.opcode_set.encode_import_name_arg(name.idx));
         let root = Self::get_root(&acc);
         self.emit_store_instr(root, Name);
         self.stack_dec();
@@ -4194,7 +3859,7 @@ impl PyCodeGenerator {
             Expr::Dummy(_) => {}
         }
         if !self.cfg.no_std && wrapped {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -4216,7 +3881,7 @@ impl PyCodeGenerator {
         }
         self.emit_expr(*tasc.expr);
         if cast.is_some() {
-            self.emit_call_instr(1, Name);
+            self.emit_call_instr(1);
             self.stack_dec();
         }
     }
@@ -4313,7 +3978,7 @@ impl PyCodeGenerator {
         self.emit_store_instr(Identifier::static_public("__module__"), Name);
         self.emit_load_const(name);
         self.emit_store_instr(Identifier::static_public("__qualname__"), Name);
-        if !class.obj.typ().is_monomorphic() && self.opcode_set.is_3_10_plus() {
+        if !class.obj.typ().is_monomorphic() {
             // __class_getitem__ = classmethod(#GenericAlias)
             // (supports runtime type application: `Box[Int].new(...)` forwards to `Box.new(...)`)
             let classmethod = Identifier::static_public("classmethod");
@@ -4390,7 +4055,6 @@ impl PyCodeGenerator {
     ) {
         log!(info "entered {}", fn_name!());
         let line = sig.ln_begin().unwrap_or(0);
-        let class_name = sig.ident().inspect();
         let mut ident = Identifier::public_with_line(DOT, Str::ever("__init__"), line);
         let def_loc = ident.vi.def_loc.clone();
         ident.vi.t = constructor.clone();
@@ -4474,7 +4138,7 @@ impl PyCodeGenerator {
             attrs.push(Expr::Literal(Literal::new(ValueObj::None, none)));
             let block = Block::new(attrs);
             let body = DefBody::new(EQUAL, block, DefId(0));
-            self.emit_subclass_init_def(Some(class_name), sig.ident().clone(), subr_sig, body);
+            self.emit_subclass_init_def(sig.ident().clone(), subr_sig, body);
         } else {
             let self_param = VarName::from_str_and_line(self_name.clone(), line);
             let vi = VarInfo::nd_parameter(
@@ -4583,7 +4247,7 @@ impl PyCodeGenerator {
             attrs.push(Expr::Literal(Literal::new(ValueObj::None, none)));
             let block = Block::new(attrs);
             let body = DefBody::new(EQUAL, block, DefId(0));
-            self.emit_subr_def(Some(class_name), subr_sig, body);
+            self.emit_subr_def(subr_sig, body);
         }
     }
 
@@ -4591,7 +4255,6 @@ impl PyCodeGenerator {
     /// start of the function body. Used for `Inherit` (subclass) `__init__` methods.
     fn emit_subclass_init_def(
         &mut self,
-        class_name: Option<&str>,
         class_ident: Identifier,
         sig: SubrSignature,
         body: DefBody,
@@ -4618,15 +4281,7 @@ impl PyCodeGenerator {
             flags,
         );
         self.emit_load_const(code);
-        if !self.opcode_set.is_3_11_plus() {
-            if let Some(class) = class_name {
-                self.emit_load_const(Str::from(format!("{class}.{name}")));
-            } else {
-                self.emit_load_const(name);
-            }
-        } else {
-            self.stack_inc();
-        }
+        self.stack_inc();
         self.emit_make_function(make_function_flag);
         // stack_dec: <code obj> + <name> -> <function>
         self.stack_dec();
@@ -4668,16 +4323,10 @@ impl PyCodeGenerator {
             flags,
         ));
         self.emit_frame_cells(cell_names);
-        let idx_copy_free_vars = if self.opcode_set.is_3_11_plus() {
-            let idx_copy_free_vars = self.lasti();
-            self.write_instr(self.opcode_set.copy_free_vars());
-            self.write_arg(0);
-            self.write_instr(self.opcode_set.resume());
-            self.write_arg(0);
-            idx_copy_free_vars
-        } else {
-            0
-        };
+        let idx_copy_free_vars = self.lasti();
+        self.write_instr(self.opcode_set.copy_free_vars());
+        self.write_arg(0);
+        self.emit_resume();
         let init_stack_len = self.stack_len();
         // Inject super().__init__(*args, **kwargs)
         self.emit_super_init_bytecode(class_ident);
@@ -4713,10 +4362,8 @@ impl PyCodeGenerator {
         let freevars_len = self.cur_block_codeobj().freevars.len();
         if freevars_len > 0 {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::Nested as u32;
-            if self.opcode_set.is_3_11_plus() {
-                self.edit_code(idx_copy_free_vars + 1, freevars_len);
-            }
-        } else if self.opcode_set.is_3_11_plus() {
+            self.edit_code(idx_copy_free_vars + 1, freevars_len);
+        } else {
             let nop = self.opcode_set.translate_common(CommonOpcode::NOP as u8);
             self.edit_code(idx_copy_free_vars, nop as usize);
         }
@@ -4757,7 +4404,7 @@ impl PyCodeGenerator {
         self.write_arg(0); // self
         self.stack_inc();
         // Call super(<class>, self) with argc=2
-        self.emit_call_instr(2, Name);
+        self.emit_call_instr(2);
         self.stack_dec_n(2); // argc=2 args consumed
         // Stack: [super_instance]
 
@@ -4788,8 +4435,7 @@ impl PyCodeGenerator {
 
         // Step 4: CALL_FUNCTION_EX with kwargs (flag=1; 3.14 dropped the flag,
         // where the keyword slot is always present)
-        self.write_opcode(CALL_FUNCTION_EX);
-        self.write_arg(!self.opcode_set.is_3_14_plus() as usize);
+        self.emit_call_function_ex_instr(!self.opcode_set.is_3_14_plus() as usize);
         // consumes func (+ NULL) + args + kwargs, produces the result
         self.stack_dec_n(2 + null as usize);
         // Stack: [return_value]
@@ -4872,7 +4518,7 @@ impl PyCodeGenerator {
             vec![],
         );
         let body = DefBody::new(EQUAL, Block::new(vec![call]), DefId(0));
-        self.emit_subr_def(Some(class_ident.inspect()), sig, body);
+        self.emit_subr_def(sig, body);
     }
 
     /// ```python
@@ -4928,7 +4574,7 @@ impl PyCodeGenerator {
             let call = class.call_expr(args);
             let block = Block::new(vec![call]);
             let body = DefBody::new(EQUAL, block, DefId(0));
-            self.emit_subr_def(Some(class_ident.inspect()), sig, body);
+            self.emit_subr_def(sig, body);
         } else {
             let params = Params::empty();
             let bounds = TypeBoundSpecs::empty();
@@ -4943,7 +4589,7 @@ impl PyCodeGenerator {
             let call = class.call_expr(Args::empty());
             let block = Block::new(vec![call]);
             let body = DefBody::new(EQUAL, block, DefId(0));
-            self.emit_subr_def(Some(class_ident.inspect()), sig, body);
+            self.emit_subr_def(sig, body);
         }
     }
 
@@ -4980,16 +4626,10 @@ impl PyCodeGenerator {
             flags,
         ));
         self.emit_frame_cells(cell_names);
-        let idx_copy_free_vars = if self.opcode_set.is_3_11_plus() {
-            let idx_copy_free_vars = self.lasti();
-            self.write_instr(self.opcode_set.copy_free_vars());
-            self.write_arg(0);
-            self.write_instr(self.opcode_set.resume());
-            self.write_arg(0);
-            idx_copy_free_vars
-        } else {
-            0
-        };
+        let idx_copy_free_vars = self.lasti();
+        self.write_instr(self.opcode_set.copy_free_vars());
+        self.write_arg(0);
+        self.emit_resume();
         let init_stack_len = self.stack_len();
         for guard in guards {
             if let GuardClause::Bind(bind) = guard {
@@ -5030,10 +4670,8 @@ impl PyCodeGenerator {
         let freevars_len = self.cur_block_codeobj().freevars.len();
         if freevars_len > 0 {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::Nested as u32;
-            if self.opcode_set.is_3_11_plus() {
-                self.edit_code(idx_copy_free_vars + 1, freevars_len);
-            }
-        } else if self.opcode_set.is_3_11_plus() {
+            self.edit_code(idx_copy_free_vars + 1, freevars_len);
+        } else {
             // cancel copying
             let code = self.cur_block_codeobj().code.get(idx_copy_free_vars);
             debug_assert_eq!(code, Some(&self.opcode_set.copy_free_vars()));
@@ -5238,7 +4876,7 @@ impl PyCodeGenerator {
         self.emit_load_name_instr(Identifier::private("#path"));
         self.emit_load_method_instr(Identifier::static_public("append"), BoundAttr);
         self.emit_load_const(erg_core_path().to_str().unwrap());
-        self.emit_call_instr(1, BoundAttr);
+        self.emit_call_instr(1);
         self.stack_dec();
         self.emit_pop_top();
         let erg_std_mod = Identifier::static_public("_erg_std_prelude");
@@ -5288,16 +4926,6 @@ impl PyCodeGenerator {
         );
     }
 
-    fn load_fake_generic(&mut self) {
-        self.emit_global_import_items(
-            Identifier::static_public("_erg_type"),
-            vec![(
-                Identifier::static_public("FakeGenericAlias"),
-                Some(Identifier::private("#FakeGenericAlias")),
-            )],
-        );
-    }
-
     fn load_generic_alias(&mut self) {
         self.emit_global_import_items(
             Identifier::static_public("_erg_type"),
@@ -5318,16 +4946,6 @@ impl PyCodeGenerator {
         );
     }
 
-    fn load_builtins(&mut self) {
-        self.emit_global_import_items(
-            Identifier::static_public("_erg_builtins"),
-            vec![(
-                Identifier::static_public("sum"),
-                Some(Identifier::private("#sum")),
-            )],
-        );
-    }
-
     pub fn emit(&mut self, hir: HIR) -> CodeObj {
         log!(info "the code-generating process has started.{RESET}");
         self.captures = collect_captures(&hir.module);
@@ -5343,10 +4961,7 @@ impl PyCodeGenerator {
             0,
         ));
         self.mut_cur_block().kind = UnitKind::Module;
-        if self.opcode_set.is_3_11_plus() {
-            self.write_instr(self.opcode_set.resume());
-            self.write_arg(0);
-        }
+        self.emit_resume();
         if !self.cfg.no_std && !self.prelude_loaded {
             self.load_prelude();
         }

@@ -1,0 +1,27 @@
+# 3.15's GET_ITER pushes an index next to the iterator, and the pair stays on the
+# stack while the body runs. Loops nested in one another, a call with arguments
+# under way inside them, and a `return` out of the middle all have to agree on it.
+sum_all!(xss: [[Nat; 2]; 2]) =
+    total = !0
+    for! xss, xs =>
+        for! xs, x =>
+            for! 0..<2, i =>
+                total.update! t -> t + x * (i + 1)
+    total
+assert sum_all!([[1, 2], [3, 4]]) == 30
+
+find!(xs: [Int; 4], n: Int): Bool =
+    for! xs, x =>
+        if! x == n, do!:
+            find!::return True
+    False
+assert find!([1, 2, 3, 4], 3)
+assert not find!([1, 2, 3, 4], 5)
+
+for! [], _ =>
+    print! "never"
+
+# CALL_FUNCTION_EX got an inline cache entry
+args = [1, 2, 3]
+print! *args
+print! 0, *args, sep := "-"

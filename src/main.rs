@@ -3,7 +3,7 @@ extern crate erg_compiler;
 extern crate erg_parser;
 
 use erg_common::config::{ErgConfig, ErgMode::*};
-use erg_common::env::EmbeddedLib;
+use erg_common::env::{EmbeddedLib, opt_which_python};
 use erg_common::spawn::exec_new_thread;
 use erg_common::traits::{ExitStatus, Runnable};
 
@@ -21,6 +21,16 @@ use erg::{DummyVM, PackageManagerRunner};
 
 fn run() {
     let cfg = ErgConfig::parse();
+    // these two generate code for the interpreter and cannot start without one
+    let needs_python = match cfg.mode {
+        Compile => cfg.py_magic_num.is_none() || cfg.target_version.is_none(),
+        Execute => cfg.py_command.is_none(),
+        _ => false,
+    };
+    if needs_python && let Err(err) = opt_which_python() {
+        eprintln!("{err}");
+        std::process::exit(1);
+    }
     let stat = match cfg.mode {
         Lex => LexerRunner::run(cfg),
         Parse => ParserRunner::run(cfg),

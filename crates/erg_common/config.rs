@@ -14,7 +14,7 @@ use crate::io::{Input, Output};
 use crate::levenshtein::get_similar_name;
 use crate::normalize_path;
 use crate::python_util::{PythonVersion, detect_magic_number, get_python_version};
-use crate::serialize::{get_magic_num_from_bytes, get_ver_from_magic_num};
+use crate::serialize::{get_magic_num_from_bytes, opt_ver_from_magic_num};
 
 #[cfg(not(feature = "pylib"))]
 use erg_proc_macros::{new, pyclass, pymethods};
@@ -534,8 +534,9 @@ impl ErgConfig {
                         .expect("the value of `--py-command` is not passed")
                         .parse::<String>()
                         .expect("the value of `-py-command` is not a valid Python command");
+                    let version = get_python_version(&py_command);
+                    cfg.target_version = Some(supported_version(version, "--py-command"));
                     cfg.py_magic_num = Some(detect_magic_number(&py_command));
-                    cfg.target_version = get_python_version(&py_command);
                     cfg.py_command = Some(Box::leak(py_command.into_boxed_str()));
                 }
                 "--hex-py-magic-num" | "--hex-python-magic-number" => {
@@ -545,8 +546,9 @@ impl ErgConfig {
                     let first_byte = u8::from_str_radix(&s_hex_magic_num[0..=1], 16).unwrap();
                     let second_byte = u8::from_str_radix(&s_hex_magic_num[2..=3], 16).unwrap();
                     let py_magic_num = get_magic_num_from_bytes(&[first_byte, second_byte, 0, 0]);
+                    let version = opt_ver_from_magic_num(py_magic_num);
+                    cfg.target_version = Some(supported_version(version, "--hex-py-magic-num"));
                     cfg.py_magic_num = Some(py_magic_num);
-                    cfg.target_version = Some(get_ver_from_magic_num(py_magic_num));
                 }
                 "--py-magic-num" | "--python-magic-number" => {
                     let py_magic_num = args
@@ -554,8 +556,9 @@ impl ErgConfig {
                         .expect("the value of `--py-magic-num` is not passed")
                         .parse::<u32>()
                         .expect("the value of `--py-magic-num` is not a number");
+                    let version = opt_ver_from_magic_num(py_magic_num);
+                    cfg.target_version = Some(supported_version(version, "--py-magic-num"));
                     cfg.py_magic_num = Some(py_magic_num);
-                    cfg.target_version = Some(get_ver_from_magic_num(py_magic_num));
                 }
                 "--py-server-timeout" => {
                     cfg.py_server_timeout = args
@@ -576,7 +579,8 @@ impl ErgConfig {
                         .expect("the value of `--target-version` is not passed")
                         .parse::<PythonVersion>()
                         .expect("the value of `--target-version` is not a valid Python version");
-                    cfg.target_version = Some(target_version);
+                    let version = supported_version(Some(target_version), "--target-version");
+                    cfg.target_version = Some(version);
                 }
                 "--transpile-target" | "--target" => {
                     let transpile_target = args
@@ -701,6 +705,28 @@ USAGE:
 
 /// Parses the `usize` value of an option, rejecting anything below `min`.
 ///
+/// The version an option selects, if Erg supports it. Bytecode for one version
+/// crashes another, so there is no guessing here.
+fn supported_version(version: Option<PythonVersion>, name: &str) -> PythonVersion {
+    match version {
+        Some(version) if version.is_supported() => version,
+        Some(version) => {
+            eprintln!(
+                "`{name}` selects Python {version}, which is not supported (supported: {})",
+                PythonVersion::supported_range()
+            );
+            process::exit(2);
+        }
+        None => {
+            eprintln!(
+                "`{name}` does not select a supported Python (supported: {})",
+                PythonVersion::supported_range()
+            );
+            process::exit(2);
+        }
+    }
+}
+
 /// Exits the way an unknown option does. A mistyped flag is a user error, and
 /// a Rust panic with a backtrace note is not how to report one.
 ///

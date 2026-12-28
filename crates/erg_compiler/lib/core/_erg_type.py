@@ -1,12 +1,5 @@
-try:
-    from typing import Union
-except ImportError:
-    import warnings
-
-    warnings.warn("`typing.Union` is not available. Please use Python 3.8+.")
-
-    class Union:
-        pass
+from types import GenericAlias
+from typing import Union
 
 
 class UnionType:
@@ -22,23 +15,6 @@ class UnionType:
 
     def __repr__(self):
         return self.__str__()
-
-
-class FakeGenericAlias:
-    __name__: str
-    __origin__: type
-    __args__: list  # list[type]
-
-    def __init__(self, origin, *args):
-        self.__name__ = origin.__name__
-        self.__origin__ = origin
-        self.__args__ = args
-
-
-try:
-    from types import GenericAlias
-except ImportError:
-    GenericAlias = FakeGenericAlias
 
 
 class StructuralType:
@@ -66,9 +42,7 @@ class StructuralType:
 
 
 def is_type(x) -> bool:
-    return isinstance(
-        x, (type, FakeGenericAlias, GenericAlias, UnionType, StructuralType)
-    )
+    return isinstance(x, (type, GenericAlias, UnionType, StructuralType))
 
 
 def _record_fields(obj):
@@ -150,7 +124,7 @@ def is_ge(lhs, rhs):
 
 # The behavior of `builtins.isinstance` depends on the Python version.
 def _isinstance(obj, classinfo) -> bool:
-    if isinstance(classinfo, (FakeGenericAlias, GenericAlias, UnionType)):
+    if isinstance(classinfo, (GenericAlias, UnionType)):
         if classinfo.__origin__ == Union:
             return any(_isinstance(obj, t) for t in classinfo.__args__)
         else:

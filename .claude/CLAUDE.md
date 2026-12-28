@@ -137,25 +137,30 @@ stub is resolved (`Input::resolve_pyi`, PEP 561 `-stubs` packages supported, gat
 
 ## CI Requirements
 
-- Tests pass on Windows, Ubuntu, macOS with Python 3.7-3.11
+- Tests pass on Windows, Ubuntu, macOS with Python 3.11-3.15
 - No clippy warnings (`-D warnings`)
 - ELS tests use nextest with retries due to timing sensitivity
 
 ## Runtime Requirement
 
-Python 3.7+ interpreter required. The build script (build.rs) detects Python version at compile time.
+Python 3.11-3.15 required: the versions CPython still maintains. The range is
+`PythonVersion::SUPPORTED_MINORS` (erg_common/python_util.rs); anything outside it is refused with
+an error, never guessed at. `pyfinder::find_python` takes the interpreter the project chose (config,
+venv, conda, poetry, pyenv) or fails if that one is unsupported, and otherwise the first supported
+one installed: `python3` on `PATH`, `python3.15`...`python3.11`, `uv python find`.
+The build script (build.rs) detects Python version at compile time.
 Use `--py-command <path>` to target a specific interpreter (e.g. `--py-command python3.13`).
 
 ## Python Bytecode Versioning
 
-The codegen targets multiple Python bytecode versions (3.7–3.14). Version-specific logic is split across:
+The codegen targets multiple Python bytecode versions (3.11–3.15). Version-specific logic is split across:
 
 ### Key Files
 
 | File | Role |
 | ---- | ---- |
 | `crates/erg_common/opcodeNNN.rs` | Opcode enums with raw numeric values per Python version |
-| `crates/erg_common/opcode.rs` | `CommonOpcode` enum — shared opcode names with 3.7–3.12 numeric values |
+| `crates/erg_common/opcode.rs` | `CommonOpcode` enum — shared opcode names with 3.11/3.12 numeric values |
 | `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — dispatch layer: method per opcode, returns correct `u8` for target version |
 | `crates/erg_compiler/codegen.rs` | Main codegen — uses `CommonOpcode::*` and `self.opcode_set.*()` |
 | `crates/erg_common/serialize.rs` | Magic number, .pyc header format |
@@ -182,7 +187,8 @@ self.write_instr(self.opcode_set.call());  // u8, already correct for target ver
 4. If opcodes are renumbered (like 3.13): update `translate_common()` match table
 5. Check for new/removed/changed cache entries and update `cache_entries_*()` methods
 6. Check for semantic changes (stack layout, instruction format, calling convention)
-7. Add `tests/bytecodeNNN/` with `.er` test files, `python_ref/*.py`, `run_tests.sh`, `compare_bytecode.sh`
+7. Widen `PythonVersion::SUPPORTED_MINORS` and add the magic number range to `opt_ver_from_magic_num()`
+8. Add `tests/bytecodeNNN/` with `.er` test files, `python_ref/*.py`, `run_tests.sh`, `compare_bytecode.sh`
 
 **Common pitfalls when adding versions:**
 
@@ -193,23 +199,26 @@ self.write_instr(self.opcode_set.call());  // u8, already correct for target ver
 
 ### Version-Specific Differences Summary
 
-| Change | 3.11 | 3.12 | 3.13 | 3.14 |
-| ------ | ---- | ---- | ---- | ---- |
-| PRECALL | yes | removed | removed | removed |
-| LOAD_METHOD | separate opcode | merged into LOAD_ATTR | pseudo-op (=LOAD_ATTR) | pseudo-op |
-| LOAD_CLOSURE | separate opcode | separate opcode | pseudo-op (=LOAD_FAST) | pseudo-op |
-| KW_NAMES | yes | yes | removed → CALL_KW | removed |
-| COMPARE_OP arg | raw cmp | `(cmp<<4)\|mask` | `(cmp<<5)\|mask` | `(cmp<<5)\|mask` |
-| Opcode numbering | classic | classic | **completely renumbered** | renumbered (shifted from 3.13) |
-| PUSH_NULL order | before callable | before callable | **after callable** | after callable |
-| TO_BOOL before conditional jumps | no | no | **required (3 CACHE)** | required (3 CACHE) |
-| POP_JUMP_IF_FALSE cache | 0 | 0 | 1 | 1 |
-| JUMP_BACKWARD cache | 0 | 0 | 1 | 1 |
-| BINARY_OP cache | 1 | 1 | 1 | **5** |
-| BINARY_SUBSCR | yes | yes | yes | **removed → BINARY_OP 26** |
-| MAKE_FUNCTION | flags arg | flags arg | **no arg → SET_FUNCTION_ATTRIBUTE** | no arg → SET_FUNCTION_ATTRIBUTE |
-| FOR_ITER exhaustion | — | END_FOR (pops 2) | **END_FOR (pops 1) + POP_TOP** | END_FOR (pops 1) + POP_ITER |
-| LOAD_ASSERTION_ERROR | yes | yes | yes | **removed → LOAD_COMMON_CONSTANT** |
+| Change | 3.11 | 3.12 | 3.13 | 3.14 | 3.15 |
+| ------ | ---- | ---- | ---- | ---- | ---- |
+| PRECALL | yes | removed | removed | removed | removed |
+| LOAD_METHOD | separate opcode | merged into LOAD_ATTR | pseudo-op (=LOAD_ATTR) | pseudo-op | pseudo-op |
+| LOAD_CLOSURE | separate opcode | separate opcode | pseudo-op (=LOAD_FAST) | pseudo-op | pseudo-op |
+| KW_NAMES | yes | yes | removed → CALL_KW | removed | removed |
+| COMPARE_OP arg | raw cmp | `(cmp<<4)\|mask` | `(cmp<<5)\|mask` | `(cmp<<5)\|mask` | `(cmp<<5)\|mask` |
+| Opcode numbering | classic | classic | **completely renumbered** | renumbered (shifted from 3.13) | renumbered (shifted from 3.14) |
+| PUSH_NULL order | before callable | before callable | **after callable** | after callable | after callable |
+| TO_BOOL before conditional jumps | no | no | **required (3 CACHE)** | required (3 CACHE) | required (3 CACHE) |
+| POP_JUMP_IF_FALSE cache | 0 | 0 | 1 | 1 | 1 |
+| JUMP_BACKWARD cache | 0 | 0 | 1 | 1 | 1 |
+| BINARY_OP cache | 1 | 1 | 1 | **5** | 5 |
+| BINARY_SUBSCR | yes | yes | yes | **removed → BINARY_OP 26** | removed |
+| MAKE_FUNCTION | flags arg | flags arg | **no arg → SET_FUNCTION_ATTRIBUTE** | no arg → SET_FUNCTION_ATTRIBUTE | no arg → SET_FUNCTION_ATTRIBUTE |
+| FOR_ITER exhaustion | — | END_FOR (pops 2) | **END_FOR (pops 1) + POP_TOP** | END_FOR (pops 1) + POP_ITER | END_FOR (pops 1) + POP_ITER (**pops 2**) |
+| LOAD_ASSERTION_ERROR | yes | yes | yes | **removed → LOAD_COMMON_CONSTANT** | removed |
+| GET_ITER pushes | iterator | iterator | iterator | iterator | **iterator + index** |
+| IMPORT_NAME arg | namei | namei | namei | namei | **`namei<<2`** |
+| GET_ITER / RESUME / CALL_FUNCTION_EX cache | 0 | 0 | 0 | 0 | **1** |
 
 ### Closures (cells)
 
@@ -238,8 +247,7 @@ Codegen follows CPython's model; the pieces that have to agree are spread out:
   so `remap_localsplus` renumbers every slot instruction at unit end to
   `CodeObj::localsplus_layout` (locals in order, captured ones marked cells in place,
   freevars last). The serializer uses the same function; they must not disagree.
-- Before 3.11, a deref/`LOAD_CLOSURE` indexes `cellvars ++ freevars`, and the closure
-  tuple is built in the *callee's* freevars order.
+- The closure tuple is built in the *callee's* freevars order.
 - Variables bound in inlined control blocks (`if` branches, loop bodies, `match` arms,
   `with!` blocks) and the blocks' parameters are fast locals of the host frame
   (`store_kind` / `block_param_kind`, keyed on `UnitKind`). They used to be stored by
@@ -274,6 +282,7 @@ them becomes a function too.
 bash tests/bytecode312/run_tests.sh [python_path]
 bash tests/bytecode313/run_tests.sh [python_path]
 bash tests/bytecode314/run_tests.sh [python_path]
+bash tests/bytecode315/run_tests.sh [python_path]
 
 # Compare Erg vs CPython bytecode
 bash tests/bytecode314/compare_bytecode.sh [python_path] [test_name]
@@ -373,7 +382,7 @@ Use `#[exec_new_thread]` attribute for tests requiring large stack size.
 | `/add-test` | `/add-test <ok\|err> <feature>` | Add a should_ok / should_err test case |
 | `/error-msg` | `/error-msg <text or ErrorKind>` | Find, explain, or edit error messages across all languages |
 | `/pyinterop` | `/pyinterop <module or issue>` | Debug Python interop issues (pyimport, .d.er stubs, module resolution) |
-| `/pyver` | `/pyver <ver> [compile\|run\|test\|dis\|compare\|opcodes] [file]` | Compile and test against a specific Python version (3.10-3.14 via uv) |
+| `/pyver` | `/pyver <ver> [compile\|run\|test\|dis\|compare\|opcodes] [file]` | Compile and test against a specific Python version (3.11-3.15 via uv) |
 
 ## Claude Code Agents (Task Subagents)
 

@@ -1645,8 +1645,7 @@ impl PyScriptGenerator {
         // defines nothing of its own leaves it empty, which Python does not accept
         let out = &mut String::new();
         if !classdef.obj.typ().is_monomorphic() {
-            // `Box[Int]` at run time forwards to `Box`; `_erg_type`'s
-            // `GenericAlias` is the standard one, or a stand-in before 3.9
+            // `Box[Int]` at run time forwards to `Box`
             self.load_module_if_not("_erg_type");
             push_indent(out, self.level + 1);
             out.push_str("__class_getitem__ = classmethod(GenericAlias)\n");

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::fn_name_full;
+use crate::python_util::{PythonVersion, get_python_version};
 
 /// Where a Python interpreter was discovered (kept for diagnostics).
 ///
@@ -31,6 +32,8 @@ pub enum PythonSource {
     Pyenv,
     /// found on `PATH` (`which` / `where`)
     SystemPath,
+    /// an interpreter `uv` manages (`uv python find`)
+    Uv,
 }
 
 /// A discovered interpreter and how it was found.
@@ -248,25 +251,85 @@ fn from_system_path() -> Option<PythonInterpreter> {
     None
 }
 
-/// The ordered chain of discovery strategies. Earlier entries win.
-const RESOLVERS: &[fn() -> Option<PythonInterpreter>] = &[
+/// `python3.15`, `python3.14`, ... on `PATH`, newest first.
+fn from_versioned_path() -> Option<PythonInterpreter> {
+    let finder = if cfg!(windows) { "where" } else { "which" };
+    PythonVersion::SUPPORTED_MINORS.rev().find_map(|minor| {
+        let out = shell_capture(&format!("{finder} python3.{minor}"))?;
+        let first = out.lines().next()?.trim();
+        (!first.is_empty())
+            .then(|| PythonInterpreter::new(PathBuf::from(first), PythonSource::SystemPath))
+    })
+}
+
+fn from_uv() -> Option<PythonInterpreter> {
+    let minors = PythonVersion::SUPPORTED_MINORS;
+    let request = format!(">=3.{},<3.{}", minors.start(), minors.end() + 1);
+    let out = shell_capture(&format!("uv python find \"{request}\""))?;
+    let path = PathBuf::from(out.trim());
+    path.is_file()
+        .then(|| PythonInterpreter::new(path, PythonSource::Uv))
+}
+
+type Resolver = fn() -> Option<PythonInterpreter>;
+
+/// Interpreters the user or the project chose. The first one found is the
+/// answer even when Erg does not support its version: running the program on
+/// another interpreter would leave that environment's packages behind.
+const CHOSEN: &[Resolver] = &[
     from_config,
     from_virtual_env,
     from_conda,
     from_local_venv,
     from_poetry,
     from_pyenv,
-    from_system_path,
 ];
 
+/// Interpreters that merely happen to be installed. An unsupported one is
+/// passed over: `python3` is 3.9 on macOS whatever else is there.
+const INSTALLED: &[Resolver] = &[from_system_path, from_versioned_path, from_uv];
+
 /// Locate the Python interpreter to use, trying each strategy in priority order.
+/// Its version is always one Erg supports.
 ///
 /// 採用すべき Python インタプリタを、優先順位順に各戦略を試して探索する。
 pub fn find_python() -> Result<PythonInterpreter, String> {
-    RESOLVERS
-        .iter()
-        .find_map(|resolve| resolve())
-        .ok_or_else(|| format!("{}: python not found", fn_name_full!()))
+    if let Some(py) = CHOSEN.iter().find_map(|resolve| resolve()) {
+        return match get_python_version(&py.command()) {
+            Some(version) if !version.is_supported() => Err(unsupported(&py, version)),
+            // one that does not tell its version is left to fail where it is used
+            _ => Ok(py),
+        };
+    }
+    let mut passed_over = None;
+    for resolve in INSTALLED {
+        let Some(py) = resolve() else {
+            continue;
+        };
+        match get_python_version(&py.command()) {
+            Some(version) if version.is_supported() => return Ok(py),
+            Some(version) => {
+                passed_over.get_or_insert_with(|| unsupported(&py, version));
+            }
+            None => {}
+        }
+    }
+    Err(passed_over.unwrap_or_else(|| {
+        format!(
+            "{}: python not found ({} is required)",
+            fn_name_full!(),
+            PythonVersion::supported_range()
+        )
+    }))
+}
+
+fn unsupported(py: &PythonInterpreter, version: PythonVersion) -> String {
+    format!(
+        "{} is Python {version}, which Erg does not support ({} is required). \
+        Install a supported version, or select one with `--py-command`",
+        py.command(),
+        PythonVersion::supported_range()
+    )
 }
 
 #[cfg(test)]
@@ -290,6 +353,16 @@ mod tests {
         assert_eq!(found.file_name().unwrap(), exe);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// whatever is installed, an interpreter Erg cannot target is never the answer
+    #[test]
+    fn found_python_is_supported() {
+        if let Ok(py) = find_python()
+            && let Some(version) = get_python_version(&py.command())
+        {
+            assert!(version.is_supported(), "{py:?} is {version}");
+        }
     }
 
     /// discovery must never panic regardless of the host environment

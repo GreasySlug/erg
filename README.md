@@ -159,11 +159,11 @@
 
 ## Requirements
 
-A [Python3 (3.7~3.14)](https://www.python.org/) interpreter is required. If it is already installed on your machine, no setup is required.
+A [Python3 (3.11~3.15)](https://www.python.org/) interpreter is required. If it is already installed on your machine, no setup is required.
 
 ## Installation
 
-Erg compiles to Python bytecode, so a Python 3.7+ interpreter has to be on the machine however you install Erg.
+Erg compiles to Python bytecode, so a Python 3.11+ interpreter has to be on the machine however you install Erg.
 
 ### Installer (recommended)
 

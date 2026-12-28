@@ -13,9 +13,9 @@ use crate::python_util::PythonVersion;
 // 10~ byte: marshalled code objects
 // the unary magic number of Python bytecode
 // magic number = version number (2byte) + 168624128 (0x0A0D0000)
-// e.g. Python 3.7.4 b5's version number: 3394
-// -> magic number: 0x0AD0D042
-// -> bytes (little endian): 42 0D 0D 0A
+// e.g. Python 3.11's version number: 3495
+// -> magic number: 0x0A0D0DA7
+// -> bytes (little endian): A7 0D 0D 0A
 pub const fn get_magic_num_bytes(python_ver: u32) -> [u8; 4] {
     pub const PREFIX: u32 = 0xA0D0000;
     (PREFIX | python_ver).to_le_bytes()
@@ -31,18 +31,24 @@ pub const fn get_magic_num_from_bytes(bytes: &[u8; 4]) -> u32 {
 /// - 3.12: 3500–3531 (final 3.12b1: 3531)
 /// - 3.13: 3550–3571+ (3.13a1: 3550, 3.13b1: 3571)
 /// - 3.14: 3600–3627+ (3.14a1: 3600, 3.14rc3: 3627)
-pub const fn get_ver_from_magic_num(magic_num: u32) -> PythonVersion {
+/// - 3.15: 3650–3666+ (3.15a1: 3650, 3.15.0: 3666)
+///
+/// `None` for a version Erg does not support.
+pub const fn opt_ver_from_magic_num(magic_num: u32) -> Option<PythonVersion> {
     match magic_num {
-        3360..=3379 => PythonVersion::new(3, Some(6), Some(0)),
-        3390..=3394 => PythonVersion::new(3, Some(7), Some(0)),
-        3400..=3413 => PythonVersion::new(3, Some(8), Some(0)),
-        3420..=3425 => PythonVersion::new(3, Some(9), Some(0)),
-        3430..=3439 => PythonVersion::new(3, Some(10), Some(0)), // main: 3439
-        3450..=3495 => PythonVersion::new(3, Some(11), Some(0)), // 3.11a1–3.11b4
-        3500..=3531 => PythonVersion::new(3, Some(12), Some(0)), // 3.12a1–3.12b1
-        3550..=3599 => PythonVersion::new(3, Some(13), Some(0)), // 3.13a1–
-        3600..=3649 => PythonVersion::new(3, Some(14), Some(0)), // 3.14a1–
-        _ => panic!("unknown magic number (unsupported Python version)"),
+        3450..=3495 => Some(PythonVersion::V3_11), // 3.11a1–3.11b4
+        3500..=3531 => Some(PythonVersion::V3_12), // 3.12a1–3.12b1
+        3550..=3599 => Some(PythonVersion::V3_13), // 3.13a1–
+        3600..=3649 => Some(PythonVersion::V3_14), // 3.14a1–
+        3650..=3699 => Some(PythonVersion::V3_15), // 3.15a1–
+        _ => None,
+    }
+}
+
+pub const fn get_ver_from_magic_num(magic_num: u32) -> PythonVersion {
+    match opt_ver_from_magic_num(magic_num) {
+        Some(ver) => ver,
+        None => panic!("unknown magic number (unsupported Python version)"),
     }
 }
 

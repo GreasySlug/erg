@@ -47,6 +47,6 @@ Tests:    PASS/FAIL (N passed, N failed, N ignored)
 ## CI Environment Reference
 
 - Platforms: Windows, Ubuntu, macOS
-- Python: 3.7-3.11
+- Python: 3.11-3.15
 - ELS tests use nextest with retries
 - Feature flags: see `doc/EN/dev_guide/build_features.md`

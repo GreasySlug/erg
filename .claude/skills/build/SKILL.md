@@ -43,7 +43,7 @@ Build the Erg compiler with specific feature combinations.
 
 ## If Build Fails
 
-1. Check that Python 3.7-3.14 is available (`python3 --version`)
+1. Check that Python 3.11-3.15 is available (`python3 --version`)
 2. For native compiler: ensure LLVM 14+ is installed (`llvm-config --version`)
 3. Check feature flag compatibility
 4. Show the full error output for diagnosis

@@ -36,11 +36,12 @@ const SWEPT: &[(&str, bool)] = &[
     ("tests/should_err", false),
     ("tests/not_yet", true),
     ("tests/linter", true),
-    // the same fixtures for each Python version; swept three times over so the
+    // the same fixtures for each Python version; swept four times over so the
     // coverage check below stays exhaustive without an exception
     ("tests/bytecode312", true),
     ("tests/bytecode313", true),
     ("tests/bytecode314", true),
+    ("tests/bytecode315", true),
     // written to exercise the parser, so the densest syntax in the tree -- and
     // two files that are deliberately unlexable
     ("crates/erg_parser/tests", false),

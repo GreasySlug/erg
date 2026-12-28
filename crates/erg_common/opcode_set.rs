@@ -7,70 +7,44 @@
 //! 2. Adding a variant here and in `from_python_version`.
 //! 3. Implementing the dispatch in each method below.
 
-use crate::opcode308::Opcode308;
-use crate::opcode309::Opcode309;
-use crate::opcode310::Opcode310;
 use crate::opcode311::Opcode311;
 use crate::opcode312::Opcode312;
 use crate::opcode313::Opcode313;
 use crate::opcode314::Opcode314;
+use crate::opcode315::Opcode315;
 use crate::python_util::PythonVersion;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum OpcodeSetVersion {
-    V308,
-    V309,
-    V310,
     #[default]
     V311,
     V312,
     V313,
     V314,
+    V315,
 }
 
 impl OpcodeSetVersion {
     pub fn from_python_version(v: PythonVersion) -> Self {
         match v.minor {
-            Some(7) | Some(8) => Self::V308,
-            Some(9) => Self::V309,
-            Some(10) => Self::V310,
-            Some(11) => Self::V311,
             Some(12) => Self::V312,
             Some(13) => Self::V313,
             Some(14) => Self::V314,
-            _ if v.minor.map(|m| m >= 14).unwrap_or(false) => Self::V314,
-            _ if v.minor.map(|m| m >= 12).unwrap_or(false) => Self::V312,
-            _ if v.minor.map(|m| m >= 11).unwrap_or(false) => Self::V311,
-            _ if v.minor.map(|m| m >= 10).unwrap_or(false) => Self::V310,
-            _ => Self::V311, // default to 3.11
+            // a version newer than the newest one known is `PythonVersion::is_supported`'s
+            // to refuse; this is the closest guess
+            Some(m) if m >= 15 => Self::V315,
+            _ => Self::V311,
         }
     }
 
     pub fn minor(&self) -> Option<u8> {
         match self {
-            Self::V308 => Some(8),
-            Self::V309 => Some(9),
-            Self::V310 => Some(10),
             Self::V311 => Some(11),
             Self::V312 => Some(12),
             Self::V313 => Some(13),
             Self::V314 => Some(14),
+            Self::V315 => Some(15),
         }
-    }
-
-    /// True for 3.9+ (IS_OP, etc.).
-    pub fn is_3_9_plus(&self) -> bool {
-        self.minor().map(|m| m >= 9).unwrap_or(false)
-    }
-
-    /// True for 3.10+ (LOAD_ASSERTION_ERROR, BEFORE_WITH, word-sized jump args, etc.).
-    pub fn is_3_10_plus(&self) -> bool {
-        self.minor().map(|m| m >= 10).unwrap_or(false)
-    }
-
-    /// True for 3.11+ (CALL/PRECALL, COPY, RESUME, etc.).
-    pub fn is_3_11_plus(&self) -> bool {
-        self.minor().map(|m| m >= 11).unwrap_or(false)
     }
 
     /// True for 3.12+ (PRECALL removed in 3.12).
@@ -83,12 +57,6 @@ impl OpcodeSetVersion {
         self.minor() == Some(11)
     }
 
-    /// Jump argument divisor: 3.10+ uses word-sized (2-byte) instruction units,
-    /// so jump targets are divided by 2; 3.9 and below use byte offsets directly.
-    pub fn jump_unit_size(&self) -> usize {
-        if self.is_3_10_plus() { 2 } else { 1 }
-    }
-
     /// True for 3.13+ (renumbered opcodes, new cache entries for jumps, etc.).
     pub fn is_3_13_plus(&self) -> bool {
         self.minor().map(|m| m >= 13).unwrap_or(false)
@@ -99,13 +67,18 @@ impl OpcodeSetVersion {
         self.minor().map(|m| m >= 14).unwrap_or(false)
     }
 
-    /// CALL (3.11+) or CALL_FUNCTION (3.10 and below).
+    /// True for 3.15+ (GET_ITER pushes two values, IMPORT_NAME's argument is shifted, etc.).
+    pub fn is_3_15_plus(&self) -> bool {
+        self.minor().map(|m| m >= 15).unwrap_or(false)
+    }
+
+    /// CALL.
     pub fn call(&self) -> u8 {
         match self {
-            Self::V308 | Self::V309 | Self::V310 => Opcode310::CALL_FUNCTION as u8,
             Self::V311 | Self::V312 => Opcode311::CALL as u8,
             Self::V313 => Opcode313::CALL as u8,
             Self::V314 => Opcode314::CALL as u8,
+            Self::V315 => Opcode315::CALL as u8,
         }
     }
 
@@ -118,55 +91,55 @@ impl OpcodeSetVersion {
         }
     }
 
-    /// COPY (3.11+) or DUP_TOP (3.10 and below).
+    /// COPY; `COPY 1` is what DUP_TOP was.
     pub fn copy(&self) -> u8 {
         match self {
-            Self::V308 | Self::V309 | Self::V310 => Opcode310::DUP_TOP as u8,
             Self::V311 | Self::V312 => Opcode311::COPY as u8,
             Self::V313 => Opcode313::COPY as u8,
             Self::V314 => Opcode314::COPY as u8,
+            Self::V315 => Opcode315::COPY as u8,
         }
     }
 
-    /// SWAP (3.11+) or ROT_TWO (3.10 and below).
+    /// SWAP; `SWAP 2` is what ROT_TWO was.
     pub fn swap(&self) -> u8 {
         match self {
-            Self::V308 | Self::V309 | Self::V310 => Opcode310::ROT_TWO as u8,
             Self::V311 | Self::V312 => Opcode311::SWAP as u8,
             Self::V313 => Opcode313::SWAP as u8,
             Self::V314 => Opcode314::SWAP as u8,
+            Self::V315 => Opcode315::SWAP as u8,
         }
     }
 
     pub fn load_deref(&self) -> u8 {
         match self {
-            Self::V308 | Self::V309 | Self::V310 => Opcode310::LOAD_DEREF as u8,
             Self::V311 => Opcode311::LOAD_DEREF as u8,
             Self::V312 => Opcode312::LOAD_DEREF as u8,
             Self::V313 => Opcode313::LOAD_DEREF as u8,
             Self::V314 => Opcode314::LOAD_DEREF as u8,
+            Self::V315 => Opcode315::LOAD_DEREF as u8,
         }
     }
 
     pub fn store_deref(&self) -> u8 {
         match self {
-            Self::V308 | Self::V309 | Self::V310 => Opcode310::STORE_DEREF as u8,
             Self::V311 => Opcode311::STORE_DEREF as u8,
             Self::V312 => Opcode312::STORE_DEREF as u8,
             Self::V313 => Opcode313::STORE_DEREF as u8,
             Self::V314 => Opcode314::STORE_DEREF as u8,
+            Self::V315 => Opcode315::STORE_DEREF as u8,
         }
     }
 
     pub fn load_closure(&self) -> u8 {
         match self {
-            Self::V308 | Self::V309 | Self::V310 => Opcode310::LOAD_CLOSURE as u8,
             Self::V311 => Opcode311::LOAD_CLOSURE as u8,
             Self::V312 => Opcode312::LOAD_CLOSURE as u8,
             // 3.13+: LOAD_CLOSURE is a pseudo-op; maps to LOAD_FAST in bytecode
             Self::V313 => Opcode313::LOAD_FAST as u8,
             // 3.14: LOAD_CLOSURE is a pseudo-op; maps to LOAD_FAST in bytecode
             Self::V314 => Opcode314::LOAD_FAST as u8,
+            Self::V315 => Opcode315::LOAD_FAST as u8,
         }
     }
 
@@ -176,7 +149,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::RESUME as u8,
             Self::V313 => Opcode313::RESUME as u8,
             Self::V314 => Opcode314::RESUME as u8,
-            _ => Opcode310::NOP as u8, // no RESUME before 3.11
+            Self::V315 => Opcode315::RESUME as u8,
         }
     }
 
@@ -186,25 +159,25 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::COPY_FREE_VARS as u8,
             Self::V313 => Opcode313::COPY_FREE_VARS as u8,
             Self::V314 => Opcode314::COPY_FREE_VARS as u8,
-            _ => Opcode310::NOP as u8,
+            Self::V315 => Opcode315::COPY_FREE_VARS as u8,
         }
     }
 
-    /// MAKE_CELL (3.11+). Not used for 3.10 and below; returns 0.
+    /// MAKE_CELL.
     pub fn make_cell(&self) -> u8 {
         match self {
             Self::V311 => Opcode311::MAKE_CELL as u8,
             Self::V312 => Opcode312::MAKE_CELL as u8,
             Self::V313 => Opcode313::MAKE_CELL as u8,
             Self::V314 => Opcode314::MAKE_CELL as u8,
-            _ => 0,
+            Self::V315 => Opcode315::MAKE_CELL as u8,
         }
     }
 
     /// Whether `byte` is one of this version's jump opcodes.
     ///
     /// A sanity check for the places that patch a jump argument after the fact:
-    /// `CommonOpcode::is_jump_op` reads the 3.7-3.12 numbering, which 3.13
+    /// `CommonOpcode::is_jump_op` reads the numbering used up to 3.12, which 3.13
     /// renumbered out from under it.
     pub fn is_jump_op(&self, byte: u8) -> bool {
         [
@@ -221,13 +194,11 @@ impl OpcodeSetVersion {
 
     pub fn jump_forward(&self) -> u8 {
         match self {
-            Self::V308 => Opcode308::JUMP_FORWARD as u8,
-            Self::V309 => Opcode309::JUMP_FORWARD as u8,
-            Self::V310 => Opcode310::JUMP_FORWARD as u8,
             Self::V311 => Opcode311::JUMP_FORWARD as u8,
             Self::V312 => Opcode312::JUMP_FORWARD as u8,
             Self::V313 => Opcode313::JUMP_FORWARD as u8,
             Self::V314 => Opcode314::JUMP_FORWARD as u8,
+            Self::V315 => Opcode315::JUMP_FORWARD as u8,
         }
     }
 
@@ -237,33 +208,31 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::JUMP_BACKWARD as u8,
             Self::V313 => Opcode313::JUMP_BACKWARD as u8,
             Self::V314 => Opcode314::JUMP_BACKWARD as u8,
-            _ => Opcode309::JUMP_ABSOLUTE as u8,
+            Self::V315 => Opcode315::JUMP_BACKWARD as u8,
         }
     }
 
     pub fn pop_jump_forward_if_false(&self) -> u8 {
         match self {
-            Self::V310 => Opcode310::POP_JUMP_IF_FALSE as u8,
             Self::V311 => Opcode311::POP_JUMP_FORWARD_IF_FALSE as u8,
             Self::V312 => Opcode312::POP_JUMP_IF_FALSE as u8,
             // 3.13+: only POP_JUMP_IF_FALSE exists (forward-only, like 3.12)
             Self::V313 => Opcode313::POP_JUMP_IF_FALSE as u8,
             // 3.14: only POP_JUMP_IF_FALSE exists (forward-only, like 3.12/3.13)
             Self::V314 => Opcode314::POP_JUMP_IF_FALSE as u8,
-            _ => Opcode310::POP_JUMP_IF_FALSE as u8,
+            Self::V315 => Opcode315::POP_JUMP_IF_FALSE as u8,
         }
     }
 
     pub fn pop_jump_forward_if_true(&self) -> u8 {
         match self {
-            Self::V310 => Opcode310::POP_JUMP_IF_TRUE as u8,
             Self::V311 => Opcode311::POP_JUMP_FORWARD_IF_TRUE as u8,
             Self::V312 => Opcode312::POP_JUMP_IF_TRUE as u8,
             // 3.13+: only POP_JUMP_IF_TRUE exists (forward-only, like 3.12)
             Self::V313 => Opcode313::POP_JUMP_IF_TRUE as u8,
             // 3.14: only POP_JUMP_IF_TRUE exists (forward-only, like 3.12/3.13)
             Self::V314 => Opcode314::POP_JUMP_IF_TRUE as u8,
-            _ => Opcode310::POP_JUMP_IF_TRUE as u8,
+            Self::V315 => Opcode315::POP_JUMP_IF_TRUE as u8,
         }
     }
 
@@ -275,7 +244,7 @@ impl OpcodeSetVersion {
             Self::V313 => Opcode313::POP_JUMP_IF_FALSE as u8,
             // 3.14: no backward conditional jumps; use POP_JUMP_IF_FALSE
             Self::V314 => Opcode314::POP_JUMP_IF_FALSE as u8,
-            _ => Opcode310::POP_JUMP_IF_FALSE as u8,
+            Self::V315 => Opcode315::POP_JUMP_IF_FALSE as u8,
         }
     }
 
@@ -287,7 +256,7 @@ impl OpcodeSetVersion {
             Self::V313 => Opcode313::POP_JUMP_IF_TRUE as u8,
             // 3.14: no backward conditional jumps; use POP_JUMP_IF_TRUE
             Self::V314 => Opcode314::POP_JUMP_IF_TRUE as u8,
-            _ => Opcode310::POP_JUMP_IF_TRUE as u8,
+            Self::V315 => Opcode315::POP_JUMP_IF_TRUE as u8,
         }
     }
 
@@ -297,7 +266,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::PUSH_NULL as u8,
             Self::V313 => Opcode313::PUSH_NULL as u8,
             Self::V314 => Opcode314::PUSH_NULL as u8,
-            _ => Opcode310::NOP as u8,
+            Self::V315 => Opcode315::PUSH_NULL as u8,
         }
     }
 
@@ -309,7 +278,7 @@ impl OpcodeSetVersion {
             Self::V313 => 0,
             // 3.14: KW_NAMES removed; use CALL_KW instead
             Self::V314 => 0,
-            _ => 0, // not used before 3.11
+            Self::V315 => 0,
         }
     }
 
@@ -318,20 +287,19 @@ impl OpcodeSetVersion {
         match self {
             Self::V313 => Opcode313::CALL_KW as u8,
             Self::V314 => Opcode314::CALL_KW as u8,
+            Self::V315 => Opcode315::CALL_KW as u8,
             _ => 0,
         }
     }
 
     pub fn before_with(&self) -> u8 {
         match self {
-            Self::V308 => Opcode308::SETUP_WITH as u8,
-            Self::V309 => Opcode309::SETUP_WITH as u8,
-            Self::V310 => Opcode310::BEFORE_WITH as u8,
             Self::V311 => Opcode311::BEFORE_WITH as u8,
             Self::V312 => Opcode312::BEFORE_WITH as u8,
             Self::V313 => Opcode313::BEFORE_WITH as u8,
             // 3.14: BEFORE_WITH removed; use LOAD_SPECIAL pattern
             Self::V314 => 0,
+            Self::V315 => 0,
         }
     }
 
@@ -341,6 +309,7 @@ impl OpcodeSetVersion {
     pub fn load_special(&self) -> u8 {
         match self {
             Self::V314 => Opcode314::LOAD_SPECIAL as u8,
+            Self::V315 => Opcode315::LOAD_SPECIAL as u8,
             _ => 0,
         }
     }
@@ -351,7 +320,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::DICT_MERGE as u8,
             Self::V313 => Opcode313::DICT_MERGE as u8,
             Self::V314 => Opcode314::DICT_MERGE as u8,
-            _ => Opcode310::DICT_MERGE as u8,
+            Self::V315 => Opcode315::DICT_MERGE as u8,
         }
     }
 
@@ -362,7 +331,7 @@ impl OpcodeSetVersion {
             Self::V313 => Opcode313::BINARY_SUBSCR as u8,
             // 3.14: BINARY_SUBSCR removed; use BINARY_OP with NB_SUBSCR=26
             Self::V314 => 0,
-            _ => Opcode310::BINARY_SUBSCR as u8,
+            Self::V315 => 0,
         }
     }
 
@@ -370,8 +339,7 @@ impl OpcodeSetVersion {
     pub fn print_expr(&self) -> u8 {
         match self {
             Self::V311 => Opcode311::PRINT_EXPR as u8,
-            Self::V312 | Self::V313 | Self::V314 => 0, // removed in 3.12; use call_intrinsic_1()
-            _ => Opcode310::PRINT_EXPR as u8,
+            Self::V312 | Self::V313 | Self::V314 | Self::V315 => 0, // removed in 3.12; use call_intrinsic_1()
         }
     }
 
@@ -381,47 +349,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::COMPARE_OP as u8,
             Self::V313 => Opcode313::COMPARE_OP as u8,
             Self::V314 => Opcode314::COMPARE_OP as u8,
-            _ => Opcode310::COMPARE_OP as u8,
-        }
-    }
-
-    /// CALL_METHOD (3.10 and below); not used in 3.11+ (use CALL instead).
-    pub fn call_method(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::CALL_METHOD as u8,
-            Self::V309 => Opcode309::CALL_METHOD as u8,
-            Self::V310 => Opcode310::CALL_METHOD as u8,
-            _ => 0, // not used in 3.11+
-        }
-    }
-
-    /// CALL_FUNCTION (3.10 and below); 3.11+ uses CALL.
-    pub fn call_function(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::CALL_FUNCTION as u8,
-            Self::V309 => Opcode309::CALL_FUNCTION as u8,
-            Self::V310 => Opcode310::CALL_FUNCTION as u8,
-            _ => self.call(), // 3.11+ uses CALL
-        }
-    }
-
-    /// CALL_FUNCTION_KW (3.10 and below); not used in 3.11+ (use KW_NAMES + CALL).
-    pub fn call_function_kw(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::CALL_FUNCTION_KW as u8,
-            Self::V309 => Opcode309::CALL_FUNCTION_KW as u8,
-            Self::V310 => Opcode310::CALL_FUNCTION_KW as u8,
-            _ => 0, // not used in 3.11+
-        }
-    }
-
-    /// JUMP_ABSOLUTE (3.10 and below); 3.11+ uses JUMP_BACKWARD.
-    pub fn jump_absolute(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::JUMP_ABSOLUTE as u8,
-            Self::V309 => Opcode309::JUMP_ABSOLUTE as u8,
-            Self::V310 => Opcode310::JUMP_ABSOLUTE as u8,
-            _ => 0, // not used in 3.11+; use jump_backward() instead
+            Self::V315 => Opcode315::COMPARE_OP as u8,
         }
     }
 
@@ -429,11 +357,8 @@ impl OpcodeSetVersion {
     /// 3.12+ removed this; use COPY(1) + POP_JUMP_IF_TRUE + POP_TOP instead.
     pub fn jump_if_true_or_pop(&self) -> u8 {
         match self {
-            Self::V308 => Opcode308::JUMP_IF_TRUE_OR_POP as u8,
-            Self::V309 => Opcode309::JUMP_IF_TRUE_OR_POP as u8,
-            Self::V310 => Opcode310::JUMP_IF_TRUE_OR_POP as u8,
             Self::V311 => Opcode311::JUMP_IF_TRUE_OR_POP as u8,
-            Self::V312 | Self::V313 | Self::V314 => 0, // removed in 3.12
+            Self::V312 | Self::V313 | Self::V314 | Self::V315 => 0, // removed in 3.12
         }
     }
 
@@ -441,98 +366,75 @@ impl OpcodeSetVersion {
     /// 3.12+ removed this; use COPY(1) + POP_JUMP_IF_FALSE + POP_TOP instead.
     pub fn jump_if_false_or_pop(&self) -> u8 {
         match self {
-            Self::V308 => Opcode308::JUMP_IF_FALSE_OR_POP as u8,
-            Self::V309 => Opcode309::JUMP_IF_FALSE_OR_POP as u8,
-            Self::V310 => Opcode310::JUMP_IF_FALSE_OR_POP as u8,
             Self::V311 => Opcode311::JUMP_IF_FALSE_OR_POP as u8,
-            Self::V312 | Self::V313 | Self::V314 => 0, // removed in 3.12
+            Self::V312 | Self::V313 | Self::V314 | Self::V315 => 0, // removed in 3.12
         }
     }
 
-    /// BINARY_OP (3.11+ only); pre-3.11 uses individual BINARY_ADD, etc.
+    /// BINARY_OP.
     pub fn binary_op(&self) -> u8 {
         match self {
             Self::V311 => Opcode311::BINARY_OP as u8,
             Self::V312 => Opcode312::BINARY_OP as u8,
             Self::V313 => Opcode313::BINARY_OP as u8,
             Self::V314 => Opcode314::BINARY_OP as u8,
-            _ => 0, // not used pre-3.11
+            Self::V315 => Opcode315::BINARY_OP as u8,
         }
     }
 
-    /// IS_OP (3.9+); in 3.8, `is` is handled via COMPARE_OP.
+    /// IS_OP.
     pub fn is_op(&self) -> u8 {
         match self {
-            Self::V309 => Opcode309::IS_OP as u8,
-            Self::V310 => Opcode310::IS_OP as u8,
             Self::V311 => Opcode311::IS_OP as u8,
             Self::V312 => Opcode312::IS_OP as u8,
             Self::V313 => Opcode313::IS_OP as u8,
             Self::V314 => Opcode314::IS_OP as u8,
-            _ => 0, // 3.8: use COMPARE_OP with IsOp/IsNotOp args
+            Self::V315 => Opcode315::IS_OP as u8,
         }
     }
 
-    /// LOAD_ASSERTION_ERROR (3.10+); pre-3.10 loads AssertionError via LOAD_GLOBAL.
+    /// LOAD_ASSERTION_ERROR (3.13 and below); 3.14+ uses LOAD_COMMON_CONSTANT.
     pub fn load_assertion_error(&self) -> u8 {
         match self {
-            Self::V310 => Opcode310::LOAD_ASSERTION_ERROR as u8,
             Self::V311 => Opcode311::LOAD_ASSERTION_ERROR as u8,
             Self::V312 => Opcode312::LOAD_ASSERTION_ERROR as u8,
             Self::V313 => Opcode313::LOAD_ASSERTION_ERROR as u8,
             // 3.14: LOAD_ASSERTION_ERROR removed; use LOAD_COMMON_CONSTANT
             Self::V314 => 0,
-            _ => 0, // pre-3.10: use LOAD_GLOBAL("AssertionError")
+            Self::V315 => 0,
         }
     }
 
-    /// SETUP_WITH (3.7–3.9) / SETUP_WITH (3.10 as BEFORE_WITH for 3.10).
-    /// Returns the raw opcode for WITH setup.
-    pub fn setup_with(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::SETUP_WITH as u8,
-            Self::V309 => Opcode309::SETUP_WITH as u8,
-            Self::V310 => Opcode310::SETUP_WITH as u8,
-            _ => 0, // 3.11+ uses BEFORE_WITH via before_with()
-        }
-    }
-
-    /// RERAISE — all versions 3.9+ have this; 3.8 and below don't.
+    /// RERAISE — all versions have this.
     pub fn reraise(&self) -> u8 {
         match self {
-            Self::V309 => Opcode309::RERAISE as u8,
-            Self::V310 => Opcode310::RERAISE as u8,
             Self::V311 => Opcode311::RERAISE as u8,
             Self::V312 => Opcode312::RERAISE as u8,
             Self::V313 => Opcode313::RERAISE as u8,
             Self::V314 => Opcode314::RERAISE as u8,
-            _ => 0, // 3.8 doesn't have RERAISE
+            Self::V315 => Opcode315::RERAISE as u8,
         }
     }
 
-    /// WITH_EXCEPT_START (3.9+).
+    /// WITH_EXCEPT_START.
     pub fn with_except_start(&self) -> u8 {
         match self {
-            Self::V309 => Opcode309::WITH_EXCEPT_START as u8,
-            Self::V310 => Opcode310::WITH_EXCEPT_START as u8,
             Self::V311 => Opcode311::WITH_EXCEPT_START as u8,
             Self::V312 => Opcode312::WITH_EXCEPT_START as u8,
             Self::V313 => Opcode313::WITH_EXCEPT_START as u8,
             Self::V314 => Opcode314::WITH_EXCEPT_START as u8,
-            _ => 0,
+            Self::V315 => Opcode315::WITH_EXCEPT_START as u8,
         }
     }
 
     /// POP_EXCEPT — all versions have this.
     pub fn pop_except(&self) -> u8 {
         match self {
-            Self::V308 => Opcode308::POP_EXCEPT as u8,
-            Self::V309 => Opcode309::POP_EXCEPT as u8,
-            Self::V310 => Opcode310::POP_EXCEPT as u8,
             Self::V311 => Opcode311::POP_EXCEPT as u8,
             Self::V312 => Opcode312::POP_EXCEPT as u8,
             Self::V313 => Opcode313::POP_EXCEPT as u8,
             Self::V314 => Opcode314::POP_EXCEPT as u8,
+            Self::V315 => Opcode315::POP_EXCEPT as u8,
         }
     }
 
@@ -543,79 +445,36 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::PUSH_EXC_INFO as u8,
             Self::V313 => Opcode313::PUSH_EXC_INFO as u8,
             Self::V314 => Opcode314::PUSH_EXC_INFO as u8,
-            _ => 0,
-        }
-    }
-
-    /// BUILD_TUPLE_UNPACK_WITH_CALL (3.8–3.9); replaced by LIST_EXTEND + LIST_TO_TUPLE in 3.9+.
-    pub fn build_tuple_unpack_with_call(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::BUILD_TUPLE_UNPACK_WITH_CALL as u8,
-            Self::V309 => Opcode309::BUILD_TUPLE_UNPACK_WITH_CALL as u8,
-            _ => 0,
-        }
-    }
-
-    /// DUP_TOP (3.10 and below); 3.11+ uses COPY(1).
-    pub fn dup_top(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::DUP_TOP as u8,
-            Self::V309 => Opcode309::DUP_TOP as u8,
-            Self::V310 => Opcode310::DUP_TOP as u8,
-            _ => self.copy(), // 3.11+ uses COPY
-        }
-    }
-
-    /// ROT_TWO (3.10 and below); 3.11+ uses SWAP(2).
-    pub fn rot_two(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::ROT_TWO as u8,
-            Self::V309 => Opcode309::ROT_TWO as u8,
-            Self::V310 => Opcode310::ROT_TWO as u8,
-            _ => self.swap(), // 3.11+ uses SWAP
+            Self::V315 => Opcode315::PUSH_EXC_INFO as u8,
         }
     }
 
     /// POP_JUMP_IF_FALSE — all versions have this (same opcode number as POP_JUMP_FORWARD_IF_FALSE in 3.11).
     pub fn pop_jump_if_false(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::POP_JUMP_IF_FALSE as u8,
-            Self::V309 => Opcode309::POP_JUMP_IF_FALSE as u8,
-            Self::V310 => Opcode310::POP_JUMP_IF_FALSE as u8,
-            _ => self.pop_jump_forward_if_false(),
-        }
+        self.pop_jump_forward_if_false()
     }
 
     /// POP_JUMP_IF_TRUE — all versions have this (same opcode number as POP_JUMP_FORWARD_IF_TRUE in 3.11).
     pub fn pop_jump_if_true(&self) -> u8 {
-        match self {
-            Self::V308 => Opcode308::POP_JUMP_IF_TRUE as u8,
-            Self::V309 => Opcode309::POP_JUMP_IF_TRUE as u8,
-            Self::V310 => Opcode310::POP_JUMP_IF_TRUE as u8,
-            _ => self.pop_jump_forward_if_true(),
-        }
+        self.pop_jump_forward_if_true()
     }
 
-    /// LIST_EXTEND (3.9+).
+    /// LIST_EXTEND.
     pub fn list_extend(&self) -> u8 {
         match self {
-            Self::V309 => Opcode309::LIST_EXTEND as u8,
-            Self::V310 => Opcode310::LIST_EXTEND as u8,
             Self::V311 => Opcode311::LIST_EXTEND as u8,
             Self::V312 => Opcode312::LIST_EXTEND as u8,
             Self::V313 => Opcode313::LIST_EXTEND as u8,
             Self::V314 => Opcode314::LIST_EXTEND as u8,
-            _ => 0,
+            Self::V315 => Opcode315::LIST_EXTEND as u8,
         }
     }
 
-    /// LIST_TO_TUPLE (3.9–3.11). 3.12+ uses CALL_INTRINSIC_1(ListToTuple=6).
+    /// LIST_TO_TUPLE (3.11). 3.12+ uses CALL_INTRINSIC_1(ListToTuple=6).
     pub fn list_to_tuple(&self) -> u8 {
         match self {
-            Self::V309 | Self::V310 => Opcode310::LIST_TO_TUPLE as u8,
             Self::V311 => Opcode311::LIST_TO_TUPLE as u8,
-            Self::V312 | Self::V313 | Self::V314 => 0, // removed in 3.12; use call_intrinsic_1()
-            _ => 0,
+            Self::V312 | Self::V313 | Self::V314 | Self::V315 => 0, // removed in 3.12; use call_intrinsic_1()
         }
     }
 
@@ -625,6 +484,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::CALL_INTRINSIC_1 as u8,
             Self::V313 => Opcode313::CALL_INTRINSIC_1 as u8,
             Self::V314 => Opcode314::CALL_INTRINSIC_1 as u8,
+            Self::V315 => Opcode315::CALL_INTRINSIC_1 as u8,
             _ => 0,
         }
     }
@@ -635,6 +495,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::CALL_INTRINSIC_2 as u8,
             Self::V313 => Opcode313::CALL_INTRINSIC_2 as u8,
             Self::V314 => Opcode314::CALL_INTRINSIC_2 as u8,
+            Self::V315 => Opcode315::CALL_INTRINSIC_2 as u8,
             _ => 0,
         }
     }
@@ -646,6 +507,7 @@ impl OpcodeSetVersion {
             Self::V313 => Opcode313::RETURN_CONST as u8,
             // 3.14: RETURN_CONST removed
             Self::V314 => 0,
+            Self::V315 => 0,
             _ => 0,
         }
     }
@@ -656,6 +518,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::END_FOR as u8,
             Self::V313 => Opcode313::END_FOR as u8,
             Self::V314 => Opcode314::END_FOR as u8,
+            Self::V315 => Opcode315::END_FOR as u8,
             _ => 0,
         }
     }
@@ -666,6 +529,7 @@ impl OpcodeSetVersion {
         match self {
             Self::V313 => Opcode313::TO_BOOL as u8,
             Self::V314 => Opcode314::TO_BOOL as u8,
+            Self::V315 => Opcode315::TO_BOOL as u8,
             _ => 0,
         }
     }
@@ -674,6 +538,7 @@ impl OpcodeSetVersion {
     pub fn pop_iter(&self) -> u8 {
         match self {
             Self::V314 => Opcode314::POP_ITER as u8,
+            Self::V315 => Opcode315::POP_ITER as u8,
             _ => 0,
         }
     }
@@ -684,6 +549,7 @@ impl OpcodeSetVersion {
         match self {
             Self::V313 => Opcode313::SET_FUNCTION_ATTRIBUTE as u8,
             Self::V314 => Opcode314::SET_FUNCTION_ATTRIBUTE as u8,
+            Self::V315 => Opcode315::SET_FUNCTION_ATTRIBUTE as u8,
             _ => 0,
         }
     }
@@ -693,6 +559,7 @@ impl OpcodeSetVersion {
     pub fn load_common_constant(&self) -> u8 {
         match self {
             Self::V314 => Opcode314::LOAD_COMMON_CONSTANT as u8,
+            Self::V315 => Opcode315::LOAD_COMMON_CONSTANT as u8,
             _ => 0,
         }
     }
@@ -703,6 +570,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::POP_JUMP_IF_NOT_NONE as u8,
             Self::V313 => Opcode313::POP_JUMP_IF_NOT_NONE as u8,
             Self::V314 => Opcode314::POP_JUMP_IF_NOT_NONE as u8,
+            Self::V315 => Opcode315::POP_JUMP_IF_NOT_NONE as u8,
             _ => 0,
         }
     }
@@ -713,6 +581,7 @@ impl OpcodeSetVersion {
             Self::V312 => Opcode312::POP_JUMP_IF_NONE as u8,
             Self::V313 => Opcode313::POP_JUMP_IF_NONE as u8,
             Self::V314 => Opcode314::POP_JUMP_IF_NONE as u8,
+            Self::V315 => Opcode315::POP_JUMP_IF_NONE as u8,
             _ => 0,
         }
     }
@@ -815,11 +684,60 @@ impl OpcodeSetVersion {
         if self.is_3_14_plus() { 3 } else { 0 }
     }
 
-    /// Translate a `CommonOpcode` value (3.7–3.12 numbering) to this version's opcode byte.
+    /// Translate a `CommonOpcode` value (3.11 numbering) to this version's opcode byte.
     /// For 3.12 and below, this is identity. For 3.13+, opcodes are renumbered.
     pub fn translate_common(&self, common: u8) -> u8 {
         if !self.is_3_13_plus() {
             return common;
+        }
+        if self.is_3_15_plus() {
+            // Map CommonOpcode values → Python 3.15 opcode values
+            return match common {
+                1 => Opcode315::POP_TOP as u8,
+                9 => Opcode315::NOP as u8,
+                10 => Opcode315::NOP as u8, // UNARY_POSITIVE: removed
+                11 => Opcode315::UNARY_NEGATIVE as u8,
+                12 => Opcode315::UNARY_NOT as u8,
+                15 => Opcode315::UNARY_INVERT as u8,
+                60 => Opcode315::STORE_SUBSCR as u8,
+                68 => Opcode315::GET_ITER as u8,
+                69 => Opcode315::NOP as u8,
+                71 => Opcode315::LOAD_BUILD_CLASS as u8,
+                83 => Opcode315::RETURN_VALUE as u8,
+                84 => Opcode315::NOP as u8, // IMPORT_STAR: removed
+                86 => Opcode315::YIELD_VALUE as u8,
+                87 => Opcode315::NOP as u8, // POP_BLOCK: removed
+                89 => Opcode315::POP_EXCEPT as u8,
+                90 => Opcode315::STORE_NAME as u8,
+                91 => Opcode315::DELETE_NAME as u8,
+                93 => Opcode315::FOR_ITER as u8,
+                94 => Opcode315::UNPACK_EX as u8,
+                95 => Opcode315::STORE_ATTR as u8,
+                97 => Opcode315::STORE_GLOBAL as u8,
+                100 => Opcode315::LOAD_CONST as u8,
+                101 => Opcode315::LOAD_NAME as u8,
+                102 => Opcode315::BUILD_TUPLE as u8,
+                103 => Opcode315::BUILD_LIST as u8,
+                104 => Opcode315::BUILD_SET as u8,
+                105 => Opcode315::BUILD_MAP as u8,
+                106 => Opcode315::LOAD_ATTR as u8,
+                107 => Opcode315::COMPARE_OP as u8,
+                108 => Opcode315::IMPORT_NAME as u8,
+                109 => Opcode315::IMPORT_FROM as u8,
+                116 => Opcode315::LOAD_GLOBAL as u8,
+                118 => Opcode315::CONTAINS_OP as u8,
+                124 => Opcode315::LOAD_FAST as u8,
+                125 => Opcode315::STORE_FAST as u8,
+                126 => Opcode315::DELETE_FAST as u8,
+                130 => Opcode315::RAISE_VARARGS as u8,
+                132 => Opcode315::MAKE_FUNCTION as u8,
+                142 => Opcode315::CALL_FUNCTION_EX as u8,
+                144 => Opcode315::EXTENDED_ARG as u8,
+                156 => Opcode315::NOP as u8, // BUILD_CONST_KEY_MAP: removed in 3.14
+                157 => Opcode315::BUILD_STRING as u8,
+                160 => Opcode315::LOAD_ATTR as u8, // LOAD_METHOD: merged into LOAD_ATTR
+                other => other,
+            };
         }
         if self.is_3_14_plus() {
             // Map CommonOpcode values → Python 3.14 opcode values
@@ -942,5 +860,29 @@ impl OpcodeSetVersion {
     /// TO_BOOL cache entries: 3.13+=3, before that=0.
     pub fn cache_entries_to_bool(&self) -> usize {
         if self.is_3_13_plus() { 3 } else { 0 }
+    }
+
+    /// GET_ITER cache entries: 3.15+=1, before that=0.
+    pub fn cache_entries_get_iter(&self) -> usize {
+        self.is_3_15_plus() as usize
+    }
+
+    /// RESUME cache entries: 3.15+=1, before that=0.
+    pub fn cache_entries_resume(&self) -> usize {
+        self.is_3_15_plus() as usize
+    }
+
+    /// CALL_FUNCTION_EX cache entries: 3.15+=1, before that=0.
+    pub fn cache_entries_call_function_ex(&self) -> usize {
+        self.is_3_15_plus() as usize
+    }
+
+    /// IMPORT_NAME's argument: 3.15 keeps two flags for `lazy import` in the low bits.
+    pub fn encode_import_name_arg(&self, namei: usize) -> usize {
+        if self.is_3_15_plus() {
+            namei << 2
+        } else {
+            namei
+        }
     }
 }

@@ -4,7 +4,6 @@ use common::{
     expect_error_location_and_msg, expect_success,
 };
 use erg_common::error::Location;
-use erg_common::python_util::env_python_version;
 
 #[test]
 fn exec_addition_ok() -> Result<(), ()> {
@@ -221,7 +220,7 @@ fn exec_glue_patch() -> Result<(), ()> {
 #[test]
 fn exec_helloworld() -> Result<(), ()> {
     // HACK: When running the test with Windows, the exit code is 1 (the cause is unknown)
-    if cfg!(windows) && env_python_version().unwrap().minor >= Some(8) {
+    if cfg!(windows) {
         expect_end_with("examples/helloworld.er", 0, 1)
     } else {
         expect_success("examples/helloworld.er", 0)
@@ -579,12 +578,7 @@ fn exec_refinement_arith() -> Result<(), ()> {
 
 #[test]
 fn exec_pyimport_test() -> Result<(), ()> {
-    // HACK: When running the test with Windows, the exit code is 1 (the cause is unknown)
-    if cfg!(windows) && env_python_version().unwrap().minor < Some(8) {
-        expect_end_with("tests/should_ok/pyimport.er", 2, 1)
-    } else {
-        expect_success("tests/should_ok/pyimport.er", 2)
-    }
+    expect_success("tests/should_ok/pyimport.er", 2)
 }
 
 /// Type-checks a representative sample of the `lib/pystd` declaration files.

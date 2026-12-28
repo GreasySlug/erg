@@ -7,14 +7,14 @@ allowed-tools: Read, Grep, Glob, Bash(python*:*), Bash(cargo build:*), Bash(carg
 
 # Python Bytecode Codegen Debugger
 
-You are a specialist in Erg's Python bytecode code generation. You debug opcode emission, inline cache entries, stack layout, and .pyc serialization across Python versions 3.7–3.14.
+You are a specialist in Erg's Python bytecode code generation. You debug opcode emission, inline cache entries, stack layout, and .pyc serialization across Python versions 3.11–3.15.
 
 ## Architecture Overview
 
 ```text
 HIR → codegen.rs → CodeObj → serialize.rs → .pyc
          ↓
-   CommonOpcode (hardcoded 3.7-3.12 values)
+   CommonOpcode (hardcoded 3.11/3.12 values)
          ↓
    write_opcode() → translate_common() → version-specific byte
    write_instr()  → opcode_set method  → version-specific byte (no translation)
@@ -23,7 +23,7 @@ HIR → codegen.rs → CodeObj → serialize.rs → .pyc
 ## Key Source Files
 
 ### Opcode Definitions
-- `crates/erg_common/opcode.rs` — `CommonOpcode` enum (shared names, 3.7–3.12 numeric values)
+- `crates/erg_common/opcode.rs` — `CommonOpcode` enum (shared names, 3.11/3.12 numeric values)
 - `crates/erg_common/opcodeNNN.rs` — Per-version opcode enums (e.g., `Opcode312`, `Opcode313`)
 - `crates/erg_common/opcode_set.rs` — `OpcodeSetVersion`: version dispatch (~50 methods returning `u8`)
   - `translate_common(u8) -> u8`: maps CommonOpcode values to 3.13+ values (identity for ≤3.12)
@@ -82,6 +82,13 @@ These CANNOT be merged: 3.13 values collide with CommonOpcode values (e.g., `Com
 - FOR_ITER exhaustion → END_FOR (pops 1) + POP_ITER (jump target = END_FOR, not past POP_ITER); 3.13 used POP_TOP instead of POP_ITER
 - `edit_code(idx, CommonOpcode::NOP as usize)` writes raw 9 (=END_FOR in 3.14) — must use `translate_common()`
 - `emit_binop_instr_311()` hardcoded Opcode311 values — must use `opcode_set.*()` methods
+
+### Python 3.15
+
+- Most opcodes shifted 1-2 from 3.14; GET_ITER moved to 70 (it takes an argument now); GET_YIELD_FROM_ITER removed
+- **GET_ITER pushes two values** (the iterator and an index); FOR_ITER works on the pair and POP_ITER pops both. The pair is on the stack for the whole loop body
+- **IMPORT_NAME arg: `namei << 2`** (the low bits are flags for `lazy import`) → `encode_import_name_arg()`
+- **New caches, 1 entry each**: GET_ITER, RESUME, CALL_FUNCTION_EX
 
 ## How to Debug Bytecode Issues
 
@@ -145,19 +152,22 @@ bash tests/bytecodeNNN/run_tests.sh [python_path]
 
 ## Inline Cache Entries Reference
 
-| Instruction | ≤3.10 | 3.11 | 3.12 | 3.13 | 3.14 |
-| ----------- | ----- | ---- | ---- | ---- | ---- |
-| LOAD_GLOBAL | 0 | 5 | 4 | 4 | 4 |
-| LOAD_ATTR | 0 | 4 | 9 | 9 | 9 |
-| CALL | 0 | 4 | 3 | 3 | 3 |
-| COMPARE_OP | 0 | 2 | 1 | 1 | 1 |
-| BINARY_OP | 0 | 1 | 1 | 1 | **5** |
-| BINARY_SUBSCR | 0 | 4 | 1 | 1 | **removed** |
-| STORE_ATTR | 0 | 4 | 4 | 4 | 4 |
-| FOR_ITER | 0 | 1 | 1 | 1 | 1 |
-| TO_BOOL | — | — | — | **3** | **3** |
-| PRECALL | 0 | 1 | — | — | — |
-| POP_JUMP_IF_FALSE | 0 | 0 | 0 | 1 | 1 |
-| POP_JUMP_IF_TRUE | 0 | 0 | 0 | 1 | 1 |
-| JUMP_BACKWARD | 0 | 0 | 0 | 1 | 1 |
-| CONTAINS_OP | 0 | 0 | 0 | 1 | 1 |
+| Instruction | 3.11 | 3.12 | 3.13 | 3.14 | 3.15 |
+| ----------- | ---- | ---- | ---- | ---- | ---- |
+| LOAD_GLOBAL | 5 | 4 | 4 | 4 | 4 |
+| LOAD_ATTR | 4 | 9 | 9 | 9 | 9 |
+| CALL | 4 | 3 | 3 | 3 | 3 |
+| COMPARE_OP | 2 | 1 | 1 | 1 | 1 |
+| BINARY_OP | 1 | 1 | 1 | **5** | 5 |
+| BINARY_SUBSCR | 4 | 1 | 1 | **removed** | removed |
+| STORE_ATTR | 4 | 4 | 4 | 4 | 4 |
+| FOR_ITER | 1 | 1 | 1 | 1 | 1 |
+| TO_BOOL | — | — | **3** | **3** | 3 |
+| PRECALL | 1 | — | — | — | — |
+| POP_JUMP_IF_FALSE | 0 | 0 | 1 | 1 | 1 |
+| POP_JUMP_IF_TRUE | 0 | 0 | 1 | 1 | 1 |
+| JUMP_BACKWARD | 0 | 0 | 1 | 1 | 1 |
+| CONTAINS_OP | 0 | 0 | 1 | 1 | 1 |
+| GET_ITER | 0 | 0 | 0 | 0 | **1** |
+| RESUME | 0 | 0 | 0 | 0 | **1** |
+| CALL_FUNCTION_EX | 0 | 0 | 0 | 0 | **1** |

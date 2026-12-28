@@ -11,16 +11,13 @@ use erg_common::impl_display_from_debug;
 #[allow(unused_imports)]
 use erg_common::log;
 use erg_common::opcode::CommonOpcode;
-use erg_common::opcode308::Opcode308;
-use erg_common::opcode309::Opcode309;
-use erg_common::opcode310::Opcode310;
 use erg_common::opcode311::{BinOpCode, Opcode311};
 use erg_common::python_util::{PythonVersion, env_magic_number, exec_pyc_code};
 use erg_common::serialize::*;
 
 use super::deserialize::{DeserializeResult, Deserializer};
 use super::value::ValueObj;
-use super::{HasType, Type, TypePair};
+use super::{HasType, Type};
 
 pub fn consts_into_bytes(consts: Vec<ValueObj>, python_ver: PythonVersion) -> Vec<u8> {
     let mut tuple = vec![];
@@ -57,32 +54,8 @@ pub fn tuple_into_bytes(tup: &[ValueObj], python_ver: PythonVersion) -> Vec<u8> 
 
 pub fn jump_abs_addr(minor_ver: u8, op: u8, idx: usize, arg: usize) -> usize {
     match minor_ver {
-        7..=9 => jump_abs_addr_309(Opcode309::try_from(op).unwrap(), idx, arg),
-        10 => jump_abs_addr_310(Opcode310::try_from(op).unwrap(), idx, arg),
         11 => jump_abs_addr_311(Opcode311::try_from(op).unwrap(), idx, arg),
         n => todo!("unsupported version: {n}"),
-    }
-}
-
-fn jump_abs_addr_309(op: Opcode309, idx: usize, arg: usize) -> usize {
-    match op {
-        Opcode309::FOR_ITER | Opcode309::JUMP_FORWARD => idx + arg + 2,
-        Opcode309::JUMP_ABSOLUTE | Opcode309::POP_JUMP_IF_FALSE | Opcode309::POP_JUMP_IF_TRUE => {
-            arg
-        }
-        Opcode309::SETUP_WITH => idx + arg + 2,
-        _ => unreachable!(),
-    }
-}
-
-fn jump_abs_addr_310(op: Opcode310, idx: usize, arg: usize) -> usize {
-    match op {
-        Opcode310::FOR_ITER | Opcode310::JUMP_FORWARD => idx + arg * 2 + 2,
-        Opcode310::JUMP_ABSOLUTE | Opcode310::POP_JUMP_IF_FALSE | Opcode310::POP_JUMP_IF_TRUE => {
-            arg * 2
-        }
-        Opcode310::SETUP_WITH => idx + arg * 2 + 2,
-        _ => unreachable!(),
     }
 }
 
@@ -339,17 +312,8 @@ impl CodeObj {
         assert_eq!(v.remove(0), DataTypePrefix::Code as u8, "not a code object");
         let mut des = Deserializer::new();
         let argcount = Deserializer::deserialize_u32(v);
-        let posonlyargcount = if python_ver.minor >= Some(8) {
-            Deserializer::deserialize_u32(v)
-        } else {
-            0
-        };
+        let posonlyargcount = Deserializer::deserialize_u32(v);
         let kwonlyargcount = Deserializer::deserialize_u32(v);
-        let nlocals = if python_ver.minor >= Some(11) {
-            0
-        } else {
-            Deserializer::deserialize_u32(v)
-        };
         let stacksize = Deserializer::deserialize_u32(v);
         let flags = Deserializer::deserialize_u32(v);
         let code = des.deserialize_bytes(v)?;
@@ -358,23 +322,15 @@ impl CodeObj {
         let (varnames, freevars, cellvars) = des.deserialize_locals(v, python_ver)?;
         let filename = des.deserialize_str(v, python_ver, Some("filename"))?;
         let name = des.deserialize_str(v, python_ver, Some("name"))?;
-        let qualname = if python_ver.minor >= Some(11) {
-            des.deserialize_str(v, python_ver, Some("qualname"))?
-        } else {
-            name.clone()
-        };
+        let qualname = des.deserialize_str(v, python_ver, Some("qualname"))?;
         let firstlineno = Deserializer::deserialize_u32(v);
         let lnotab = des.deserialize_bytes(v)?;
-        let exceptiontable = if python_ver.minor >= Some(11) {
-            des.deserialize_bytes(v)?
-        } else {
-            vec![]
-        };
+        let exceptiontable = des.deserialize_bytes(v)?;
         Ok(CodeObj {
             argcount,
             posonlyargcount,
             kwonlyargcount,
-            nlocals,
+            nlocals: 0, // not in the file; the slots say it
             stacksize,
             flags,
             code,
@@ -395,41 +351,29 @@ impl CodeObj {
     pub fn into_bytes(self, python_ver: PythonVersion) -> Vec<u8> {
         let mut bytes = vec![DataTypePrefix::Code as u8];
         bytes.append(&mut self.argcount.to_le_bytes().to_vec());
-        if python_ver.minor >= Some(8) {
-            bytes.append(&mut self.posonlyargcount.to_le_bytes().to_vec());
-        }
+        bytes.append(&mut self.posonlyargcount.to_le_bytes().to_vec());
         bytes.append(&mut self.kwonlyargcount.to_le_bytes().to_vec());
-        if python_ver.minor < Some(11) {
-            bytes.append(&mut self.nlocals.to_le_bytes().to_vec());
-        }
         bytes.append(&mut self.stacksize.to_le_bytes().to_vec());
         bytes.append(&mut self.flags.to_le_bytes().to_vec());
         // co_code is represented as PyStrObject (Not Ascii, Unicode)
         bytes.append(&mut raw_string_into_bytes(self.code));
         bytes.append(&mut consts_into_bytes(self.consts, python_ver)); // write as PyTupleObject
         bytes.append(&mut strs_into_bytes(self.names));
-        Self::dump_locals(
-            self.varnames,
-            self.freevars,
-            self.cellvars,
-            &mut bytes,
-            python_ver,
-        );
+        let (names, kinds) =
+            Self::localsplus_layout(&self.varnames, &self.freevars, &self.cellvars);
+        bytes.append(&mut strs_into_bytes(names));
+        bytes.append(&mut raw_string_into_bytes(kinds));
         bytes.append(&mut str_into_bytes(self.filename, false));
         bytes.append(&mut str_into_bytes(self.name, true));
-        if python_ver.minor >= Some(11) {
-            bytes.append(&mut str_into_bytes(self.qualname, true));
-        }
+        bytes.append(&mut str_into_bytes(self.qualname, true));
         bytes.append(&mut self.firstlineno.to_le_bytes().to_vec());
         // lnotab is represented as PyStrObject
         bytes.append(&mut raw_string_into_bytes(self.lnotab));
-        if python_ver.minor >= Some(11) {
-            bytes.append(&mut raw_string_into_bytes(self.exceptiontable));
-        }
+        bytes.append(&mut raw_string_into_bytes(self.exceptiontable));
         bytes
     }
 
-    /// The frame's slots (3.11+) and their kinds: every local in the order it
+    /// The frame's slots and their kinds: every local in the order it
     /// was given a slot -- one a closure reads is a cell in place, the way a
     /// captured argument is in CPython -- and the closure's own variables last,
     /// which is where `COPY_FREE_VARS` puts the closure. The code generator
@@ -467,24 +411,6 @@ impl CodeObj {
             kinds.push(FastKind::Free as u8);
         }
         (names, kinds)
-    }
-
-    fn dump_locals(
-        varnames: Vec<Str>,
-        freevars: Vec<Str>,
-        cellvars: Vec<Str>,
-        bytes: &mut Vec<u8>,
-        python_ver: PythonVersion,
-    ) {
-        if python_ver.minor >= Some(11) {
-            let (names, kinds) = Self::localsplus_layout(&varnames, &freevars, &cellvars);
-            bytes.append(&mut strs_into_bytes(names));
-            bytes.append(&mut raw_string_into_bytes(kinds));
-        } else {
-            bytes.append(&mut strs_into_bytes(varnames));
-            bytes.append(&mut strs_into_bytes(freevars));
-            bytes.append(&mut strs_into_bytes(cellvars));
-        }
     }
 
     pub fn dump_as_pyc<P: AsRef<Path>>(
@@ -635,12 +561,8 @@ impl CodeObj {
                     extended_arg.clear();
                     arg
                 };
-                match py_ver.and_then(|pv| pv.minor) {
-                    Some(7 | 8) => self.read_instr_308(op, arg, idx, &mut instrs),
-                    Some(9) => self.read_instr_309(op, arg, idx, &mut instrs),
-                    Some(10) => self.read_instr_310(op, arg, idx, &mut instrs),
-                    Some(11) => self.read_instr_311(op, arg, idx, &mut instrs),
-                    _ => {}
+                if py_ver.and_then(|pv| pv.minor) == Some(11) {
+                    self.read_instr_311(op, arg, idx, &mut instrs);
                 }
                 idx += 2;
                 line_offset += 2;
@@ -649,152 +571,6 @@ impl CodeObj {
             }
         }
         instrs
-    }
-
-    fn read_instr_308(&self, op: &u8, arg: usize, idx: usize, instrs: &mut String) {
-        let op308 = Opcode308::try_from(*op).unwrap();
-        let s_op = op308.to_string();
-        write!(instrs, "{idx:>15} {s_op:<25}").unwrap();
-        if let Ok(op) = CommonOpcode::try_from(*op) {
-            self.dump_additional_info(op, arg, idx, instrs);
-        }
-        match op308 {
-            Opcode308::STORE_DEREF | Opcode308::LOAD_DEREF => {
-                write!(
-                    instrs,
-                    "{arg} ({})",
-                    self.freevars
-                        .get(arg)
-                        .unwrap_or_else(|| &self.cellvars[arg])
-                )
-                .unwrap();
-            }
-            Opcode308::LOAD_CLOSURE => {
-                write!(instrs, "{arg} ({})", self.cellvars[arg]).unwrap();
-            }
-            Opcode308::JUMP_ABSOLUTE => {
-                write!(instrs, "{arg} (to {})", arg).unwrap();
-            }
-            Opcode308::JUMP_FORWARD => {
-                write!(instrs, "{arg} (to {})", idx + arg + 2).unwrap();
-            }
-            // REVIEW: *2?
-            Opcode308::POP_JUMP_IF_FALSE | Opcode308::POP_JUMP_IF_TRUE => {
-                write!(instrs, "{arg} (to {})", arg).unwrap();
-            }
-            Opcode308::BINARY_ADD
-            | Opcode308::BINARY_SUBTRACT
-            | Opcode308::BINARY_MULTIPLY
-            | Opcode308::BINARY_TRUE_DIVIDE => {
-                write!(instrs, "{arg} ({:?})", TypePair::from(arg as u8)).unwrap();
-            }
-            Opcode308::CALL_FUNCTION
-            | Opcode308::CALL_FUNCTION_EX
-            | Opcode308::CALL_FUNCTION_KW
-            | Opcode308::CALL_METHOD => {
-                write!(instrs, "{arg}").unwrap();
-            }
-            _ => {}
-        }
-        instrs.push('\n');
-    }
-
-    fn read_instr_309(&self, op: &u8, arg: usize, idx: usize, instrs: &mut String) {
-        let op309 = Opcode309::try_from(*op).unwrap();
-        let s_op = op309.to_string();
-        write!(instrs, "{idx:>15} {s_op:<25}").unwrap();
-        if let Ok(op) = CommonOpcode::try_from(*op) {
-            self.dump_additional_info(op, arg, idx, instrs);
-        }
-        match op309 {
-            Opcode309::STORE_DEREF | Opcode309::LOAD_DEREF => {
-                write!(
-                    instrs,
-                    "{arg} ({})",
-                    self.freevars
-                        .get(arg)
-                        .unwrap_or_else(|| &self.cellvars[arg])
-                )
-                .unwrap();
-            }
-            Opcode309::LOAD_CLOSURE => {
-                write!(instrs, "{arg} ({})", self.cellvars[arg]).unwrap();
-            }
-            Opcode309::JUMP_ABSOLUTE => {
-                write!(instrs, "{arg} (to {})", arg).unwrap();
-            }
-            Opcode309::JUMP_FORWARD => {
-                write!(instrs, "{arg} (to {})", idx + arg + 2).unwrap();
-            }
-            // REVIEW: *2?
-            Opcode309::POP_JUMP_IF_FALSE | Opcode309::POP_JUMP_IF_TRUE => {
-                write!(instrs, "{arg} (to {})", arg).unwrap();
-            }
-            Opcode309::BINARY_ADD
-            | Opcode309::BINARY_SUBTRACT
-            | Opcode309::BINARY_MULTIPLY
-            | Opcode309::BINARY_TRUE_DIVIDE => {
-                write!(instrs, "{arg} ({:?})", TypePair::from(arg as u8)).unwrap();
-            }
-            Opcode309::CALL_FUNCTION
-            | Opcode309::CALL_FUNCTION_EX
-            | Opcode309::CALL_FUNCTION_KW
-            | Opcode309::CALL_METHOD => {
-                write!(instrs, "{arg}").unwrap();
-            }
-            _ => {}
-        }
-        instrs.push('\n');
-    }
-
-    fn read_instr_310(&self, op: &u8, arg: usize, idx: usize, instrs: &mut String) {
-        let op310 = Opcode310::try_from(*op).unwrap();
-        let s_op = op310.to_string();
-        write!(instrs, "{idx:>15} {s_op:<25}").unwrap();
-        if let Ok(op) = CommonOpcode::try_from(*op) {
-            self.dump_additional_info(op, arg, idx, instrs);
-        }
-        match op310 {
-            Opcode310::STORE_DEREF | Opcode310::LOAD_DEREF => {
-                write!(
-                    instrs,
-                    "{arg} ({})",
-                    self.freevars
-                        .get(arg)
-                        .unwrap_or_else(|| &self.cellvars[arg])
-                )
-                .unwrap();
-            }
-            Opcode310::LOAD_CLOSURE => {
-                write!(instrs, "{arg} ({})", self.cellvars[arg]).unwrap();
-            }
-            Opcode310::JUMP_ABSOLUTE => {
-                write!(instrs, "{arg} (to {})", arg * 2).unwrap();
-            }
-            Opcode310::JUMP_FORWARD => {
-                write!(instrs, "{arg} (to {})", idx + arg * 2 + 2).unwrap();
-            }
-            Opcode310::POP_JUMP_IF_FALSE | Opcode310::POP_JUMP_IF_TRUE => {
-                write!(instrs, "{arg} (to {})", arg * 2).unwrap();
-            }
-            Opcode310::BINARY_ADD
-            | Opcode310::BINARY_SUBTRACT
-            | Opcode310::BINARY_MULTIPLY
-            | Opcode310::BINARY_TRUE_DIVIDE => {
-                write!(instrs, "{arg} ({:?})", TypePair::from(arg as u8)).unwrap();
-            }
-            Opcode310::CALL_FUNCTION
-            | Opcode310::CALL_FUNCTION_EX
-            | Opcode310::CALL_FUNCTION_KW
-            | Opcode310::CALL_METHOD => {
-                write!(instrs, "{arg}").unwrap();
-            }
-            Opcode310::SETUP_WITH => {
-                write!(instrs, "{arg} (to {})", idx + arg * 2 + 2).unwrap();
-            }
-            _ => {}
-        }
-        instrs.push('\n');
     }
 
     fn read_instr_311(&self, op: &u8, arg: usize, idx: usize, instrs: &mut String) {

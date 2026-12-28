@@ -1,0 +1,47 @@
+# The result of an operator is the operand of another one,
+# while the types of the parameters are not known yet
+
+# f: |L1 :> L.Output, L1 <: Add(R1), L <: Add(R)| (L, R, R1) -> L1.Output
+add3 x, y, z = x + y + z
+assert add3(1, 2, 3) == 6
+assert add3("a", "b", "c") == "abc"
+assert add3([1], [2], [3]) == [1, 2, 3]
+n: Nat = add3(1, 2, 3)
+assert n == 6
+
+add_lit x = x + 1 + 2
+assert add_lit(1) == 4
+
+add_let x, y, z =
+    a = x + y
+    a + z
+assert add_let(1, 2, 3) == 6
+
+mul_sub x, y, z = x * y - z
+assert mul_sub(3, 2, 1) == 5
+
+neg_add x, y = -(x + y)
+assert neg_add(1, 2) == -3
+
+add_right x, y, z = x + (y + z)
+assert add_right(1, 2, 3) == 6
+assert add_right("a", "b", "c") == "abc"
+
+both x, y, z, w = (x + y) * (z + w)
+assert both(1, 2, 3, 4) == 21
+
+add2 x, y = x + y
+nested x, y, z = add2(add2(x, y), z)
+assert nested(1, 2, 3) == 6
+
+# must not take time exponential in the depth
+deep_l a, b, c, d, e, g, h = a + b + c + d + e + g + h
+assert deep_l(1, 2, 3, 4, 5, 6, 7) == 28
+deep_r a, b, c, d, e = a + (b + (c + (d + e)))
+assert deep_r(1, 2, 3, 4, 5) == 15
+
+# the operands of the two `+` have nothing to do with each other
+independent x, y, z, w =
+    assert x + y == 3
+    z + w
+assert independent(1, 2, "a", "b") == "ab"

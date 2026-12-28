@@ -1,0 +1,14 @@
+add_left x, y, z = x + y + z
+print! add_left(1, 2, 3)
+print! add_left(1, 2, "a") # ERR
+print! add_left("a", 2, 3) # ERR
+
+add_right x, y, z = x + (y + z)
+print! add_right(1, 2, 3)
+print! add_right(1, 2, "a") # ERR
+print! add_right(1, "b", "a") # ERR
+print! add_right("a", 2, 3) # ERR
+
+deep_right a, b, c, d = a + (b + (c + d))
+print! deep_right(1, 2, 3, 4)
+print! deep_right("a", 2, 3, 4) # ERR

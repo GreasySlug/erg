@@ -19,6 +19,7 @@ use erg_common::{fmt_vec, levenshtein};
 use erg_parser::ast::{self, Identifier, VarName};
 use erg_parser::token::Token;
 
+use crate::context::generalize::is_bounded_by_proj;
 use crate::ty::constructors::{
     anon, closed_range, fn_met, fn1_met, free_var, func, func0, kw, mono, no_var_fn_met, or, poly,
     pr1_met, proc, proc0, proj, ref_, refinement, subr_t,
@@ -5133,10 +5134,27 @@ impl Context {
         }
     }
 
+    /// Whether `imp` can be the implementation of `trait_` (which may contain type variables)
+    fn may_be_impl_of(&self, imp: &TraitImpl, trait_: &Type) -> bool {
+        // e.g. Add(?R(:> ?L.Output)): `?R` does not narrow the implementations until `?L` is
+        // known. Comparing it would enumerate the candidates of `?L.Output` for each
+        // implementation, which is exponential in the depth of `a + (b + (c + ...))`
+        let params = trait_.typarams();
+        if !params.is_empty()
+            && imp.sup_trait.qual_name() == trait_.qual_name()
+            && params
+                .iter()
+                .all(|tp| is_bounded_by_proj(tp) && tp.has_unbound_var())
+        {
+            return true;
+        }
+        self.supertype_of(&imp.sup_trait, trait_)
+    }
+
     fn get_trait_proj_candidates(&self, trait_: &Type, rhs: &Str) -> Set<Type> {
         let impls = self.get_trait_impls(trait_);
         let candidates = impls.into_iter().filter_map(move |imp| {
-            if self.supertype_of(&imp.sup_trait, trait_) {
+            if self.may_be_impl_of(&imp, trait_) {
                 self.eval_t_params(proj(imp.sub_type, rhs), self.level, &())
                     .ok()
             } else {
@@ -5166,7 +5184,7 @@ impl Context {
     fn get_trait_proj_impl_candidates(&self, trait_: &Type, rhs: &Str) -> Set<(TraitImpl, Type)> {
         let impls = self.get_trait_impls(trait_);
         let candidates = impls.into_iter().filter_map(move |imp| {
-            if self.supertype_of(&imp.sup_trait, trait_) {
+            if self.may_be_impl_of(&imp, trait_) {
                 let evaled = self
                     .eval_t_params(proj(imp.sub_type.clone(), rhs), self.level, &())
                     .ok()?;

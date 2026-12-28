@@ -296,6 +296,11 @@ fn exec_infer_method() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_infer_operators() -> Result<(), ()> {
+    expect_success("tests/should_ok/infer_operators.er", 0)
+}
+
+#[test]
 fn exec_infer_trait() -> Result<(), ()> {
     expect_success("tests/should_ok/infer_trait.er", 0)
 }
@@ -974,6 +979,11 @@ fn exec_incomplete_typespec() -> Result<(), ()> {
 #[test]
 fn exec_infer_fn_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/infer_fn.er", 2, 5)
+}
+
+#[test]
+fn exec_infer_operators_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/infer_operators.er", 0, 6)
 }
 
 #[test]

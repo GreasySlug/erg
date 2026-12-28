@@ -382,9 +382,9 @@ impl Context {
     /// `.set! x` is `.update! _ -> x`, registered next to `update!` so that every
     /// mutable class has both. The parameter is the receiver's *own* immutable
     /// type, so `Nat!` takes a `Nat` and the narrower class wins over the `Int!`
-    /// it inherits from; widening with `as Int!` is what allows a negative, and
-    /// through an `Int!` parameter the runtime class still rejects one (see
-    /// TODO.md on mutable cells being covariant).
+    /// it inherits from. Widening it by `as Int!`, or by moving it into an `Int!`
+    /// parameter, is what allows a negative; it cannot be borrowed as an `Int!`
+    /// (see `Context::can_borrow_mut_as`).
     fn register_set(ctx: &mut Context, mut_t: Type, immut_t: Type) {
         let t = pr1_met(ref_mut(mut_t, None), immut_t, NoneType);
         // `quantify` wraps unconditionally, so only the classes that have type
@@ -4279,7 +4279,13 @@ impl Context {
         let mut int_mut = Self::builtin_mono_class(MUT_INT, 2);
         int_mut.register_superclass(Int, int);
         int_mut.register_superclass(mono(MUT_FLOAT), &float_mut);
-        let t = pr_met(mono(MUT_INT), vec![], None, vec![kw(KW_I, Int)], NoneType);
+        let t = pr_met(
+            ref_mut(mono(MUT_INT), None),
+            vec![],
+            None,
+            vec![kw(KW_I, Int)],
+            NoneType,
+        );
         int_mut.register_builtin_py_impl(
             PROC_INC,
             t.clone(),
@@ -4398,7 +4404,7 @@ impl Context {
             Visibility::BUILTIN_PUBLIC,
         );
         bool_mut.register_trait_methods(mono(MUT_BOOL), bool_mut_copy);
-        let t = pr0_met(mono(MUT_BOOL), NoneType);
+        let t = pr0_met(ref_mut(mono(MUT_BOOL), None), NoneType);
         bool_mut.register_builtin_py_impl(
             PROC_INVERT,
             t,

@@ -553,6 +553,11 @@ fn exec_mut_set_len() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_variance() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_variance.er", 0)
+}
+
+#[test]
 fn exec_mut_cast() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_cast.er", 0)
 }
@@ -1079,6 +1084,11 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
             Some("Do you mean `{I: Int! | I > 0}`?"),
         ],
     )
+}
+
+#[test]
+fn exec_mut_variance_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/mut_variance.er", 0, 10)
 }
 
 #[test]

@@ -953,7 +953,10 @@ impl Context {
             // Ref T :> RefMut T :> T
             (Ref(l), Ref(r)) => self.supertype_of(l, r),
             (Ref(l), RefMut { before: r, .. }) => self.supertype_of(l, r),
-            (RefMut { before: l, .. }, RefMut { before: r, .. }) => self.supertype_of(l, r),
+            // whoever holds the reference can write through it (see `can_borrow_mut_as`)
+            (RefMut { before: l, .. }, RefMut { before: r, .. }) => {
+                self.supertype_of(l, r) && self.can_borrow_mut_as(l, r)
+            }
             (Ref(l), r) => self.supertype_of(l, r),
             (RefMut { before: l, .. }, r) => self.supertype_of(l, r),
             // `Eq(Set(T, N)) :> Set(T, N)` will be false, such cases are judged by nominal_supertype_of
@@ -1138,6 +1141,137 @@ impl Context {
             .zip(rparams.iter())
             .zip(variances.iter().chain(repeat(&Variance::Invariant)))
             .all(|((lp, rp), variance)| self.supertype_of_tp(lp, rp, *variance))
+    }
+
+    /// Can a `sub` be written to through a view of type `sup`, while someone else
+    /// still sees it as a `sub`? Supposes that `sup :> sub`.
+    ///
+    /// Reading is covariant but writing is not: a `Nat!` borrowed as an `Int!` can be
+    /// `.set!` to a negative, and an `Str` can be pushed to a `List!(Nat)` borrowed as
+    /// a `List!(Obj)`. So a mutable cell has to be of the same class, and the contents
+    /// of a mutable container of the same type.
+    ///
+    /// A user-defined subclass is not refused: unlike the builtin cells, it has no
+    /// method that replaces the whole of its content by a value of the superclass.
+    /// Neither is a length, which is a lower bound.
+    pub(crate) fn can_borrow_mut_as(&self, sup: &Type, sub: &Type) -> bool {
+        match (sup, sub) {
+            (FreeVar(fv), _) if fv.is_linked() => {
+                return self.can_borrow_mut_as(&fv.unwrap_linked(), sub);
+            }
+            (_, FreeVar(fv)) if fv.is_linked() => {
+                return self.can_borrow_mut_as(sup, &fv.unwrap_linked());
+            }
+            (Ref(_), _) => return true,
+            (RefMut { before, .. }, _) => return self.can_borrow_mut_as(before, sub),
+            (_, Ref(before) | RefMut { before, .. }) => return self.can_borrow_mut_as(sup, before),
+            (FreeVar(_), _) => return true,
+            // what `xs[0]` gives: `?T(:> Nat!)`
+            (_, FreeVar(fv)) => {
+                return match fv.get_subsup() {
+                    Some((lower, _)) if lower != Never => {
+                        fv.do_avoiding_recursion(|| self.can_borrow_mut_as(sup, &lower))
+                    }
+                    _ => true,
+                };
+            }
+            _ => {}
+        }
+        if sup.builtin_mut_class_py_name().is_some() {
+            // `assert n == 5` narrows an `Int!` to a refinement of it, which is still
+            // the same cell
+            return sup.derefine().qual_name() == sub.derefine().qual_name()
+                || self.same_type_of(sup, sub);
+        }
+        match (sup, sub) {
+            (Refinement(l), _) => self.can_borrow_mut_as(&l.t, sub),
+            (_, Refinement(r)) => self.can_borrow_mut_as(sup, &r.t),
+            (Record(l), Record(r)) => l
+                .iter()
+                .all(|(k, l_t)| r.get(k).is_none_or(|r_t| self.can_borrow_mut_as(l_t, r_t))),
+            (NamedTuple(l), NamedTuple(r)) => l
+                .iter()
+                .zip(r.iter())
+                .all(|((_, l_t), (_, r_t))| self.can_borrow_mut_as(l_t, r_t)),
+            (
+                Poly {
+                    name: ln,
+                    params: lps,
+                },
+                Poly {
+                    name: rn,
+                    params: rps,
+                },
+            ) if ln == rn => {
+                let has_len = matches!(&ln[..], "List!" | "Set!" | "List" | "Set");
+                let compared = if has_len { 1 } else { lps.len() };
+                lps.iter().zip(rps.iter()).take(compared).all(|(l, r)| {
+                    if sup.is_mut_type() {
+                        self.is_same_content(l, r)
+                    } else {
+                        self.can_borrow_mut_as_tp(l, r)
+                    }
+                })
+            }
+            _ => true,
+        }
+    }
+
+    /// `can_borrow_mut_as` for the parameters of an immutable container, whose
+    /// contents may be mutable (`[Int!; 2]`)
+    fn can_borrow_mut_as_tp(&self, sup: &TyParam, sub: &TyParam) -> bool {
+        match (sup, sub) {
+            (TyParam::List(l), TyParam::List(r)) | (TyParam::Tuple(l), TyParam::Tuple(r)) => l
+                .iter()
+                .zip(r.iter())
+                .all(|(l, r)| self.can_borrow_mut_as_tp(l, r)),
+            (TyParam::Dict(l), TyParam::Dict(r)) => r.iter().all(|(r_k, r_v)| {
+                l.linear_get(r_k)
+                    .or_else(|| sub_tpdict_get(l, r_k, self))
+                    .is_none_or(|l_v| self.can_borrow_mut_as_tp(l_v, r_v))
+            }),
+            _ => match (<&Type>::try_from(sup), <&Type>::try_from(sub)) {
+                (Ok(l), Ok(r)) => self.can_borrow_mut_as(l, r),
+                _ => true,
+            },
+        }
+    }
+
+    /// The type parameters of a mutable container, as far as they are types
+    fn is_same_content(&self, sup: &TyParam, sub: &TyParam) -> bool {
+        match (sup, sub) {
+            (TyParam::FreeVar(fv), _) if fv.is_linked() => {
+                self.is_same_content(&fv.unwrap_linked(), sub)
+            }
+            (_, TyParam::FreeVar(fv)) if fv.is_linked() => {
+                self.is_same_content(sup, &fv.unwrap_linked())
+            }
+            (TyParam::Erased(_) | TyParam::FreeVar(_), _)
+            | (_, TyParam::Erased(_) | TyParam::FreeVar(_)) => true,
+            _ => {
+                let sub = Self::widen_literal_tp(sub);
+                self.supertype_of_tp(sup, &sub, Variance::Covariant)
+                    && self.supertype_of_tp(&sub, sup, Variance::Covariant)
+            }
+        }
+    }
+
+    /// `![1]` is inferred to be a `List!({1}, 1)`, but nobody asked for a list that can
+    /// only hold `1`: `.push! 2` is accepted, and so is borrowing it as a `List!(Nat)`.
+    fn widen_literal_tp(tp: &TyParam) -> TyParam {
+        if let Ok(dict) = Dict::<TyParam, TyParam>::try_from(tp.clone()) {
+            return TyParam::Dict(
+                dict.iter()
+                    .map(|(k, v)| (Self::widen_literal_tp(k), Self::widen_literal_tp(v)))
+                    .collect(),
+            );
+        }
+        match <&Type>::try_from(tp) {
+            Ok(t) if t.refinement_values().is_some_and(|vs| !vs.is_empty()) => {
+                TyParam::t(t.derefine())
+            }
+            _ => tp.clone(),
+        }
     }
 
     fn _subtype_of_tp(&self, lp: &TyParam, rp: &TyParam, variance: Variance) -> bool {

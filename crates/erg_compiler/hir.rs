@@ -3028,6 +3028,84 @@ pub fn mutable_cast_class(target: &Type, value_t: &Type) -> Option<&'static str>
     (value_t.derefine().qual_name() != target.derefine().qual_name()).then_some(class)
 }
 
+/// Make `expr`, which is moved into a place of type `expected`, an object of that class.
+///
+/// A `!1` given to an `Int!` parameter is a `NatMut`, which would refuse a negative at
+/// run time; this is the same conversion as `!1 as Int!`, written by the compiler.
+/// The elements of a literal are moved one by one.
+pub fn convert_moved_mutable(expr: &mut Expr, expected: &Type) {
+    if let Type::FreeVar(fv) = expected {
+        if fv.is_linked() {
+            convert_moved_mutable(expr, &fv.unwrap_linked());
+        }
+        return;
+    }
+    match expr {
+        Expr::Record(rec) => {
+            let Type::Record(fields) = expected else {
+                return;
+            };
+            for attr in rec.attrs.iter_mut() {
+                let name = attr.sig.inspect().clone();
+                let field_t = fields
+                    .iter()
+                    .find(|(field, _)| field.symbol == name)
+                    .map(|(_, t)| t);
+                if let Some((t, last)) = field_t.zip(attr.body.block.last_mut()) {
+                    convert_moved_mutable(last, t);
+                }
+            }
+        }
+        Expr::List(List::Normal(list)) if expected.is_list() => {
+            let typarams = expected.typarams();
+            let Some(elem_t) = typarams.first().and_then(|tp| <&Type>::try_from(tp).ok()) else {
+                return;
+            };
+            for elem in list.elems.pos_args.iter_mut() {
+                convert_moved_mutable(&mut elem.expr, elem_t);
+            }
+        }
+        Expr::Tuple(Tuple::Normal(tuple)) if expected.is_tuple() => {
+            let typarams = expected.typarams();
+            let Some(elem_ts) = typarams
+                .first()
+                .and_then(|tp| Vec::<TyParam>::try_from(tp.clone()).ok())
+            else {
+                return;
+            };
+            for (elem, elem_t) in tuple.elems.pos_args.iter_mut().zip(elem_ts.iter()) {
+                if let Ok(elem_t) = <&Type>::try_from(elem_t) {
+                    convert_moved_mutable(&mut elem.expr, elem_t);
+                }
+            }
+        }
+        _ => {
+            if expr.ref_t().builtin_mut_class_py_name().is_none()
+                || mutable_cast_class(expected, expr.ref_t()).is_none()
+            {
+                return;
+            }
+            let loc = expr.loc();
+            let op = Token::new(
+                TokenKind::As,
+                "as",
+                loc.ln_begin().unwrap_or(0),
+                loc.col_begin().unwrap_or(0),
+            );
+            let class = ast::Identifier::private_with_loc(expected.derefine().qual_name(), loc);
+            let t_spec = ast::TypeSpec::mono(class);
+            let raw = ast::TypeSpecWithOp::new(
+                op,
+                t_spec,
+                ast::Expr::Dummy(ast::Dummy::new(None, vec![])),
+            );
+            let spec = TypeSpecWithOp::new(raw, Expr::Dummy(Dummy::empty()), expected.clone());
+            let moved = std::mem::replace(expr, Expr::Dummy(Dummy::empty()));
+            *expr = Expr::TypeAsc(moved.type_asc(spec));
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeAscription {
     pub expr: Box<Expr>,

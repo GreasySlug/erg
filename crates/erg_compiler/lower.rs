@@ -2232,6 +2232,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 *ref_t = guard;
             }
         }
+        if errs.is_empty() {
+            Self::convert_moved_args(&obj, call.attr_name.is_some(), &vi.t, &mut hir_args);
+        }
         let attr_name = if let Some(attr_name) = call.attr_name {
             self.inc_ref(attr_name.inspect(), &vi, &attr_name.name);
             Some(hir::Identifier::new(attr_name, None, vi))
@@ -2268,6 +2271,40 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             Ok(call)
         } else {
             Err((call, errs))
+        }
+    }
+
+    /// See `hir::convert_moved_mutable`.
+    fn convert_moved_args(obj: &hir::Expr, is_attr: bool, subr_t: &Type, args: &mut hir::Args) {
+        let Ok(subr) = <&SubrType>::try_from(subr_t) else {
+            return;
+        };
+        // the same judgement as `Context::substitute_subr_call`
+        let is_method_call = is_attr
+            && subr.self_t().is_some()
+            && !obj.ref_t().is_singleton_refinement_type()
+            && !matches!(obj.ref_t(), Type::Patch);
+        let params = subr
+            .non_default_params
+            .iter()
+            .skip(usize::from(is_method_call));
+        let rest = subr.var_params.as_deref();
+        let positional = params
+            .chain(subr.default_params.iter().filter(|_| rest.is_none()))
+            .chain(rest.into_iter().cycle());
+        for (arg, param) in args.pos_args.iter_mut().zip(positional) {
+            hir::convert_moved_mutable(&mut arg.expr, param.typ());
+        }
+        for arg in args.kw_args.iter_mut() {
+            let param = subr
+                .non_default_params
+                .iter()
+                .chain(subr.default_params.iter())
+                .find(|pt| pt.name() == Some(arg.keyword.inspect()))
+                .or(subr.kw_var_params.as_deref());
+            if let Some(param) = param {
+                hir::convert_moved_mutable(&mut arg.expr, param.typ());
+            }
         }
     }
 
@@ -2396,7 +2433,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 vi.unwrap_or(VarInfo::ILLEGAL)
             }
         };
-        let args = hir::Args::pos_only(args, None);
+        let mut args = hir::Args::pos_only(args, None);
+        if errors.is_empty() {
+            Self::convert_moved_args(&class, true, &vi.t, &mut args);
+        }
         let attr_name = hir::Identifier::new(attr_name, None, vi);
         let call = hir::Call::new(class, Some(attr_name), args);
         if errors.is_empty() {
@@ -2535,6 +2575,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 .assign_params(&mut hir_params, &mut tmp_tv_ctx, expect.cloned())
         {
             errs.extend(es);
+        }
+        // a default value is moved into its parameter like an argument is
+        for default in hir_params.defaults.iter_mut() {
+            hir::convert_moved_mutable(&mut default.default_val, &default.sig.vi.t);
         }
         for guard in params.guards.into_iter() {
             let lowered = match guard {
@@ -3021,16 +3065,22 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 if let Some(expect_body_t) = expect_body_t {
                     // TODO: expect_body_t is smaller for constants
                     // TODO: 定数の場合、expect_body_tのほうが小さくなってしまう
-                    if !sig.is_const()
-                        && let Err(e) = self.var_result_t_check(
+                    if !sig.is_const() {
+                        if let Err(e) = self.var_result_t_check(
                             &sig,
                             ident.inspect(),
                             &expect_body_t,
                             found_body_t,
-                        )
-                    {
-                        errors.push(e);
-                        no_reassign = true;
+                        ) {
+                            errors.push(e);
+                            no_reassign = true;
+                        } else if let Some(last) = block.last().filter(|_| {
+                            sig.t_spec
+                                .as_ref()
+                                .is_some_and(|ts| ts.ascription_kind().is_force_cast())
+                        }) {
+                            errors.extend(self.check_mut_cast(last, &expect_body_t));
+                        }
                     }
                 }
                 let found_body_t = if sig.is_phi() {
@@ -4437,6 +4487,16 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
+    /// `p.cell as Cell!(Obj)` would leave two views of one object, of different types.
+    /// `p.n as Int!` is fine: a builtin cell is converted, which makes a new object.
+    fn check_mut_cast(&self, expr: &hir::Expr, spec_t: &Type) -> Option<LowerError> {
+        let ctx = &self.module.context;
+        if spec_t.builtin_mut_class_py_name().is_some() || ctx.can_move_as(spec_t, expr) {
+            return None;
+        }
+        Some(ctx.mut_widening_error(&expr.to_string_notype(), None, spec_t, expr))
+    }
+
     fn lower_type_asc(
         &mut self,
         tasc: ast::TypeAscription,
@@ -4475,6 +4535,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     Some(&Str::from(expr.to_string())),
                 ) {
                     errors.extend(es);
+                } else if kind.is_force_cast() {
+                    errors.extend(self.check_mut_cast(&expr, &spec_t));
                 }
             }
             AscriptionKind::SubtypeOf => {

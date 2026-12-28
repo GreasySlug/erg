@@ -3207,7 +3207,128 @@ impl Context {
                         .collect(),
                 )
             })?;
+        self.check_mut_arg(callee, attr_name, arg, nth, param)
+    }
+
+    /// An argument whose type is wider than the parameter allows is fine to read, but
+    /// not to write: it has to be of the same type if it is borrowed (`ref! x: T`).
+    /// One that is moved can be widened, since nobody is left who sees the old type.
+    fn check_mut_arg(
+        &self,
+        callee: &hir::Expr,
+        attr_name: &Option<Identifier>,
+        arg: &hir::Expr,
+        nth: usize,
+        param: &ParamTy,
+    ) -> TyCheckResult<()> {
+        let param_t = param.typ();
+        let compatible = if matches!(param_t, Type::RefMut { .. }) {
+            self.can_borrow_mut_as(param_t, arg.ref_t())
+        } else {
+            self.can_move_as(param_t, arg)
+        };
+        if compatible {
+            return self.pin_mut_content(param_t, arg.ref_t(), arg);
+        }
+        let name = if let Some(attr) = attr_name {
+            format!("{callee}{attr}")
+        } else {
+            callee.show_acc().unwrap_or_default()
+        };
+        let name = name + "::" + param.name().map(|s| readable_name(&s[..])).unwrap_or("");
+        Err(TyCheckErrors::from(self.mut_widening_error(
+            &name,
+            Some(nth),
+            param_t,
+            arg,
+        )))
+    }
+
+    /// `c = Cell!(1)` is a `Cell!(?T(:> {1}))`: what it holds is still open. Once it was
+    /// borrowed as a `Cell!(Obj)` anything may be in it, so `?T` has to be an `Obj` from
+    /// then on, and not something `c.get()` can be read as a `Nat` from.
+    fn pin_mut_content(&self, sup: &Type, sub: &Type, loc: &impl Locational) -> TyCheckResult<()> {
+        let sup = match sup {
+            Type::RefMut { before, .. } => before.as_ref(),
+            Type::Ref(_) => return Ok(()),
+            _ => sup,
+        };
+        if sup.qual_name() != sub.qual_name() {
+            return Ok(());
+        }
+        for (l, r) in sup.typarams().iter().zip(sub.typarams().iter()) {
+            let (Ok(l), Ok(r)) = (<&Type>::try_from(l), <&Type>::try_from(r)) else {
+                continue;
+            };
+            if !sup.is_mut_type() {
+                self.pin_mut_content(l, r, loc)?;
+            } else if r.is_unbound_var() && !l.is_unbound_var() {
+                self.sub_unify(l, r, loc, None)?;
+            }
+        }
         Ok(())
+    }
+
+    pub(crate) fn mut_widening_error(
+        &self,
+        name: &str,
+        nth: Option<usize>,
+        expected: &Type,
+        found: &hir::Expr,
+    ) -> TyCheckError {
+        let hint = switch_lang! {
+            "japanese" => "可変オブジェクトは、他から参照されている間は別の型として扱えません（書き込みで元の型が壊れるため）。コピーを渡すか、型を一致させてください",
+            "simplified_chinese" => "可变对象在仍被其他地方引用时不能视为另一种类型（写入会破坏原来的类型）。请传递副本，或使类型一致",
+            "traditional_chinese" => "可變物件在仍被其他地方引用時不能視為另一種型別（寫入會破壞原來的型別）。請傳遞副本，或使型別一致",
+            "english" => "a mutable object cannot be viewed as another type while it is still referred to elsewhere, since writing to it could break its original type. Pass a copy, or make the types match",
+        };
+        let expected = self.readable_type(expected.clone());
+        let found_t = self.readable_type(found.t());
+        TyCheckError::type_mismatch_error(
+            self.cfg.input.clone(),
+            line!() as usize,
+            found.loc(),
+            self.caused_by(),
+            name,
+            nth,
+            &expected,
+            &found_t,
+            None,
+            Some(hint.to_string()),
+        )
+    }
+
+    /// Can `expr` be given away as a `sup`? Supposes that `sup` is a supertype.
+    ///
+    /// A mutable variable is moved, which the ownership checker sees to. It does not
+    /// track what is taken out of an object (`p.x`, `xs[0]`), nor an immutable object
+    /// with a mutable one inside, so the original stays reachable and these are the
+    /// same as borrowed.
+    pub(crate) fn can_move_as(&self, sup: &Type, expr: &hir::Expr) -> bool {
+        match expr {
+            hir::Expr::TypeAsc(tasc) if !tasc.spec.kind().is_force_cast() => {
+                self.can_move_as(sup, &tasc.expr)
+            }
+            // made on the spot
+            hir::Expr::TypeAsc(_)
+            | hir::Expr::List(_)
+            | hir::Expr::Tuple(_)
+            | hir::Expr::Set(_)
+            | hir::Expr::Dict(_)
+            | hir::Expr::Record(_) => true,
+            hir::Expr::Accessor(hir::Accessor::Attr(_)) => {
+                self.can_borrow_mut_as(sup, expr.ref_t())
+            }
+            hir::Expr::Call(call)
+                if call
+                    .attr_name
+                    .as_ref()
+                    .is_some_and(|attr| matches!(&attr.inspect()[..], "__getitem__" | "get")) =>
+            {
+                self.can_borrow_mut_as(sup, expr.ref_t())
+            }
+            _ => expr.ref_t().is_mut_type() || self.can_borrow_mut_as(sup, expr.ref_t()),
+        }
     }
 
     fn substitute_var_arg(
@@ -3248,7 +3369,8 @@ impl Context {
                         })
                         .collect(),
                 )
-            })
+            })?;
+        self.check_mut_arg(callee, attr_name, arg, nth, param)
     }
 
     fn substitute_kw_arg(
@@ -3311,8 +3433,10 @@ impl Context {
                             .collect(),
                     )
                 })?;
+            self.check_mut_arg(callee, attr_name, &arg.expr, nth, pt)?;
         } else if let Some(kw_var) = subr_ty.kw_var_params.as_deref() {
             self.sub_unify_with_coercion(arg_t, kw_var.typ(), arg, Some(kw_name))?;
+            self.check_mut_arg(callee, attr_name, &arg.expr, nth, kw_var)?;
         } else {
             let similar =
                 levenshtein::get_similar_name(subr_ty.param_names(), arg.keyword.inspect());

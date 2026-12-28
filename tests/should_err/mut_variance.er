@@ -1,0 +1,37 @@
+# A mutable object cannot be seen as another type while the original is reachable:
+# what is written through the one breaks the other.
+n = !1
+int!(ref! x: Int!) = x.set! -1
+int! n # ERR
+
+l as [Nat; _]! = ![1, 2]
+list!(ref! x: List!(Obj, _)) = x.push! "a"
+list! l # ERR
+
+s as {Nat; _}! = !{1, 2}
+set!(ref! x: Set!(Obj, _)) = x.add! "a"
+set! s # ERR
+
+d as {Str: Nat}! = !{"a": 1}
+dict!(ref! x: Dict!({Str: Obj})) = x.insert! "b", "c"
+dict! d # ERR
+
+c as Cell!(Nat) = Cell!(1)
+cell!(ref! x: Cell!(Obj)) = x.set! "a"
+cell! c # ERR
+
+# what is taken out of an object is not moved
+P! = Class {.n = Nat!; .c = Cell!(Nat)}
+p = P!.new {.n = !1; .c = Cell!(1)}
+moved_int!(x: Int!) = x.set! -1
+moved_int! p.n # ERR
+moved_cell!(x: Cell!(Obj)) = x.set! "a"
+moved_cell! p.c # ERR
+_q as Cell!(Obj) = p.c # ERR
+ns = [!1, !2]
+moved_int! ns[0] # ERR
+
+# the type of the content is settled by the first borrow
+o = Cell!(1)
+cell! o
+_m: Nat = o.get() # ERR

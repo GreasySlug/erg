@@ -53,6 +53,29 @@ In the standard library, mutable `(...)!` types are often based on immutable `(.
 From the above explanation, mutable types include not only those that are themselves mutable, but also those whose internal types are mutable.
 Types such as `{x: Int!}` and `[Int!; 3]` are internal mutable types where the object inside is mutable and the instance itself is not mutable.
 
+## Mutable types and subtyping
+
+`Nat` is a subtype of `Int`, but a `Nat!` cannot be lent as an `Int!`: a negative number could be written through the `Int!`, and the owner would be left with a `Nat!` that holds it. Likewise, a `List!(Nat, _)` cannot be lent as a `List!(Obj, _)`.
+
+```python
+neg!(ref! x: Int!) = x.set! -1
+
+n = !1
+neg! n # TypeError: `n` is a `Nat!`
+m as Int! = !1
+neg! m # OK
+```
+
+An object that is moved can be widened, because nobody can use it as the old type anymore.
+
+```python
+neg!(x: Int!) =
+    x.set! -1
+    x
+
+assert neg!(!1) == -1
+```
+
 ## Cell! T
 
 Mutable types are already available for `Int` and arrays, but how can we create mutable types for general immutable types? For example, in the case of `{x = Int; y = Int}`, corresponding mutable type is `{x = Int!; y = Int!}`, etc. But how did `Int!` made from `Int`?

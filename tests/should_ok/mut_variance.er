@@ -1,0 +1,83 @@
+# A mutable object that is moved can be widened: nobody is left who sees the old
+# type. A builtin cell is converted on the way, so that it takes what the new type
+# allows (`!1` is a `Nat!`, which refuses a negative).
+neg!(x: Int!) =
+    x.set! -1
+    x
+assert neg!(!1) == -1
+
+opt!(x: Int!, y: Int! := !3) =
+    x.dec! 9
+    y.dec! 9
+    assert x == -8
+    assert y < 0
+opt!(y := !1, x := !True)
+# the default value too
+opt! !1
+
+all!(*xs: Int!) =
+    for! xs, x =>
+        x.set! -2
+        assert x == -2
+all! !1, !2
+
+# so are the elements of a literal
+first!(xs: [Int!; 2]) =
+    xs[0].set! -3
+    assert xs[0] == -3
+first! [!1, !2]
+pair!(p: (Int!, Str)) =
+    p[0].set! -4
+    assert p[0] == -4
+pair!((!1, "a"))
+P! = Class {.x = Int!}
+P!.
+    down! ref! self = self.x.set! -5
+p = P!.new {.x = !1}
+p.down!()
+assert p.x == -5
+
+fill!(c: Cell!(Obj)) =
+    c.set! "s"
+    assert str(c.get()) == "s"
+c as Cell!(Nat) = Cell!(1)
+fill! c
+
+# one that is borrowed keeps its type, and can be used again
+dec!(ref! x: Int!) = x.dec!()
+n as Int! = !0
+dec! n
+dec! n
+assert n == -2
+# still an `Int!` after it was narrowed
+assert n == -2
+dec! n
+
+# `![1]` is not a list that can only hold `1`
+push3!(ref! xs: List!(Nat, _)) = xs.push! 3
+xs = ![1]
+push3! xs
+push3! xs
+assert xs == [1, 3, 3]
+put!(ref! d: Dict!({Str: Nat})) = d.insert! "b", 2
+d as {Str: Nat}! = !{"a": 1}
+put! d
+assert d["b"] == 2
+
+# a user-defined subclass can be borrowed as its superclass
+C! = Inheritable Class {.x = Nat!}
+C!.
+    go! ref! self = self.x.set! 3
+D! = Inherit C!
+go!(ref! x: C!) = x.go!()
+e = D!.new {.x = !1}
+go! e
+assert e.x == 3
+
+# `as` as the last expression of a block is its value
+cast!() =
+    y = !1
+    y as Int!
+z = cast!()
+z.set! -4
+assert z == -4

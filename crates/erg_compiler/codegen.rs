@@ -4139,6 +4139,8 @@ impl PyCodeGenerator {
             Expr::Code(code) => self.emit_code(code),
             Expr::Compound(chunks) => self.emit_compound(chunks),
             Expr::Import(acc) => self.emit_import(acc),
+            // `x as T` is a value (it can be what the block returns); `x: T` declares `x`
+            Expr::TypeAsc(tasc) if tasc.spec.kind().is_force_cast() => self.emit_type_asc(tasc),
             Expr::Dummy(_) | Expr::TypeAsc(_) => {}
         }
     }

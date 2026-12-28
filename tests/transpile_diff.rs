@@ -29,6 +29,28 @@ const MARKER: &str = "<<<erg_transpile_diff>>>";
 
 /// Programs whose two backends must print the same thing.
 const CASES: &[(&str, &str)] = &[
+    // a builtin cell moved into a wider type is converted (`!1` is a `NatMut`)
+    (
+        "moved_mutable",
+        "\
+neg!(x: Int!, y: Int! := !3) =
+    x.set! -1
+    y.dec! 9
+    print! x, y
+neg!(!1)
+neg!(y := !1, x := !True)
+first!(xs: [Int!; 2]) =
+    xs[0].set! -3
+    print! xs[0]
+first! [!1, !2]
+cast!() =
+    y = !1
+    y as Int!
+z = cast!()
+z.set! -4
+print! z
+",
+    ),
     (
         "arithmetic",
         "\

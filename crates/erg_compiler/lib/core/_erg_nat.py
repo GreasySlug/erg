@@ -4,7 +4,7 @@ from _erg_int import (
     IntMut,  # don't unify with the above line
 )
 from _erg_result import Error
-from _erg_type import MutType
+from _erg_type import MutType, _unwrap_mut
 
 
 class Nat(Int):
@@ -45,6 +45,9 @@ class NatMut(IntMut):  # and Nat
     value: Nat
 
     def __init__(self, n: Nat):
+        # a `Bool!` that is moved into a `Nat!`
+        if isinstance(n, MutType):
+            n = Nat(_unwrap_mut(n))
         if int(n) < 0:
             raise ValueError(f"Nat can't be negative: {n}")
         self.value = n
@@ -138,6 +141,13 @@ class NatMut(IntMut):  # and Nat
 
     def update(self, f):
         self.value = Nat(f(self.value))
+
+    # those of `IntMut` would leave an `Int`, and a negative one at that
+    def inc(self, i=1):
+        self.update(lambda old: old + i)
+
+    def dec(self, i=1):
+        self.update(lambda old: old - i)
 
     def try_new(i):  # -> Result[Nat]
         if i >= 0:

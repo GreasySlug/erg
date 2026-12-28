@@ -112,6 +112,13 @@ impl FromStr for ControlKind {
     }
 }
 
+impl TryFrom<&str> for ControlKind {
+    type Error = ();
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
 impl ControlKind {
     pub const fn is_if(&self) -> bool {
         matches!(self, Self::If)

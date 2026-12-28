@@ -249,13 +249,9 @@ impl Context {
         }
         // e.g. `StrReverse = Patch Str, Impl := Reverse` establishes `Str <: Reverse`
         // (a glue patch can only make a non-trait type a subtype of a trait)
-        if self.is_trait(lhs)
+        self.is_trait(lhs)
             && !self.is_trait(rhs)
             && self.find_compatible_glue_patch(lhs, rhs).is_some()
-        {
-            return true;
-        }
-        false
     }
 
     fn nominal_subtype_of(&self, lhs: &Type, rhs: &Type) -> bool {

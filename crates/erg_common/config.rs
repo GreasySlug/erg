@@ -64,44 +64,10 @@ impl FromStr for ErgMode {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ErgMode;
-
-    /// Every name `erg --help` prints has to be one `--mode` accepts. `exec`
-    /// was advertised in two places and accepted in neither -- it fell through
-    /// to being read as a file path, so `erg exec foo.er` reported `foo.er` as
-    /// an invalid argument.
-    #[test]
-    fn every_advertised_subcommand_is_accepted() {
-        for name in [
-            "lex",
-            "parse",
-            "desugar",
-            "typecheck",
-            "lower",
-            "tc",
-            "check",
-            "fullcheck",
-            "compile",
-            "transpile",
-            "run",
-            "exec",
-            "execute",
-            "server",
-            "language-server",
-            "lint",
-            "read",
-            "dis",
-            "pack",
-            "pydecl",
-            "fmt",
-        ] {
-            assert!(
-                ErgMode::try_from(name).is_ok(),
-                "`{name}` is documented but not accepted"
-            );
-        }
+impl TryFrom<&str> for ErgMode {
+    type Error = ();
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        s.parse()
     }
 }
 
@@ -748,6 +714,47 @@ fn parse_usize(arg: Option<String>, name: &str, min: usize) -> usize {
         Err(_) => {
             eprintln!("the value of `{name}` must be a number, got `{value}`");
             process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ErgMode;
+
+    /// Every name `erg --help` prints has to be one `--mode` accepts. `exec`
+    /// was advertised in two places and accepted in neither -- it fell through
+    /// to being read as a file path, so `erg exec foo.er` reported `foo.er` as
+    /// an invalid argument.
+    #[test]
+    fn every_advertised_subcommand_is_accepted() {
+        for name in [
+            "lex",
+            "parse",
+            "desugar",
+            "typecheck",
+            "lower",
+            "tc",
+            "check",
+            "fullcheck",
+            "compile",
+            "transpile",
+            "run",
+            "exec",
+            "execute",
+            "server",
+            "language-server",
+            "lint",
+            "read",
+            "dis",
+            "pack",
+            "pydecl",
+            "fmt",
+        ] {
+            assert!(
+                ErgMode::try_from(name).is_ok(),
+                "`{name}` is documented but not accepted"
+            );
         }
     }
 }

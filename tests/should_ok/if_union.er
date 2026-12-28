@@ -1,0 +1,26 @@
+# every branch stays in the type of an `if` whose expected type is a union
+f(x: Int): Int or NoneType =
+    y = if x > 0, do x, do None
+    y
+assert f(1) == 1
+assert f(-1) == None
+
+g(x: Int): Str or NoneType =
+    y = if x > 0, do None, do "a"
+    y
+assert g(1) == None
+assert g(-1) == "a"
+
+l(x: Int): List(Int, 2) or NoneType =
+    y = if x > 0, do [1, 2], do None
+    y
+assert l(1) == [1, 2]
+assert l(-1) == None
+
+h(x: Int or NoneType) = x
+k(x: Int) = h(if x > 0, do x, do None)
+assert k(1) == 1
+assert k(-1) == None
+
+z: Int or NoneType = if f(-1) == None, do None, do 1
+assert z == None

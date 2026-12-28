@@ -67,6 +67,11 @@ fn exec_match_other_value() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_if_union() -> Result<(), ()> {
+    expect_success("tests/should_ok/if_union.er", 2)
+}
+
+#[test]
 fn exec_class() -> Result<(), ()> {
     expect_success("examples/class.er", 0)
 }
@@ -1238,6 +1243,11 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
             Some("Do you mean `{I: Int! | I > 0}`?"),
         ],
     )
+}
+
+#[test]
+fn exec_if_union_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/if_union.er", 0, 3)
 }
 
 #[test]

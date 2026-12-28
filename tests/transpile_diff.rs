@@ -567,6 +567,18 @@ print! 1.5 in Nat, 2 in Nat, -1 in Nat
 ",
     ),
     (
+        "if of a union type",
+        "\
+f(x: Int): Int or NoneType =
+    y = if x > 0, do x, do None
+    y
+print! f(1), f(-1)
+h(x: Int or NoneType) = x
+k(x: Int) = h(if x > 0, do x, do None)
+print! k(1), k(-1)
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2

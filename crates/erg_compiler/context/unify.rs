@@ -1368,7 +1368,15 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
                     }
                 }
                 // Nat or T <: Int or NoneType
+                let is_known = !rtys.iter().any(|rty| rty.has_unbound_var());
                 for lty in ltys_.iter() {
+                    // ?T <: Int or NoneType
+                    // It may be any of them. Constrained by one after another, it would
+                    // have to be all of them at once, i.e. `Never`.
+                    if is_known && lty.is_unbound_var() {
+                        self.sub_unify(lty, maybe_super)?;
+                        continue;
+                    }
                     // lty: Nat
                     // rty: Int, NoneType
                     for rty in rtys_.iter() {

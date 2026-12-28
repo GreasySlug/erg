@@ -4745,7 +4745,7 @@ impl PyCodeGenerator {
 
     /// `Nat < Int`, `{=} > {x = Int}`, etc.: both operands are type objects.
     /// Record type literals have meta-type `Record` / `RecordMetaType`, not `Type`.
-    fn is_type_inclusion_cmp(bin: &BinOp) -> bool {
+    pub(crate) fn is_type_inclusion_cmp(bin: &BinOp) -> bool {
         let op_lhs = bin.lhs_t().derefine();
         let op_rhs = bin.rhs_t().derefine();
         if op_lhs == Type && op_rhs == Type {

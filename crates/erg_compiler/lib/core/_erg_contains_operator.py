@@ -20,6 +20,9 @@ def _structurally_contains(type_record, elem) -> bool:
         elif hasattr(elem, "::" + name):
             # Erg private instance attributes are stored as `::name`
             val = getattr(elem, "::" + name)
+        elif hasattr(elem, name + "__"):
+            # ... and as `name__` by the transpiler
+            val = getattr(elem, name + "__")
         else:
             return False
         if not contains_operator(ty, val):

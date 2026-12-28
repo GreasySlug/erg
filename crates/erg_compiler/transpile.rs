@@ -43,11 +43,7 @@ fn debind(ident: &Identifier) -> Option<Str> {
             Some(Str::from(name.replace("Function::", "")))
         }
         Some(patch_method) if patch_method.contains("::") || patch_method.contains('.') => {
-            if ident.vis().is_private() {
-                Some(Str::from(format!("{patch_method}__")))
-            } else {
-                Some(Str::rc(patch_method))
-            }
+            Some(Str::rc(patch_method))
         }
         _ => None,
     }
@@ -157,6 +153,12 @@ const CORE_MODULES: &[(&str, &str)] = &[
     (
         "_erg_convertors",
         include_str!("lib/core/_erg_convertors.py"),
+    ),
+    ("_erg_iterable", include_str!("lib/core/_erg_iterable.py")),
+    ("_erg_traits", include_str!("lib/core/_erg_traits.py")),
+    (
+        "_erg_std_prelude",
+        include_str!("lib/core/_erg_std_prelude.py"),
     ),
 ];
 
@@ -279,7 +281,7 @@ impl Enclosure {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum LastLineOperation {
     Discard,
     Return,
@@ -576,6 +578,9 @@ pub struct PyScriptGenerator {
     fresh_var_n: usize,
     namedtuple_loaded: bool,
     ratio_loaded: bool,
+    abc_loaded: bool,
+    /// What was imported from Python's own modules
+    loaded_names: HashSet<String>,
     /// Module-level text that goes above the program: the runtime modules and
     /// the imports it makes.
     prelude: String,
@@ -601,15 +606,7 @@ impl PyScriptGenerator {
     pub fn transpile(&mut self, hir: HIR) -> PyScript {
         let mut code = String::new();
         for chunk in hir.module.into_iter() {
-            let mut line = String::new();
-            self.write_chunk(chunk, &mut line);
-            for stmt in std::mem::take(&mut self.pending) {
-                code.push_str(&stmt);
-            }
-            if !line.is_empty() {
-                code.push_str(&line);
-                code.push('\n');
-            }
+            self.write_stmt(chunk, &Discard, &mut code);
         }
         code = std::mem::take(&mut self.prelude) + &code;
         PyScript {
@@ -646,6 +643,46 @@ impl PyScriptGenerator {
         for name in names {
             self.load_module_if_not(name);
         }
+    }
+
+    /// What defines a name of the run time (`emit_load_name_instr` does the same), and
+    /// the expression to write for a name that Python has no variable for.
+    fn load_runtime_name(&mut self, name: &str) -> Option<&'static str> {
+        match name {
+            "if__" | "for__" | "while__" | "with__" | "discard__" | "assert__" => {
+                self.load_builtin_controls_if_not();
+            }
+            "int__" | "nat__" | "str__" | "float__" | "bool__" => self.load_convertors_if_not(),
+            "add" | "sub" | "mul" | "truediv" | "floordiv" | "mod" | "pow" | "eq" | "ne" | "lt"
+            | "le" | "gt" | "ge" | "and_" | "or_" | "xor" | "lshift" | "rshift" | "pos" | "neg"
+            | "invert" | "is_" | "is_not" | "call" => self.import_name_if_not("operator", name),
+            "CodeType" => self.import_name_if_not("types", name),
+            "Eq" | "Ord" | "Hash" | "Add" | "Sub" | "Mul" | "Div" | "Pos" | "Neg" => {
+                self.load_builtin_types_if_not();
+                self.load_module_if_not("_erg_traits");
+            }
+            "Record" | "Never" | "Dimension" | "pow__" => self.load_std_prelude_if_not(),
+            name if name.starts_with("iterable_") => self.load_module_if_not("_erg_iterable"),
+            "NoneType" => return Some("type(None)"),
+            "list_iterator" => return Some("type(iter([]))"),
+            "set_iterator" => return Some("type(iter(set()))"),
+            "dict_items" => return Some("type(iter({}))"),
+            "dict_keys" => return Some("type({}.keys())"),
+            "dict_values" => return Some("type({}.values())"),
+            _ => {}
+        }
+        None
+    }
+
+    fn import_name_if_not(&mut self, module: &str, name: &str) {
+        if self.loaded_names.insert(name.to_string()) {
+            self.prelude += &format!("from {module} import {name}\n");
+        }
+    }
+
+    fn load_std_prelude_if_not(&mut self) {
+        self.load_ratio_if_not();
+        self.load_module_if_not("_erg_std_prelude");
     }
 
     // TODO: name escaping
@@ -716,6 +753,38 @@ impl PyScriptGenerator {
     /// Writes the transpiled `expr` to `out`.
     /// Auxiliary definitions (tmp functions, imports, etc.) go to `self.prelude`.
     fn write_expr(&mut self, expr: Expr, out: &mut String) {
+        // What Python computes is of Python's class (`abs(x)` is a `float`), so it is
+        // wrapped as `PyCodeGenerator::emit_expr` does
+        let is_computed = matches!(expr, Expr::Call(_) | Expr::BinOp(_) | Expr::UnaryOp(_));
+        let class = expr.ref_t().derefine().qual_name();
+        let is_wrapped = matches!(
+            &class[..],
+            "Bool" | "Nat" | "Int" | "Float" | "Str" | "Bytes" | "List" | "Dict" | "Set"
+        );
+        if !is_computed || !is_wrapped {
+            return self.write_raw_expr(expr, out);
+        }
+        self.load_builtin_types_if_not();
+        out.push_str(&class);
+        out.push('(');
+        self.write_raw_expr(expr, out);
+        out.push(')');
+    }
+
+    /// Writes `expr` where the class of its value does not matter: a condition, or a
+    /// chunk whose value is discarded.
+    fn write_raw_expr(&mut self, expr: Expr, out: &mut String) {
+        // `f::return x` leaves the function it is written in, so what surrounds it can be
+        // neither an expression nor a function made up for the purpose
+        if Self::is_jump_stmt(&expr) {
+            let tmp = Str::from(format!("jump_tmp_{}__", self.fresh_var_n));
+            self.fresh_var_n += 1;
+            let mut code = String::new();
+            self.write_stmt(expr, &StoreTmp(tmp.clone()), &mut code);
+            self.pending.push(code);
+            out.push_str(&tmp);
+            return;
+        }
         match expr {
             Expr::Literal(lit) => self.write_lit(lit, out),
             Expr::Call(call) => self.write_call(call, out),
@@ -891,25 +960,12 @@ impl PyScriptGenerator {
         self.load_namedtuple_if_not();
         let mut attrs = "[".to_string();
         let mut values = "(".to_string();
-        for mut attr in rec.attrs.into_iter() {
+        for attr in rec.attrs.into_iter() {
             attrs.push('\'');
             attrs += &Self::transpile_field_ident(attr.sig.into_ident());
             attrs += "',";
-            if attr.body.block.len() > 1 {
-                let name = format!("instant_block_{}__", self.fresh_var_n);
-                self.fresh_var_n += 1;
-                let mut instant = String::new();
-                push_indent(&mut instant, self.level);
-                instant += &format!("def {name}():\n");
-                self.write_block(attr.body.block, Return, &mut instant);
-                self.pending.push(instant);
-                values += &name;
-                values += "(),";
-            } else {
-                let expr = attr.body.block.remove(0);
-                self.write_expr(expr, &mut values);
-                values.push(',');
-            }
+            self.write_value_block(attr.body.block, &mut values);
+            values.push(',');
         }
         attrs += "]";
         values += ")";
@@ -917,6 +973,38 @@ impl PyScriptGenerator {
         out.push_str(&attrs);
         out.push(')');
         out.push_str(&values);
+    }
+
+    /// The value of a block (`x = ...`), which is a function if it takes several chunks
+    fn write_value_block(&mut self, mut block: Block, out: &mut String) {
+        if block.len() == 1 {
+            return self.write_expr(block.remove(0), out);
+        }
+        let mut code = String::new();
+        if block.iter().any(Self::jumps) {
+            let tmp = Str::from(format!("jump_tmp_{}__", self.fresh_var_n));
+            self.fresh_var_n += 1;
+            self.write_stmts(block, StoreTmp(tmp.clone()), &mut code);
+            out.push_str(&tmp);
+        } else {
+            let name = format!("instant_block_{}__", self.fresh_var_n);
+            self.fresh_var_n += 1;
+            push_indent(&mut code, self.level);
+            code += &format!("def {name}():\n");
+            self.write_block(block, Return, &mut code);
+            out.push_str(&name);
+            out.push_str("()");
+        }
+        self.pending.push(code);
+    }
+
+    fn write_helper_binop(&mut self, helper: &str, bin: BinOp, out: &mut String) {
+        out.push_str(helper);
+        out.push('(');
+        self.write_expr(*bin.lhs, out);
+        out.push(',');
+        self.write_expr(*bin.rhs, out);
+        out.push(')');
     }
 
     fn write_binop(&mut self, bin: BinOp, out: &mut String) {
@@ -937,11 +1025,29 @@ impl PyScriptGenerator {
             }
             TokenKind::ContainsOp => {
                 self.load_contains_op_if_not();
-                out.push_str("contains_operator(");
-                self.write_expr(*bin.lhs, out);
-                out.push(',');
-                self.write_expr(*bin.rhs, out);
-                out.push(')');
+                self.write_helper_binop("contains_operator", bin, out);
+            }
+            // an Erg type may be a run-time object that Python's `|` does not take
+            TokenKind::OrOp if bin.lhs.ref_t().is_type() => {
+                self.load_module_if_not("_erg_type");
+                self.write_helper_binop("UnionType", bin, out);
+            }
+            TokenKind::Less | TokenKind::LessEq | TokenKind::Gre | TokenKind::GreEq
+                if PyCodeGenerator::is_type_inclusion_cmp(&bin) =>
+            {
+                self.load_module_if_not("_erg_type");
+                let helper = match bin.op.kind {
+                    TokenKind::Less => "is_lt",
+                    TokenKind::LessEq => "is_le",
+                    TokenKind::Gre => "is_gt",
+                    _ => "is_ge",
+                };
+                self.write_helper_binop(helper, bin, out);
+            }
+            // the operand types are not known here (`f x = x / 2`)
+            TokenKind::Slash if matches!(bin.ref_t(), Type::Proj { .. }) => {
+                self.load_std_prelude_if_not();
+                self.write_helper_binop("true_div", bin, out);
             }
             // `a / b` and `a ** b` are exact when the result is a `Ratio`, the
             // same way the bytecode backend emits them: `Ratio(a)` makes the
@@ -1010,25 +1116,26 @@ impl PyScriptGenerator {
         };
         match acc {
             Accessor::Ident(ident) => {
+                let is_param = ident.vi.is_parameter();
                 match &ident.inspect()[..] {
                     "Str" | "Bytes" | "Bool" | "Nat" | "Int" | "Float" | "List" | "Dict"
                     | "Set" | "Str!" | "Bytes!" | "Bool!" | "Nat!" | "Int!" | "Float!"
                     | "List!" => {
                         self.load_builtin_types_if_not();
                     }
-                    "if" | "if!" | "for!" | "while" | "discard" => {
-                        self.load_builtin_controls_if_not();
-                    }
-                    "int" | "nat" | "float" | "str" | "bool" => {
-                        self.load_convertors_if_not();
-                    }
                     _ => {}
                 }
+                let name = Self::transpile_ident(ident);
+                let special = if is_param {
+                    None
+                } else {
+                    self.load_runtime_name(&name)
+                };
                 if let Some(class) = &class {
                     out.push_str(class);
                     out.push('(');
                 }
-                out.push_str(&Self::transpile_ident(ident));
+                out.push_str(special.unwrap_or(&name));
                 if class.is_some() {
                     out.push(')');
                 }
@@ -1036,7 +1143,9 @@ impl PyScriptGenerator {
             Accessor::Attr(attr) => {
                 // the class wrapper is not applied to debinded patch methods
                 if let Some(name) = debind(&attr.ident) {
-                    out.push_str(&demangle(&name));
+                    let name = demangle(&name);
+                    self.load_runtime_name(&name);
+                    out.push_str(&name);
                 } else {
                     if let Some(class) = &class {
                         out.push_str(class);
@@ -1075,7 +1184,7 @@ impl PyScriptGenerator {
             }
             Some("not") => {
                 out.push_str("(not (");
-                self.write_expr(call.args.remove(0), out);
+                self.write_raw_expr(call.args.remove(0), out);
                 out.push_str("))");
             }
             // `del x`; a patch method (`Del P1.foo`) is a function of the module
@@ -1157,23 +1266,37 @@ impl PyScriptGenerator {
             }
             (cond, body) => return self.write_loop_call("while__", vec![cond, body], out),
         };
-        out.push_str("while ");
-        self.write_expr(cond.body.remove(0), out);
-        out.push_str(":\n");
+        if cond.body.len() == 1 && !Self::jumps(&cond.body[0]) {
+            out.push_str("while ");
+            self.write_raw_expr(cond.body.remove(0), out);
+            out.push_str(":\n");
+        } else {
+            // the statements of the condition are run every time
+            let tmp = Str::from(format!("while_tmp_{}__", self.fresh_var_n));
+            self.fresh_var_n += 1;
+            out.push_str("while True:\n");
+            self.write_block(cond.body, StoreTmp(tmp.clone()), out);
+            push_indent(out, self.level + 1);
+            *out += &format!("if not {tmp}: break\n");
+        }
         self.write_block(block.body, Discard, out);
+    }
+
+    /// A branch written as a subroutine elsewhere (`if c, f`) is a call of it
+    fn branch_block(branch: Expr) -> Block {
+        match branch {
+            Expr::Lambda(lambda) => lambda.body,
+            other => Block::new(vec![other.call_expr(Args::empty())]),
+        }
     }
 
     fn write_if(&mut self, mut call: Call, out: &mut String) {
         // the condition is written after the then-clause, but must be
         // transpiled first to keep the evaluation (side effect) order
-        let cond = self.expr_to_string(call.args.remove(0));
-        // a branch written as a subroutine elsewhere (`if c, f`) is a call of it
-        let into_block = |branch: Expr| match branch {
-            Expr::Lambda(lambda) => lambda.body,
-            other => Block::new(vec![other.call_expr(Args::empty())]),
-        };
-        let mut then_block = into_block(call.args.remove(0));
-        let else_block = call.args.try_remove(0).map(into_block);
+        let mut cond = String::new();
+        self.write_raw_expr(call.args.remove(0), &mut cond);
+        let mut then_block = Self::branch_block(call.args.remove(0));
+        let else_block = call.args.try_remove(0).map(Self::branch_block);
         if then_block.len() == 1 && else_block.as_ref().is_none_or(|blk| blk.len() == 1) {
             self.write_expr(then_block.remove(0), out);
             out.push_str(" if ");
@@ -1268,14 +1391,6 @@ impl PyScriptGenerator {
         let tmp_func = Str::from(format!("match_tmp_func_{}__", self.fresh_var_n));
         self.fresh_var_n += 1;
         let target = self.expr_to_string(call.args.remove(0));
-        let mut arms = vec![];
-        while let Some(arm) = call.args.try_remove(0) {
-            // the type checker accepts nothing else
-            let Expr::Lambda(arm) = arm else {
-                unreachable!("not a match arm: {arm}")
-            };
-            arms.push(arm);
-        }
         let mut code = String::new();
         push_indent(&mut code, self.level);
         // passed and not read inside: an arm may bind the very name that is matched on
@@ -1283,31 +1398,15 @@ impl PyScriptGenerator {
         self.fresh_var_n += 1;
         code += &format!("def {tmp_func}({subject}):\n");
         self.level += 1;
-        let patterns = arms
-            .iter()
-            .map(|arm| Self::literal_pattern(&arm.params))
-            .collect::<Option<Vec<_>>>();
-        if let Some(patterns) = patterns {
+        let exit = format!("return {tmp}\n");
+        let op = StoreTmp(tmp);
+        let arms = Self::match_arms(call.args);
+        if let Some(patterns) = Self::literal_patterns(&arms) {
+            self.write_literal_arms(arms, patterns, &subject, &op, &mut code);
             push_indent(&mut code, self.level);
-            code += &format!("match {subject}:\n");
-            self.level += 1;
-            for (arm, pattern) in arms.into_iter().zip(patterns) {
-                push_indent(&mut code, self.level);
-                code += &match Self::match_param_name(&arm.params) {
-                    Some(param) if pattern == "_" => format!("case {param}:\n"),
-                    Some(param) => format!("case ({pattern}) as {param}:\n"),
-                    None => format!("case {pattern}:\n"),
-                };
-                self.write_block(arm.body, StoreTmp(tmp.clone()), &mut code);
-            }
-            self.level -= 1;
-            push_indent(&mut code, self.level);
-            code += &format!("return {tmp}\n");
+            code += &exit;
         } else {
-            let last = arms.len().saturating_sub(1);
-            for (i, arm) in arms.into_iter().enumerate() {
-                self.write_match_arm(arm, &subject, &tmp, i == last, &mut code);
-            }
+            self.write_match_arms(arms, &subject, &op, &exit, &mut code);
         }
         self.level -= 1;
         self.pending.push(code);
@@ -1317,13 +1416,69 @@ impl PyScriptGenerator {
         out.push(')');
     }
 
-    /// An arm that returns its value if all of its guards hold, and falls through to
+    fn match_arms(mut args: Args) -> Vec<Lambda> {
+        let mut arms = vec![];
+        while let Some(arm) = args.try_remove(0) {
+            // the type checker accepts nothing else
+            let Expr::Lambda(arm) = arm else {
+                unreachable!("not a match arm: {arm}")
+            };
+            arms.push(arm);
+        }
+        arms
+    }
+
+    fn literal_patterns(arms: &[Lambda]) -> Option<Vec<String>> {
+        arms.iter()
+            .map(|arm| Self::literal_pattern(&arm.params))
+            .collect()
+    }
+
+    fn write_literal_arms(
+        &mut self,
+        arms: Vec<Lambda>,
+        patterns: Vec<String>,
+        subject: &str,
+        op: &LastLineOperation,
+        code: &mut String,
+    ) {
+        push_indent(code, self.level);
+        *code += &format!("match {subject}:\n");
+        self.level += 1;
+        for (arm, pattern) in arms.into_iter().zip(patterns) {
+            push_indent(code, self.level);
+            *code += &match Self::match_param_name(&arm.params) {
+                Some(param) if pattern == "_" => format!("case {param}:\n"),
+                Some(param) => format!("case ({pattern}) as {param}:\n"),
+                None => format!("case {pattern}:\n"),
+            };
+            self.write_block(arm.body, op.clone(), code);
+        }
+        self.level -= 1;
+    }
+
+    fn write_match_arms(
+        &mut self,
+        arms: Vec<Lambda>,
+        subject: &str,
+        op: &LastLineOperation,
+        exit: &str,
+        code: &mut String,
+    ) {
+        let last = arms.len().saturating_sub(1);
+        for (i, arm) in arms.into_iter().enumerate() {
+            self.write_match_arm(arm, subject, op, exit, i == last, code);
+        }
+    }
+
+    /// An arm that is left by `exit` if all of its guards hold, and falls through to
     /// the next one otherwise. The last arm is taken without asking.
     fn write_match_arm(
         &mut self,
         mut arm: Lambda,
         subject: &str,
-        tmp: &Str,
+        op: &LastLineOperation,
+        exit: &str,
         is_last: bool,
         code: &mut String,
     ) {
@@ -1357,7 +1512,7 @@ impl PyScriptGenerator {
                         Self::forget_type_of(target, &mut cond);
                     }
                     line.push_str("if ");
-                    self.write_expr(cond, &mut line);
+                    self.write_raw_expr(cond, &mut line);
                     line.push(':');
                     true
                 }
@@ -1374,10 +1529,10 @@ impl PyScriptGenerator {
         }
         // `write_block` indents by itself
         self.level -= 1;
-        self.write_block(arm.body, StoreTmp(tmp.clone()), code);
+        self.write_block(arm.body, op.clone(), code);
         self.level += 1;
         push_indent(code, self.level);
-        *code += &format!("return {tmp}\n");
+        code.push_str(exit);
         self.level = level;
     }
 
@@ -1423,7 +1578,46 @@ impl PyScriptGenerator {
             out.push(')');
             return;
         }
-        let enc = if call.obj.ref_t().is_poly_meta_type() {
+        match call.obj.local_name() {
+            Some("Structural") if call.attr_name.is_none() => {
+                self.load_module_if_not("_erg_type");
+                out.push_str("StructuralType");
+                return self.write_args(call.args, false, Enclosure::Paren, out);
+            }
+            // `ListIterator(Int)`: Python's class takes no parameters
+            Some(
+                name @ ("ListIterator" | "SetIterator" | "DictItems" | "DictKeys" | "DictValues"),
+            ) if call.attr_name.is_none() => {
+                let name = match name {
+                    "ListIterator" => "list_iterator",
+                    "SetIterator" => "set_iterator",
+                    "DictItems" => "dict_items",
+                    "DictKeys" => "dict_keys",
+                    _ => "dict_values",
+                };
+                out.push_str(self.load_runtime_name(name).unwrap());
+                return;
+            }
+            _ => {}
+        }
+        if Self::is_jump_call(&call, "yield") {
+            let mut args = call.args;
+            out.push_str("(yield ");
+            match args.try_remove(0) {
+                Some(value) => self.write_expr(value, out),
+                None => out.push_str("None"),
+            }
+            out.push(')');
+            return;
+        }
+        let is_type_app = match &call.attr_name {
+            // `Box.new(...)`: `Box` is a type to apply, its `new` is not
+            Some(attr) => attr.ref_t().is_poly_meta_type(),
+            None => {
+                call.obj.ref_t().is_poly_meta_type() && call.obj.local_name() != Some("classof")
+            }
+        };
+        let enc = if is_type_app {
             Enclosure::Bracket
         } else {
             Enclosure::Paren
@@ -1431,7 +1625,9 @@ impl PyScriptGenerator {
         let is_py_api = if let Some(attr) = &call.attr_name {
             let is_py_api = attr.is_py_api();
             if let Some(name) = debind(attr) {
-                out.push_str(&demangle(&name));
+                let name = demangle(&name);
+                self.load_runtime_name(&name);
+                out.push_str(&name);
                 out.push('(');
                 // `1.foo()`: the receiver is the first argument of the patch's
                 // function; `P1.foo(1)`: the patch only names the function, and
@@ -1464,6 +1660,11 @@ impl PyScriptGenerator {
             self.write_expr(arg.expr, out);
             out.push(',');
         }
+        if let Some(var_args) = args.var_args.take() {
+            out.push('*');
+            self.write_expr(var_args.expr, out);
+            out.push(',');
+        }
         while let Some(arg) = args.try_remove_kw(0) {
             // the parameter is named by `param_name`, so the keyword is too; a
             // Python API's keywords are its own
@@ -1474,6 +1675,11 @@ impl PyScriptGenerator {
             }
             out.push('=');
             self.write_expr(arg.expr, out);
+            out.push(',');
+        }
+        if let Some(kw_var) = args.kw_var.take() {
+            out.push_str("**");
+            self.write_expr(kw_var.expr, out);
             out.push(',');
         }
         out.push(enc.close());
@@ -1638,24 +1844,257 @@ impl PyScriptGenerator {
 
     /// Whether `expr` is written as a statement, which has no value in Python
     fn is_stmt(expr: &Expr) -> bool {
-        matches!(expr, Expr::Call(call)
-        if call.attr_name.is_none()
+        matches!(expr, Expr::Call(call) if Self::is_stmt_call(call))
+    }
+
+    fn is_stmt_call(call: &Call) -> bool {
+        call.attr_name.is_none()
             && matches!(
                 call.obj.local_name(),
                 Some("assert" | "Del" | "for" | "for!" | "while" | "while!")
-            ))
+            )
+    }
+
+    /// `f::return x` / `f.yield x`
+    fn is_jump_call(call: &Call, kind: &str) -> bool {
+        call.attr_name
+            .as_ref()
+            .is_some_and(|attr| &attr.inspect()[..] == kind)
+            && (kind == "yield" || call.obj.ref_t().is_callable())
+    }
+
+    /// Whether a `return` (or a `yield`) in `expr` is one of the function that `expr` is
+    /// written in. The blocks of a control structure belong to that function, as they do
+    /// in the bytecode backend.
+    fn jumps(expr: &Expr) -> bool {
+        let any = |args: &Args| {
+            args.pos_args.iter().any(|arg| Self::jumps(&arg.expr))
+                || args.var_args.iter().any(|arg| Self::jumps(&arg.expr))
+                || args.kw_args.iter().any(|arg| Self::jumps(&arg.expr))
+                || args.kw_var.iter().any(|arg| Self::jumps(&arg.expr))
+        };
+        match expr {
+            Expr::Call(call) => {
+                let is_control = call.attr_name.is_none()
+                    && match call.obj.local_name() {
+                        Some("if" | "if!" | "match" | "match!" | "with!") => true,
+                        Some("for" | "for!" | "while" | "while!") => !matches!(
+                            call.args.get(1),
+                            Some(Expr::Lambda(body)) if loop_body_needs_frame(body)
+                        ),
+                        _ => false,
+                    };
+                Self::is_jump_call(call, "return")
+                    || Self::is_jump_call(call, "yield")
+                    || Self::jumps(&call.obj)
+                    || any(&call.args)
+                    || is_control
+                        && call.args.pos_args.iter().any(|arg| match &arg.expr {
+                            Expr::Lambda(block) => block.body.iter().any(Self::jumps),
+                            _ => false,
+                        })
+            }
+            Expr::BinOp(bin) => Self::jumps(&bin.lhs) || Self::jumps(&bin.rhs),
+            Expr::UnaryOp(unary) => Self::jumps(&unary.expr),
+            Expr::TypeAsc(tasc) => Self::jumps(&tasc.expr),
+            Expr::Accessor(Accessor::Attr(attr)) => Self::jumps(&attr.obj),
+            Expr::Def(def) => {
+                matches!(def.sig, Signature::Var(_)) && def.body.block.iter().any(Self::jumps)
+            }
+            Expr::ReDef(redef) => redef.block.iter().any(Self::jumps),
+            Expr::List(List::Normal(list)) => any(&list.elems),
+            Expr::List(List::WithLength(list)) => {
+                Self::jumps(&list.elem) || list.len.iter().any(|len| Self::jumps(len))
+            }
+            Expr::Tuple(Tuple::Normal(tuple)) => any(&tuple.elems),
+            Expr::Set(Set::Normal(set)) => any(&set.elems),
+            Expr::Set(Set::WithLength(set)) => Self::jumps(&set.elem),
+            Expr::Dict(Dict::Normal(dict)) => dict
+                .kvs
+                .iter()
+                .any(|kv| Self::jumps(&kv.key) || Self::jumps(&kv.value)),
+            Expr::Record(rec) => rec
+                .attrs
+                .iter()
+                .any(|attr| attr.body.block.iter().any(Self::jumps)),
+            Expr::Compound(block) => block.iter().any(Self::jumps),
+            _ => false,
+        }
+    }
+
+    /// Whether `expr` has to be written as a statement because of a `return` in it
+    fn is_jump_stmt(expr: &Expr) -> bool {
+        match expr {
+            Expr::Call(call) if Self::is_jump_call(call, "return") => true,
+            Expr::Call(call) if call.attr_name.is_none() => {
+                matches!(
+                    call.obj.local_name(),
+                    Some(
+                        "if" | "if!"
+                            | "match"
+                            | "match!"
+                            | "with!"
+                            | "assert"
+                            | "for"
+                            | "for!"
+                            | "while"
+                            | "while!"
+                    )
+                ) && Self::jumps(expr)
+            }
+            // the right side may not be evaluated
+            Expr::BinOp(bin) => {
+                matches!(bin.op.kind, TokenKind::AndOp | TokenKind::OrOp) && Self::jumps(&bin.rhs)
+            }
+            _ => false,
+        }
+    }
+
+    /// Writes a line. What it needs defined goes above it, and belongs to this block, not
+    /// to the one the statement is nested in.
+    fn write_line(&mut self, out: &mut String, write: impl FnOnce(&mut Self, &mut String)) {
+        let outer = std::mem::take(&mut self.pending);
+        let mut line = String::new();
+        write(self, &mut line);
+        for stmt in std::mem::replace(&mut self.pending, outer) {
+            out.push_str(&stmt);
+        }
+        if !line.is_empty() {
+            push_indent(out, self.level);
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+
+    /// The statement form of `is_jump_stmt`. Gives back what has no other form than the
+    /// usual one.
+    fn write_jump_stmt(
+        &mut self,
+        expr: Expr,
+        op: &LastLineOperation,
+        out: &mut String,
+    ) -> Option<Expr> {
+        let mut call = match expr {
+            Expr::Call(call) => call,
+            Expr::BinOp(bin) => {
+                let tmp = match op {
+                    StoreTmp(tmp) => tmp.clone(),
+                    _ => {
+                        self.fresh_var_n += 1;
+                        Str::from(format!("jump_tmp_{}__", self.fresh_var_n - 1))
+                    }
+                };
+                let not = if bin.op.is(TokenKind::OrOp) {
+                    "not "
+                } else {
+                    ""
+                };
+                self.write_stmt(*bin.lhs, &StoreTmp(tmp.clone()), out);
+                push_indent(out, self.level);
+                *out += &format!("if {not}{tmp}:\n");
+                self.write_block(Block::new(vec![*bin.rhs]), StoreTmp(tmp.clone()), out);
+                if op.is_return() {
+                    push_indent(out, self.level);
+                    *out += &format!("return {tmp}\n");
+                }
+                return None;
+            }
+            other => return Some(other),
+        };
+        if Self::is_jump_call(&call, "return") {
+            self.write_line(out, |generator, line| {
+                line.push_str("return ");
+                match call.args.try_remove(0) {
+                    Some(value) => generator.write_expr(value, line),
+                    None => line.push_str("None"),
+                }
+            });
+            return None;
+        }
+        match call.obj.local_name() {
+            Some("if" | "if!") => {
+                let cond = call.args.remove(0);
+                self.write_line(out, |generator, line| {
+                    line.push_str("if ");
+                    generator.write_raw_expr(cond, line);
+                    line.push(':');
+                });
+                self.write_block(Self::branch_block(call.args.remove(0)), op.clone(), out);
+                let else_block = call.args.try_remove(0).map(Self::branch_block);
+                if else_block.is_some() || op.is_store_tmp() {
+                    push_indent(out, self.level);
+                    out.push_str("else:\n");
+                }
+                match (else_block, op) {
+                    (Some(block), _) => self.write_block(block, op.clone(), out),
+                    (None, StoreTmp(tmp)) => {
+                        push_indent(out, self.level + 1);
+                        *out += &format!("{tmp} = None\n");
+                    }
+                    // a block that returns its value has nothing after this
+                    (None, _) => {}
+                }
+            }
+            Some("match" | "match!") => {
+                let subject = format!("match_subject_{}__", self.fresh_var_n);
+                self.fresh_var_n += 1;
+                let target = call.args.remove(0);
+                self.write_line(out, |generator, line| {
+                    *line += &format!("{subject} = ");
+                    generator.write_expr(target, line);
+                });
+                let arms = Self::match_arms(call.args);
+                if let Some(patterns) = Self::literal_patterns(&arms) {
+                    self.write_literal_arms(arms, patterns, &subject, op, out);
+                } else {
+                    // a loop only to have something that an arm can leave
+                    push_indent(out, self.level);
+                    out.push_str("while True:\n");
+                    self.level += 1;
+                    self.write_match_arms(arms, &subject, op, "break\n", out);
+                    self.level -= 1;
+                }
+            }
+            Some("with!") if matches!(call.args.get(1), Some(Expr::Lambda(_))) => {
+                let obj = call.args.remove(0);
+                let Expr::Lambda(mut block) = call.args.remove(0) else {
+                    unreachable!()
+                };
+                self.write_line(out, |generator, line| {
+                    line.push_str("with ");
+                    generator.write_expr(obj, line);
+                    if let Some(name) = Self::match_param_name(&block.params) {
+                        *line += &format!(" as {name}");
+                    }
+                    line.push(':');
+                });
+                let body = Self::body_with_binds(&mut block.params, block.body);
+                self.write_block(body, op.clone(), out);
+            }
+            _ => return Some(Expr::Call(call)),
+        }
+        None
     }
 
     /// Write a chunk of a block. Only here can it be a statement.
-    fn write_chunk(&mut self, chunk: Expr, out: &mut String) {
+    fn write_chunk(&mut self, chunk: Expr, is_discarded: bool, out: &mut String) {
         let mut call = match chunk {
-            Expr::Call(call) if call.attr_name.is_none() => call,
+            Expr::Call(call) if Self::is_stmt_call(&call) => call,
+            // `x: Int` only declares `x`
+            Expr::TypeAsc(tasc)
+                if is_discarded
+                    && !tasc.spec.kind().is_force_cast()
+                    && matches!(tasc.expr.as_ref(), Expr::Accessor(_)) =>
+            {
+                return;
+            }
+            other if is_discarded => return self.write_raw_expr(other, out),
             other => return self.write_expr(other, out),
         };
         match call.obj.local_name() {
             Some("assert") => {
                 out.push_str("assert ");
-                self.write_expr(call.args.remove(0), out);
+                self.write_raw_expr(call.args.remove(0), out);
                 if let Some(msg) = call.args.try_remove(0) {
                     out.push_str(", ");
                     self.write_expr(msg, out);
@@ -1668,44 +2107,54 @@ impl PyScriptGenerator {
     }
 
     fn write_block(&mut self, block: Block, last_op: LastLineOperation, out: &mut String) {
+        let start = out.len();
+        let is_empty = block.is_empty();
         self.level += 1;
-        let last = block.len().saturating_sub(1);
-        for (i, chunk) in block.into_iter().enumerate() {
-            let mut line = String::new();
-            let is_stmt = Self::is_stmt(&chunk);
-            if i == last && !is_stmt {
-                match last_op {
-                    Return => {
-                        line.push_str("return ");
-                    }
-                    Discard => {}
-                    StoreTmp(ref tmp) => {
-                        line.push_str(tmp);
-                        line.push_str(" = ");
-                    }
-                }
-            }
-            let start = line.len();
-            // the chunk is written aside: writing it may ask for statements of
-            // its own above it, which belong to this block, not to the one the
-            // chunk is nested in
-            let outer = std::mem::take(&mut self.pending);
-            self.write_chunk(chunk, &mut line);
-            for stmt in std::mem::replace(&mut self.pending, outer) {
-                out.push_str(&stmt);
-            }
-            if line.len() > start {
-                push_indent(out, self.level);
-                out.push_str(&line);
-                out.push('\n');
-            }
-            // what a statement is worth
-            if let (true, true, StoreTmp(tmp)) = (is_stmt, i == last, &last_op) {
-                push_indent(out, self.level);
-                out.push_str(&format!("{tmp} = None\n"));
-            }
+        self.write_stmts(block, last_op, out);
+        // only declarations
+        if out.len() == start && !is_empty {
+            push_indent(out, self.level);
+            out.push_str("pass\n");
         }
         self.level -= 1;
+    }
+
+    fn write_stmts(&mut self, block: Block, last_op: LastLineOperation, out: &mut String) {
+        let last = block.len().saturating_sub(1);
+        for (i, chunk) in block.into_iter().enumerate() {
+            let op = if i == last { &last_op } else { &Discard };
+            self.write_stmt(chunk, op, out);
+        }
+    }
+
+    fn write_stmt(&mut self, mut chunk: Expr, op: &LastLineOperation, out: &mut String) {
+        if Self::is_jump_stmt(&chunk) {
+            match self.write_jump_stmt(chunk, op, out) {
+                Some(usual) => chunk = usual,
+                None => return,
+            }
+        }
+        if let Expr::Compound(block) = chunk {
+            return self.write_stmts(block, op.clone(), out);
+        }
+        let is_stmt = Self::is_stmt(&chunk);
+        self.write_line(out, |generator, line| {
+            match op {
+                Return if !is_stmt => line.push_str("return "),
+                StoreTmp(tmp) if !is_stmt => *line += &format!("{tmp} = "),
+                _ => {}
+            }
+            let start = line.len();
+            generator.write_chunk(chunk, matches!(op, Discard), line);
+            if line.len() == start {
+                line.clear();
+            }
+        });
+        // what a statement is worth
+        if let (true, StoreTmp(tmp)) = (is_stmt, op) {
+            push_indent(out, self.level);
+            *out += &format!("{tmp} = None\n");
+        }
     }
 
     fn write_lambda(&mut self, mut lambda: Lambda, out: &mut String) {
@@ -1759,8 +2208,45 @@ impl PyScriptGenerator {
         out.push_str(&name);
     }
 
-    // TODO: trait definition
+    /// `T = Trait {.f = Self -> Int}`: a class with an abstract method for each
+    /// requirement (`PyCodeGenerator::emit_trait_block`)
+    fn write_trait_def(&mut self, mut def: Def, out: &mut String) {
+        if !self.abc_loaded {
+            self.abc_loaded = true;
+            self.prelude +=
+                "from abc import ABCMeta as ABCMeta__, abstractmethod as abstractmethod__\n";
+        }
+        let is_structural = def.def_kind().is_structural_trait();
+        let Expr::Call(mut trait_call) = def.body.block.remove(0) else {
+            unreachable!()
+        };
+        if is_structural && let Some(Expr::Call(inner)) = trait_call.args.remove_left_or_key("Type")
+        {
+            trait_call = inner;
+        }
+        let name = Self::transpile_ident(def.sig.into_ident());
+        *out += &format!("class {name}(metaclass=ABCMeta__):\n");
+        let attrs = match trait_call.args.remove_left_or_key("Requirement") {
+            Some(Expr::Record(req)) => req.attrs.into_iter().collect(),
+            _ => vec![],
+        };
+        if attrs.is_empty() {
+            push_indent(out, self.level + 1);
+            out.push_str("pass\n");
+        }
+        for attr in attrs {
+            let name = Self::transpile_attr_ident(attr.sig.into_ident());
+            push_indent(out, self.level + 1);
+            out.push_str("@abstractmethod__\n");
+            push_indent(out, self.level + 1);
+            *out += &format!("def {name}(): return None\n");
+        }
+    }
+
     fn write_def(&mut self, mut def: Def, out: &mut String) {
+        if def.def_kind().is_trait() {
+            return self.write_trait_def(def, out);
+        }
         match def.sig {
             Signature::Var(var) => {
                 // `n as Int! = !1`: the value is converted to the class it is cast to
@@ -1777,20 +2263,7 @@ impl PyScriptGenerator {
                     out.push_str(class);
                     out.push('(');
                 }
-                if def.body.block.len() > 1 {
-                    let name = format!("instant_block_{}__", self.fresh_var_n);
-                    self.fresh_var_n += 1;
-                    let mut instant = String::new();
-                    push_indent(&mut instant, self.level);
-                    instant += &format!("def {name}():\n");
-                    self.write_block(def.body.block, Return, &mut instant);
-                    self.pending.push(instant);
-                    out.push_str(&name);
-                    out.push_str("()");
-                } else {
-                    let expr = def.body.block.remove(0);
-                    self.write_expr(expr, out);
-                }
+                self.write_value_block(def.body.block, out);
                 if cast.is_some() {
                     out.push(')');
                 }
@@ -2056,7 +2529,7 @@ impl PyScriptGenerator {
         }
     }
 
-    fn write_attrdef(&mut self, mut redef: ReDef, out: &mut String) {
+    fn write_attrdef(&mut self, redef: ReDef, out: &mut String) {
         // an assignment target: no class wrapper (`Nat(x) = ...` is not Python)
         match redef.attr {
             Accessor::Ident(ident) => out.push_str(&Self::transpile_ident(ident)),
@@ -2068,20 +2541,7 @@ impl PyScriptGenerator {
             }
         }
         out.push_str(" = ");
-        if redef.block.len() > 1 {
-            let name = format!("instant_block_{}__", self.fresh_var_n);
-            self.fresh_var_n += 1;
-            let mut instant = String::new();
-            push_indent(&mut instant, self.level);
-            instant += &format!("def {name}():\n");
-            self.write_block(redef.block, Return, &mut instant);
-            self.pending.push(instant);
-            out.push_str(&name);
-            out.push_str("()");
-        } else {
-            let expr = redef.block.remove(0);
-            self.write_expr(expr, out);
-        }
+        self.write_value_block(redef.block, out);
     }
 }
 

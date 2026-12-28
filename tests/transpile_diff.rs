@@ -209,6 +209,144 @@ print! 1.foo()
 ",
     ),
     (
+        "early_return",
+        "\
+f(x: Int): Int =
+    y: Int = if x > 0:
+        do:
+            f::return 100
+        do:
+            2
+    y + 1
+print! f(1), f(-1)
+g(x: Int): Int =
+    match x:
+        0 -> 10
+        (n: 1..3) ->
+            if n == 2, do:
+                g::return 20
+            30
+        _ -> 40
+print! g(0), g(1), g(2), g(3), g(9)
+h!(xs: [Int; _]): Int =
+    for! xs, x =>
+        if! x > 2, do!:
+            h!::return x
+    -1
+print! h!([1, 2, 3, 4]), h!([1])
+k2(x: Obj): Int = 1
+k(x: Int): Int =
+    a = 1 + k2(if x == 1, do(k::return 7), do 2)
+    a
+print! k(1), k(2)
+l = (x: Int) ->
+    y = x + 1
+    y
+print! l(1)
+w!(x: Int): Int =
+    i = !0
+    while! do! i < 10, do!:
+        i.inc!()
+        if! i == x, do!:
+            w!::return x * 2
+    0
+print! w!(3), w!(30)
+b(x: Bool): Bool =
+    c = x and (if x, do(b::return False), do True)
+    c
+print! b(True), b(False)
+rec(x: Int): {.v = Int} =
+    r = {.v = if(x == 1, do(rec::return {.v = 5}), do 6)}
+    r
+print! rec(1).v, rec(2).v
+",
+    ),
+    (
+        "early_return_nested",
+        "\
+f!(xs: [Int; _]): Int =
+    i = !0
+    while! do!(i < 5), do!:
+        for! xs, x =>
+            match! x:
+                3 => f!::return i.copy()
+                _ => print! x
+        i.inc!()
+    99
+print! f!([1, 3]), f!([1])
+g(x: Int or Str): Str =
+    match x:
+        (n: Int) ->
+            if n > 5, do:
+                g::return \"big\"
+            \"int\"
+        (s: Str) -> s
+print! g(1), g(9), g(\"a\")
+C! = Class {.n = Int!}
+C!.
+    step! ref! self, k: Int =
+        if! k == 0, do!:
+            C!.step!::return None
+        self.n.inc!()
+c = C!.new {.n = !1}
+c.step! 0
+c.step! 1
+print! c.n
+",
+    ),
+    (
+        "patch_private_member",
+        "\
+Invert = Patch Bool
+Invert::
+    _zero = False
+    _invert self = not self
+Invert.
+    zero = Invert::_zero
+    flip self = self::_invert()
+print! False.flip(), True.zero
+",
+    ),
+    (
+        "variadic_call",
+        "\
+f(x: Int, *args: Int, **kwargs: Int) = log x, args, kwargs
+f(1, *[2, 3], **{\"a\": 4})
+f(1, 2, a := 4)
+",
+    ),
+    (
+        "runtime_names",
+        "\
+print! list([1, 2, 3].iter().map(x -> x + 1).filter(x -> x > 2))
+perform f, x, y = f x, y
+print! perform(`_+_`, 1, 2), perform(`/`, 1, 2)
+half x = x / 2
+print! half(1), half(3.0)
+print! abs(float(-1.5)).nearly_eq float(1.5)
+",
+    ),
+    (
+        "types_at_run_time",
+        "\
+T = Trait {.name = Str}
+S = Structural T
+C = Class {.name = Str; id = Int}
+C.
+    i: Int
+    i = 1
+c = C.new {.name = \"a\"; id = 1}
+name x: S = x.name
+print! name(c), C.i
+print! c in Structural({.name = Str}), c in Structural({id = Int})
+print! 1 in (Int or Str), 1.5 in (Int or Str)
+lt(l: Type, r: Type): Bool = l < r
+print! lt(Nat, Int), lt(Int, Nat)
+Box|T| = Class {.value = T}
+print! Box.new({.value = 1}).value
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2

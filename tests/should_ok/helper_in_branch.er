@@ -1,0 +1,15 @@
+# The runtime helper of an operator has to be there even if its first use is in a
+# function or a branch that has not run.
+if! False, do!:
+    x = !1
+    print! x
+y = !2
+assert y == 2
+
+half x = x / 2
+f(b: Bool) =
+    if b:
+        do: !1
+        do: !3
+assert f(False) == 3
+assert half(4) == 2

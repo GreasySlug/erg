@@ -35,3 +35,14 @@ moved_int! ns[0] # ERR
 o = Cell!(1)
 cell! o
 _m: Nat = o.get() # ERR
+
+# neither is what is returned, if it is still there afterwards
+R! = Class {.n = Nat!; .c = Cell!(Nat)}
+R!.
+    get_n!(ref! self): Int! = self.n # ERR
+    get_c!(ref! self): Cell!(Obj) = self.c # ERR
+    get_same!(ref! self): Nat! = self.n
+borrowed(ref! x: Nat!): Int! = x # ERR
+k as Cell!(Nat) = Cell!(1)
+outer!(): Cell!(Obj) = k # ERR
+outer_arg!() = moved_cell! k # ERR

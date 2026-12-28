@@ -3373,7 +3373,18 @@ impl Context {
     /// with a mutable one inside, so the original stays reachable and these are the
     /// same as borrowed.
     pub(crate) fn can_move_as(&self, sup: &Type, expr: &hir::Expr) -> bool {
+        if let Some(values) = hir::branch_values(expr) {
+            return values.into_iter().all(|value| self.can_move_as(sup, value));
+        }
         match expr {
+            // what a subroutine takes from outside is still there when it returns
+            hir::Expr::Accessor(hir::Accessor::Ident(ident)) if self.is_from_outside(ident) => {
+                self.can_borrow_mut_as(sup, expr.ref_t())
+            }
+            // borrowed from the caller (`ref! x`)
+            _ if matches!(expr.ref_t(), Type::Ref(_) | Type::RefMut { .. }) => {
+                self.can_borrow_mut_as(sup, expr.ref_t())
+            }
             hir::Expr::TypeAsc(tasc) if !tasc.spec.kind().is_force_cast() => {
                 self.can_move_as(sup, &tasc.expr)
             }
@@ -3397,6 +3408,18 @@ impl Context {
             }
             _ => expr.ref_t().is_mut_type() || self.can_borrow_mut_as(sup, expr.ref_t()),
         }
+    }
+
+    /// Whether `ident` is defined outside of the subroutine we are in
+    fn is_from_outside(&self, ident: &hir::Identifier) -> bool {
+        let Some(subr) = self.current_true_function_ctx() else {
+            return false;
+        };
+        ident
+            .vi
+            .def_namespace()
+            .strip_prefix(&subr.name[..])
+            .is_none_or(|rest| !rest.is_empty() && !rest.starts_with("::"))
     }
 
     fn substitute_var_arg(

@@ -51,6 +51,56 @@ z.set! -4
 print! z
 ",
     ),
+    // and so is one that is returned
+    (
+        "returned_mutable",
+        "\
+widen(n: Nat!): Int! = n
+w = widen !1
+w.set! -3
+print! w
+arm(i: Int, n: Nat!): Int! =
+    match i:
+        0 -> n
+        _ -> !2
+w2 = arm 1, !1
+w2.set! -3
+print! w2
+",
+    ),
+    // `assert` and `del` are statements in Python
+    (
+        "assert_as_value",
+        "\
+last!(x: Int) =
+    print! x
+    assert x > 0
+print! last!(1)
+branch!(x: Int) =
+    if! x > 0:
+        do!:
+            print! \"pos\"
+            assert x > 0, \"msg\"
+        do! assert x <= 0
+branch! 1
+branch! -1
+is_one = x -> assert x == 1
+is_one 1
+print! assert(1 == 1)
+del!() =
+    a = !1
+    print! a
+    Del a
+del!()
+",
+    ),
+    (
+        "pyimport_builtin",
+        "\
+gc = pyimport \"gc\"
+print! gc.isenabled!()
+",
+    ),
     (
         "arithmetic",
         "\

@@ -81,3 +81,43 @@ cast!() =
 z = cast!()
 z.set! -4
 assert z == -4
+
+# what is returned is moved to the caller
+widen(n: Nat!): Int! = n
+w = widen !1
+w.set! -3
+assert w == -3
+pick(b: Bool, n: Nat!): Int! or NoneType =
+    if b:
+        do: n
+w1 = pick True, !1
+assert w1 != None
+w1.set! -3
+assert w1 == -3
+arm(i: Int, n: Nat!): Int! =
+    match i:
+        0 -> n
+        _ -> !2
+w2 = arm 1, !1
+w2.set! -3
+assert w2 == -3
+early!(b: Bool): Int! =
+    if! b, do!:
+        early!::return !1
+    !2
+w3 = early! True
+w3.set! -3
+assert w3 == -3
+field(): {.a = Int!} = {.a = !1}
+w4 = field()
+w4.a.set! -3
+assert w4.a == -3
+call(f: () -> Int!) = f()
+w5 = call(() -> !1)
+w5.set! -3
+assert w5 == -3
+# a local of the subroutine may be given away as a whole
+cell!(): Cell!(Obj) =
+    local as Cell!(Nat) = Cell!(1)
+    local
+assert str(cell!().get()) == "1"

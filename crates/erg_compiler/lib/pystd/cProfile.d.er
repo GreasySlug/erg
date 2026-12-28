@@ -29,4 +29,3 @@
     filename := PathLike or NoneType,
     sort := Str or Int,
 ) => NoneType
-.label: (code: Code or Obj) -> (Str, Nat, Str)

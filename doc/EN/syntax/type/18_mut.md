@@ -76,6 +76,8 @@ neg!(x: Int!) =
 assert neg!(!1) == -1
 ```
 
+The same goes for the value a subroutine returns, as long as it belongs to the subroutine: `f(n: Nat!): Int! = n` is allowed, but returning `self.n`, a `ref!` parameter or an outer variable as a wider type is an error.
+
 ## Cell! T
 
 Mutable types are already available for `Int` and arrays, but how can we create mutable types for general immutable types? For example, in the case of `{x = Int; y = Int}`, corresponding mutable type is `{x = Int!; y = Int!}`, etc. But how did `Int!` made from `Int`?

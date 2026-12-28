@@ -602,7 +602,7 @@ impl PyScriptGenerator {
         let mut code = String::new();
         for chunk in hir.module.into_iter() {
             let mut line = String::new();
-            self.write_expr(chunk, &mut line);
+            self.write_chunk(chunk, &mut line);
             for stmt in std::mem::take(&mut self.pending) {
                 code.push_str(&stmt);
             }
@@ -1035,13 +1035,17 @@ impl PyScriptGenerator {
 
     fn write_call(&mut self, mut call: Call, out: &mut String) {
         match call.obj.local_name() {
+            // a statement in Python: where a value is wanted, the call of a function
             Some("assert") => {
-                out.push_str("assert ");
-                self.write_expr(call.args.remove(0), out);
-                if let Some(msg) = call.args.try_remove(0) {
-                    out.push_str(", ");
-                    self.write_expr(msg, out);
-                }
+                let name = format!("assert_{}__", self.fresh_var_n);
+                self.fresh_var_n += 1;
+                let mut code = String::new();
+                push_indent(&mut code, self.level);
+                code += &format!("def {name}():\n");
+                self.write_block(Block::new(vec![Expr::Call(call)]), Discard, &mut code);
+                self.pending.push(code);
+                out.push_str(&name);
+                out.push_str("()");
             }
             Some("not") => {
                 out.push_str("(not (");
@@ -1281,6 +1285,18 @@ impl PyScriptGenerator {
     }
 
     fn write_simple_call(&mut self, call: Call, out: &mut String) {
+        // a plain `str`, as in `PyCodeGenerator::emit_call_local`
+        if matches!(
+            call.obj.local_name(),
+            Some("pyimport" | "py" | "__import__")
+        ) && let Some(Expr::Literal(lit)) = call.args.get_left_or_key("Path")
+            && matches!(lit.value, ValueObj::Str(_))
+        {
+            out.push_str("__import__(");
+            Self::write_escaped_str(&lit.token.content, out);
+            out.push(')');
+            return;
+        }
         let enc = if call.obj.ref_t().is_poly_meta_type() {
             Enclosure::Bracket
         } else {
@@ -1461,12 +1477,36 @@ impl PyScriptGenerator {
         }
     }
 
+    /// Whether `expr` is written as a statement, which has no value in Python
+    fn is_stmt(expr: &Expr) -> bool {
+        matches!(expr, Expr::Call(call)
+            if call.attr_name.is_none() && matches!(call.obj.local_name(), Some("assert" | "Del")))
+    }
+
+    /// Write a chunk of a block. Only here can it be a statement.
+    fn write_chunk(&mut self, chunk: Expr, out: &mut String) {
+        match chunk {
+            Expr::Call(mut call)
+                if call.attr_name.is_none() && call.obj.local_name() == Some("assert") =>
+            {
+                out.push_str("assert ");
+                self.write_expr(call.args.remove(0), out);
+                if let Some(msg) = call.args.try_remove(0) {
+                    out.push_str(", ");
+                    self.write_expr(msg, out);
+                }
+            }
+            other => self.write_expr(other, out),
+        }
+    }
+
     fn write_block(&mut self, block: Block, last_op: LastLineOperation, out: &mut String) {
         self.level += 1;
         let last = block.len().saturating_sub(1);
         for (i, chunk) in block.into_iter().enumerate() {
             let mut line = String::new();
-            if i == last {
+            let is_stmt = Self::is_stmt(&chunk);
+            if i == last && !is_stmt {
                 match last_op {
                     Return => {
                         line.push_str("return ");
@@ -1483,7 +1523,7 @@ impl PyScriptGenerator {
             // its own above it, which belong to this block, not to the one the
             // chunk is nested in
             let outer = std::mem::take(&mut self.pending);
-            self.write_expr(chunk, &mut line);
+            self.write_chunk(chunk, &mut line);
             for stmt in std::mem::replace(&mut self.pending, outer) {
                 out.push_str(&stmt);
             }
@@ -1491,6 +1531,11 @@ impl PyScriptGenerator {
                 push_indent(out, self.level);
                 out.push_str(&line);
                 out.push('\n');
+            }
+            // what a statement is worth
+            if let (true, true, StoreTmp(tmp)) = (is_stmt, i == last, &last_op) {
+                push_indent(out, self.level);
+                out.push_str(&format!("{tmp} = None\n"));
             }
         }
         self.level -= 1;

@@ -95,7 +95,7 @@ pstats = pyimport "pstats"
 _ = pstats.SortKey
 
 cProfile = pyimport "cProfile"
-_ = cProfile.label
+_ = cProfile.Profile!
 
 print! "ok"
 

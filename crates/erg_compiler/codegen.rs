@@ -3265,7 +3265,17 @@ impl PyCodeGenerator {
                 self.emit_load_name_instr(local);
                 self.emit_index_args(args);
             }
-            // "pyimport" | "py" are here
+            // A module name has to be a plain `str`: Python 3.13 aborts when a builtin
+            // module (`gc`, `itertools`, ...) is first imported by an instance of a
+            // subclass, which `Str` is.
+            "pyimport" | "py" | "__import__" => {
+                self.emit_push_null();
+                self.emit_load_name_instr(local);
+                self.fixup_push_null_order();
+                let no_std = std::mem::replace(&mut self.cfg.no_std, true);
+                self.emit_args_311(args);
+                self.cfg.no_std = no_std;
+            }
             _ => {
                 self.emit_push_null();
                 self.emit_load_name_instr(local);
@@ -4706,6 +4716,10 @@ impl PyCodeGenerator {
         self.load_prelude_py();
         self.prelude_loaded = true;
         self.record_type_loaded = true;
+        self.contains_op_loaded = true;
+        self.mutate_op_loaded = true;
+        self.subtype_op_loaded = true;
+        self.true_div_loaded = true;
         self.err_ops_loaded = true;
         self.cfg.no_std = no_std;
     }
@@ -4746,30 +4760,34 @@ impl PyCodeGenerator {
     fn load_type_cmp_ops(&mut self) {
         self.emit_global_import_items(
             Identifier::static_public("_erg_std_prelude"),
-            vec![
-                (
-                    Identifier::static_public("is_lt"),
-                    Some(Identifier::private("#is_lt")),
-                ),
-                (
-                    Identifier::static_public("is_le"),
-                    Some(Identifier::private("#is_le")),
-                ),
-                (
-                    Identifier::static_public("is_gt"),
-                    Some(Identifier::private("#is_gt")),
-                ),
-                (
-                    Identifier::static_public("is_ge"),
-                    Some(Identifier::private("#is_ge")),
-                ),
-                (
-                    Identifier::static_public("StructuralType"),
-                    Some(Identifier::private("#StructuralType")),
-                ),
-            ],
+            Self::type_cmp_op_items(),
         );
         self.subtype_op_loaded = true;
+    }
+
+    fn type_cmp_op_items() -> Vec<(Identifier, Option<Identifier>)> {
+        vec![
+            (
+                Identifier::static_public("is_lt"),
+                Some(Identifier::private("#is_lt")),
+            ),
+            (
+                Identifier::static_public("is_le"),
+                Some(Identifier::private("#is_le")),
+            ),
+            (
+                Identifier::static_public("is_gt"),
+                Some(Identifier::private("#is_gt")),
+            ),
+            (
+                Identifier::static_public("is_ge"),
+                Some(Identifier::private("#is_ge")),
+            ),
+            (
+                Identifier::static_public("StructuralType"),
+                Some(Identifier::private("#StructuralType")),
+            ),
+        ]
     }
 
     /// The runtime helpers the error propagation operator (`x?`) needs:
@@ -4807,14 +4825,15 @@ impl PyCodeGenerator {
 
     fn load_mutate_op(&mut self) {
         let mod_name = Identifier::static_public("_erg_std_prelude");
-        self.emit_global_import_items(
-            mod_name,
-            vec![(
-                Identifier::static_public("mutate_operator"),
-                Some(Identifier::private("#mutate_operator")),
-            )],
-        );
+        self.emit_global_import_items(mod_name, Self::mutate_op_items());
         self.mutate_op_loaded = true;
+    }
+
+    fn mutate_op_items() -> Vec<(Identifier, Option<Identifier>)> {
+        vec![(
+            Identifier::static_public("mutate_operator"),
+            Some(Identifier::private("#mutate_operator")),
+        )]
     }
 
     /// Whether an import emitted right now has run by the time any later use of
@@ -4833,12 +4852,16 @@ impl PyCodeGenerator {
     fn load_true_div(&mut self) {
         self.emit_global_import_items(
             Identifier::static_public("_erg_std_prelude"),
-            vec![(
-                Identifier::static_public("true_div"),
-                Some(Identifier::private("#true_div")),
-            )],
+            Self::true_div_items(),
         );
         self.true_div_loaded = self.loaded_for_whole_module();
+    }
+
+    fn true_div_items() -> Vec<(Identifier, Option<Identifier>)> {
+        vec![(
+            Identifier::static_public("true_div"),
+            Some(Identifier::private("#true_div")),
+        )]
     }
 
     fn load_control(&mut self) {
@@ -4885,6 +4908,11 @@ impl PyCodeGenerator {
             Identifier::static_public("contains_operator"),
             Some(Identifier::private("#contains_operator")),
         )];
+        // These too are imported here and not at the first use, which may be in a
+        // function or a branch that has not run when the next one is reached.
+        items.extend(Self::mutate_op_items());
+        items.extend(Self::type_cmp_op_items());
+        items.extend(Self::true_div_items());
         items.extend(Self::err_op_items());
         self.emit_global_import_items(erg_std_mod.clone(), items);
         self.emit_import_all_instr(erg_std_mod);

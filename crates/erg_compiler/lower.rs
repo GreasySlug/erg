@@ -2383,7 +2383,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     )))
                 }
             },
-            Some(OperationKind::Return | OperationKind::Yield) => {
+            Some(op @ (OperationKind::Return | OperationKind::Yield)) => {
                 // (f: ?T -> ?U).return: (self: Subroutine, arg: Obj) -> Never
                 let callable_t = call.obj.ref_t();
                 let ret_t = match callable_t {
@@ -2398,6 +2398,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 };
                 let arg_t = call.args.get(0).unwrap().ref_t();
                 self.module.context.sub_unify(arg_t, &ret_t, call, None)?;
+                if op == OperationKind::Return && ret_t.has_no_unbound_var() {
+                    let value = call.args.pos_args.first_mut().map(|arg| &mut arg.expr);
+                    if let Some(err) = value.and_then(|value| self.move_out(value, &ret_t)) {
+                        return Err(err.into());
+                    }
+                }
                 Ok(())
             }
             Some(OperationKind::Assert) => {
@@ -2738,7 +2744,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             inlined,
         });
         let body = match self.lower_block(lambda.body, return_t) {
-            Ok(body) => body,
+            Ok(mut body) => {
+                if let Some((value, t)) = body.last_mut().zip(return_t)
+                    && self.module.context.subtype_of(value.ref_t(), t)
+                {
+                    errors.extend(self.move_out(value, t));
+                }
+                body
+            }
             Err((body, es)) => {
                 errors.extend(es);
                 body
@@ -3403,7 +3416,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             .pop()
             .map_or(vec![], |frame| frame.propagated);
         match lowered {
-            Ok(block) => {
+            Ok(mut block) => {
                 let mut found_body_t = self.module.context.squash_tyvar(block.t());
                 for err_t in propagated.iter() {
                     found_body_t = self.module.context.union(&found_body_t, err_t);
@@ -3421,6 +3434,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                         vi
                     }
                 };
+                if errors.is_empty()
+                    && sig.return_t_spec.is_some()
+                    && let Some(value) = block.last_mut()
+                {
+                    errors.extend(self.move_out(value, &registered_subr_t.return_t));
+                }
                 let ident = hir::Identifier::new(sig.ident, None, vi);
                 let ret_t_spec = if let Some(ts) = sig.return_t_spec {
                     let spec_t = match self.module.context.instantiate_typespec(&ts.t_spec) {
@@ -4531,6 +4550,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             },
             other => todo!("{other}"),
         }
+    }
+
+    /// The value of a subroutine is moved to the caller, like an argument is to the callee:
+    /// it has to be ours to give away as an `expected`, and a builtin cell is converted.
+    fn move_out(&self, value: &mut hir::Expr, expected: &Type) -> Option<LowerError> {
+        let ctx = &self.module.context;
+        if !ctx.can_move_as(expected, value) {
+            let name = value.to_string_notype();
+            return Some(ctx.mut_widening_error(&name, None, expected, value));
+        }
+        hir::convert_moved_mutable(value, expected);
+        None
     }
 
     /// `p.cell as Cell!(Obj)` would leave two views of one object, of different types.

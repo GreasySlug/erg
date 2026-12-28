@@ -552,6 +552,16 @@ fn exec_mut_set_len() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_helper_in_branch() -> Result<(), ()> {
+    expect_success("tests/should_ok/helper_in_branch.er", 0)
+}
+
+#[test]
+fn exec_pyimport_builtin() -> Result<(), ()> {
+    expect_success("tests/should_ok/pyimport_builtin.er", 0)
+}
+
+#[test]
 fn exec_mut_variance() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_variance.er", 0)
 }
@@ -1206,7 +1216,7 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
 
 #[test]
 fn exec_mut_variance_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/mut_variance.er", 0, 10)
+    expect_compile_failure("tests/should_err/mut_variance.er", 0, 15)
 }
 
 #[test]

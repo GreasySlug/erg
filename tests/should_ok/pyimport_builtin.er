@@ -1,0 +1,5 @@
+# modules built into the interpreter, which nothing has imported yet
+gc = pyimport "gc"
+assert gc.isenabled!()
+itertools = pyimport "itertools"
+print! itertools.count

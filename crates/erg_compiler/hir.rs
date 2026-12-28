@@ -1630,6 +1630,15 @@ impl Call {
             .and_then(|acc| ControlKind::from_str(&acc[..]).ok())
     }
 
+    /// `if`, `match` and `with!` are worth what the branch taken is
+    pub fn takes_value_of_branch(&self) -> bool {
+        self.attr_name.is_none()
+            && matches!(
+                self.control_kind(),
+                Some(ControlKind::If | ControlKind::Match | ControlKind::With)
+            )
+    }
+
     pub fn additional_operation(&self) -> Option<OperationKind> {
         self.obj.show_acc().and_then(|s| match &s[..] {
             "import" => Some(OperationKind::Import),
@@ -3028,6 +3037,43 @@ pub fn mutable_cast_class(target: &Type, value_t: &Type) -> Option<&'static str>
     (value_t.derefine().qual_name() != target.derefine().qual_name()).then_some(class)
 }
 
+/// The expressions whose value a control flow expression takes: the last ones of its
+/// branches. `None` if `expr` is no such expression or a branch is not written there.
+pub fn branch_values(expr: &Expr) -> Option<Vec<&Expr>> {
+    match expr {
+        Expr::Call(call) if call.takes_value_of_branch() => {
+            let args = call.args.pos_args.iter().map(|arg| &arg.expr);
+            args.chain(call.args.kw_args.iter().map(|arg| &arg.expr))
+                .skip(1)
+                .map(|arg| match arg {
+                    Expr::Lambda(lambda) => lambda.body.last(),
+                    _ => None,
+                })
+                .collect()
+        }
+        Expr::Compound(block) => block.last().map(|last| vec![last]),
+        _ => None,
+    }
+}
+
+/// See `branch_values`.
+fn branch_values_mut(expr: &mut Expr) -> Vec<&mut Expr> {
+    match expr {
+        Expr::Call(call) => {
+            let args = call.args.pos_args.iter_mut().map(|arg| &mut arg.expr);
+            args.chain(call.args.kw_args.iter_mut().map(|arg| &mut arg.expr))
+                .skip(1)
+                .filter_map(|arg| match arg {
+                    Expr::Lambda(lambda) => lambda.body.last_mut(),
+                    _ => None,
+                })
+                .collect()
+        }
+        Expr::Compound(block) => block.last_mut().into_iter().collect(),
+        _ => vec![],
+    }
+}
+
 /// Make `expr`, which is moved into a place of type `expected`, an object of that class.
 ///
 /// A `!1` given to an `Int!` parameter is a `NatMut`, which would refuse a negative at
@@ -3037,6 +3083,22 @@ pub fn convert_moved_mutable(expr: &mut Expr, expected: &Type) {
     if let Type::FreeVar(fv) = expected {
         if fv.is_linked() {
             convert_moved_mutable(expr, &fv.unwrap_linked());
+        }
+        return;
+    }
+    // `Int! or NoneType`: the cell can only become the one cell among them
+    if let Some(types) = expected.union_types() {
+        let mut cells = types
+            .iter()
+            .filter(|t| t.builtin_mut_class_py_name().is_some());
+        if let (Some(cell), None) = (cells.next(), cells.next()) {
+            convert_moved_mutable(expr, cell);
+        }
+        return;
+    }
+    if branch_values(expr).is_some() {
+        for value in branch_values_mut(expr) {
+            convert_moved_mutable(value, expected);
         }
         return;
     }

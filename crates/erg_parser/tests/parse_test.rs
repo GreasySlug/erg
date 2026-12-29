@@ -489,3 +489,46 @@ fn deep_nesting() {
         assert!(is_ok);
     }
 }
+
+fn lex_errs(src: &str) -> Vec<String> {
+    match Lexer::from_str(src.to_string()).lex() {
+        Ok(_) => vec![],
+        Err((_, errs)) => errs
+            .iter()
+            .map(|e| e.core().main_message.to_string())
+            .collect(),
+    }
+}
+
+fn parses(src: &str) -> bool {
+    erg_parser::parse::SimpleParser::parse(src.to_string()).is_ok()
+}
+
+/// A line of spaces or of a comment says nothing about the blocks, however it is indented.
+#[test]
+fn blank_and_comment_lines_do_not_indent() {
+    let sources = [
+        "for! 1..2, i =>\n    print! i\n# print! i + 1\n    print! i * 10\n",
+        "f x =\n    y = x\n# at column 0\n    y\n",
+        "f x =\n    y = x\n        # deeper\n    y\n",
+        "f x =\n    y = x\n  # at 2 in a block of 4\n    y\n",
+        "f x =\n    y = x\n  #[ a block comment ]#\n    y\n",
+        "f x =\n    y = x\n#[ of\n several lines ]#  \n    y\n",
+        "f x =\n    y = x\n  \n    y\n",
+        "f x =\n    y = x\n      \n    y\n",
+        "C = Class()\nC.\n    f self = 1\n# at column 0\n    g self = 2\n",
+        "  # indented, on the first line\nx = 1\n",
+        "f x =\n    x\n  # the last line",
+        "f x =\n    x\n  ",
+    ];
+    for src in sources {
+        assert_eq!(lex_errs(src), Vec::<String>::new(), "{src}");
+        assert!(parses(src), "{src}");
+    }
+    // the body goes on after the comment, and is not ended by it
+    let ast =
+        erg_parser::parse::SimpleParser::parse("f x =\n    y = x\n# c\n    y\nz = 1\n".into())
+            .unwrap()
+            .ast;
+    assert_eq!(ast.len(), 2, "{ast}");
+}

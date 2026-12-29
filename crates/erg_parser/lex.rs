@@ -183,6 +183,11 @@ pub struct Lexer /*<'a>*/ {
     /// 0-origin, indicates the column number in which the token appears
     col_token_starts: u32,
     interpol_stack: Vec<Interpolation>,
+    /// Errors found in the middle of a token that goes on, e.g. an invalid escape in
+    /// a string. Returned by the next calls of `next`.
+    deferred_errs: Vec<LexError>,
+    /// What `next_code_indent` found last: the indent, and up to where it holds.
+    next_code_indent: Option<(usize, usize)>,
     /// Index into `chars` where the token currently being lexed starts.
     /// Set in `next` just before the first character is consumed, so string
     /// lexers can recover their verbatim source (see `raw_since_token_start`).
@@ -205,6 +210,8 @@ impl Lexer /*<'a>*/ {
             lineno_token_starts: 0,
             col_token_starts: 0,
             interpol_stack: vec![Interpolation::Not],
+            deferred_errs: vec![],
+            next_code_indent: None,
             token_start_cursor: 0,
             keep_comments: false,
         }
@@ -223,6 +230,8 @@ impl Lexer /*<'a>*/ {
             lineno_token_starts: 0,
             col_token_starts: 0,
             interpol_stack: vec![Interpolation::Not],
+            deferred_errs: vec![],
+            next_code_indent: None,
             token_start_cursor: 0,
             keep_comments: false,
         }
@@ -589,7 +598,162 @@ impl Lexer /*<'a>*/ {
         ))
     }
 
+    /// If the line that starts at `start` holds nothing but spaces and comments: the
+    /// number of its leading spaces, where it ends (at its `\n`, or at the end of the
+    /// input), and whether it has a comment.
+    ///
+    /// Such a line says nothing about the block structure, however it is indented:
+    /// a comment at column 0 does not end a function body. A `#[ ... ]#` counts if
+    /// only spaces follow it on the line it is closed on.
+    fn blank_line(&self, start: usize) -> Option<(usize, usize, bool)> {
+        let mut i = start;
+        while self.chars.get(i) == Some(&' ') {
+            i += 1;
+        }
+        let spaces = i - start;
+        let mut has_comment = false;
+        loop {
+            match self.chars.get(i) {
+                None | Some('\n') => return Some((spaces, i, has_comment)),
+                Some('#') if self.chars.get(i + 1) == Some(&'[') => {
+                    has_comment = true;
+                    // as `lex_multi_line_comment` reads it
+                    let mut nest_level = 0;
+                    loop {
+                        match (self.chars.get(i), self.chars.get(i + 1)) {
+                            (Some('#'), Some('[')) => nest_level += 1,
+                            (Some(']'), Some('#')) => {
+                                nest_level -= 1;
+                                if nest_level == 0 {
+                                    i += 2;
+                                    break;
+                                }
+                            }
+                            // not closed: an error, whatever the indent is
+                            (None, _) | (_, None) => {
+                                return Some((spaces, self.chars.len(), true));
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                    while self.chars.get(i) == Some(&' ') {
+                        i += 1;
+                    }
+                }
+                Some('#') => {
+                    while self.chars.get(i).is_some_and(|c| *c != '\n') {
+                        i += 1;
+                    }
+                    return Some((spaces, i, true));
+                }
+                Some(_) => return None,
+            }
+        }
+    }
+
+    /// The indent of the first line from the cursor on that has code, 0 if there is none.
+    fn next_code_indent(&mut self) -> usize {
+        match self.next_code_indent {
+            Some((until, indent)) if self.cursor < until => return indent,
+            _ => {}
+        }
+        let mut start = self.cursor;
+        let indent = loop {
+            match self.blank_line(start) {
+                Some((_, end, _)) if end >= self.chars.len() => break 0,
+                Some((_, end, _)) => start = end + 1,
+                None => {
+                    break self.chars[start..]
+                        .iter()
+                        .take_while(|c| **c == ' ')
+                        .count();
+                }
+            }
+        };
+        // `start` is where the line with code starts, or the last line
+        self.next_code_indent = Some((start.max(self.cursor + 1), indent));
+        indent
+    }
+
+    /// The cursor is at the start of a line of only a comment, which has `spaces`
+    /// before it. The comment takes no part in the block structure, but is given a
+    /// place in it, for those who keep comments (`erg fmt`): in the block the next line
+    /// of code is in, or opens, unless it is indented as an enclosing block that this
+    /// line closes.
+    ///
+    /// ```erg
+    /// f x =
+    ///         # in the block of `f`, which it does not open
+    ///     y = x
+    /// # in the block of `f`: it goes on
+    ///     y
+    ///     # in the block of `f`
+    /// # out of it
+    /// z = 1
+    /// ```
+    fn lex_comment_line_indent(&mut self, spaces: usize) -> Option<LexResult<Token>> {
+        let depth = self.indent_stack.iter().sum::<usize>();
+        let next = self.next_code_indent();
+        let target = if next > depth {
+            if spaces > depth { next } else { depth }
+        } else {
+            // the innermost of the blocks that are still open at this indent
+            let at_least = spaces.clamp(next, depth);
+            let mut level = 0;
+            let mut found = depth;
+            for indent in self.indent_stack.iter() {
+                if level >= at_least {
+                    found = level;
+                    break;
+                }
+                level += indent;
+            }
+            found
+        };
+        match target.cmp(&depth) {
+            Ordering::Greater => {
+                self.col_token_starts += depth as u32;
+                let indent = self.emit_singleline_token(Indent, &" ".repeat(target - depth));
+                self.indent_stack.push(target - depth);
+                self.cursor += spaces;
+                self.col_token_starts = spaces as u32;
+                Some(Ok(indent))
+            }
+            Ordering::Less => {
+                // one block at a time: the next call finds the line again
+                self.indent_stack.pop();
+                Some(Ok(self.emit_singleline_token(Dedent, "")))
+            }
+            Ordering::Equal => {
+                self.cursor += spaces;
+                self.col_token_starts += spaces as u32;
+                None
+            }
+        }
+    }
+
     fn lex_space_indent_dedent(&mut self) -> Option<LexResult<Token>> {
+        let is_line_start = self.cursor == 0 || self.peek_prev_ch() == Some('\n');
+        if is_line_start && self.enclosure_level == 0 {
+            match self.blank_line(self.cursor) {
+                Some((spaces, _, true)) => return self.lex_comment_line_indent(spaces),
+                Some((spaces, _, false)) => {
+                    self.cursor += spaces;
+                    self.col_token_starts += spaces as u32;
+                    if self.peek_cur_ch() == Some('\n') {
+                        self.consume();
+                        let token = self.emit_singleline_token(Newline, "\n");
+                        self.lineno_token_starts += 1;
+                        self.col_token_starts = 0;
+                        return Some(Ok(token));
+                    }
+                    // the end of the input
+                    return None;
+                }
+                None => {}
+            }
+        }
         let is_line_break_after =
             self.cursor > 0 && !self.indent_stack.is_empty() && self.peek_prev_ch() == Some('\n');
         let is_space = self.peek_cur_ch() == Some(' ');
@@ -626,7 +790,7 @@ impl Lexer /*<'a>*/ {
                 ),
                 None,
             )))
-        } else if self.prev_token.is(Newline) || self.prev_token.is(Dedent) {
+        } else if is_line_start && (self.prev_token.is(Newline) || self.prev_token.is(Dedent)) {
             self.lex_indent_dedent(spaces)
         } else {
             self.col_token_starts += spaces.len() as u32;
@@ -1389,7 +1553,7 @@ impl Iterator for Lexer /*<'a>*/ {
         if indent_dedent.is_some() {
             return indent_dedent;
         }
-        if let Some('#') = self.peek_cur_ch() {
+        while let Some('#') = self.peek_cur_ch() {
             let comment = if let Some('[') = self.peek_next_ch() {
                 self.lex_multi_line_comment()
             } else {
@@ -1398,7 +1562,22 @@ impl Iterator for Lexer /*<'a>*/ {
             match comment {
                 // the real token is read by the next call
                 Ok(Some(token)) => return Some(Ok(token)),
-                Ok(None) => {}
+                // Spaces up to the end of the line, or to another comment, are nothing.
+                // Spaces before code are still the error they were (`x = #[ c ]# 1`):
+                // `erg fmt` counts on the compiler rejecting what it rejected.
+                Ok(None) => {
+                    let spaces = self.chars[self.cursor..]
+                        .iter()
+                        .take_while(|c| **c == ' ')
+                        .count();
+                    if matches!(
+                        self.chars.get(self.cursor + spaces),
+                        None | Some('\n' | '#')
+                    ) {
+                        self.cursor += spaces;
+                        self.col_token_starts += spaces as u32;
+                    }
+                }
                 Err(e) => return Some(Err(e)),
             }
         }

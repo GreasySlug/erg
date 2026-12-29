@@ -1,0 +1,43 @@
+arr = ![]
+for! 1..2, i =>
+    arr.push! i
+# arr.push! i + 1
+    arr.push! i * 10
+assert arr == [1, 10, 2, 20]
+
+f x =
+    y = x + 1
+# at column 0
+        # deeper than the block
+  # at 2 in a block of 4
+    #[ a block comment ]#
+  #[ and one
+of several lines ]#
+  
+      
+    y * 2
+assert f(1) == 4
+
+C = Class {.x = Int}
+C.
+    # before the first method
+    double self = self.x * 2
+# at column 0
+        # deeper
+    triple self = self.x * 3
+c = C.new {.x = 2}
+assert c.double() == 4
+assert c.triple() == 6
+
+g x =
+    if x > 0:
+        do:
+            z = x
+# between the lines of a nested block
+            z + 1
+  # before the next argument
+        do:
+            0
+assert g(1) == 2
+assert g(0) == 0
+  # the last line, with an indent of its own

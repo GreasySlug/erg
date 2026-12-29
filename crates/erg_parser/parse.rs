@@ -1708,7 +1708,7 @@ impl Parser {
                 return Ok(Args::empty());
             }
             Some(Newline) if style.needs_parens() => {
-                self.skip();
+                self.skip_newlines();
                 if self.cur_is(Indent) {
                     self.skip();
                 }
@@ -2048,6 +2048,8 @@ impl Parser {
         vis: VisModifierSpec,
     ) -> ParseResult<Methods> {
         trace!(self);
+        // blank lines and comments before the first attribute
+        self.skip_newlines();
         self.expect_or_skip_line(Indent)?;
         self.skip_newlines();
         let first = self.try_reduce_expr(ExprCtx::CHUNK).map_err(|_| {

@@ -1774,6 +1774,11 @@ fn test_semver() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_comment_indent() -> Result<(), ()> {
+    expect_success("tests/should_ok/comment_indent.er", 0)
+}
+
+#[test]
 fn exec_mut_reflected_ops() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_reflected_ops.er", 0)
 }

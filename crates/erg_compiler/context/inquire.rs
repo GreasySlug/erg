@@ -3449,7 +3449,21 @@ impl Context {
         if sup.qual_name() != sub.qual_name() {
             return Ok(());
         }
-        for (l, r) in sup.typarams().iter().zip(sub.typarams().iter()) {
+        // the keys and the values of a dict are parameters as well
+        let contents = |t: &Type| -> Vec<TyParam> {
+            t.typarams()
+                .into_iter()
+                .flat_map(|tp| {
+                    match erg_common::dict::Dict::<TyParam, TyParam>::try_from(tp.clone()) {
+                        Ok(kv) if kv.len() == 1 => {
+                            kv.into_iter().flat_map(|(k, v)| [k, v]).collect()
+                        }
+                        _ => vec![tp],
+                    }
+                })
+                .collect()
+        };
+        for (l, r) in contents(sup).iter().zip(contents(sub).iter()) {
             let (Ok(l), Ok(r)) = (<&Type>::try_from(l), <&Type>::try_from(r)) else {
                 continue;
             };

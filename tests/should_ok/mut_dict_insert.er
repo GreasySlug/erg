@@ -1,0 +1,48 @@
+# a mutable dict can get other keys and values than those of the literal
+d = !{"a": 1}
+d.insert! "b", 2
+assert d["b"] == 2
+d.merge! {"c": 3}
+d.update! [("d", 4)]
+assert d == {"a": 1, "b": 2, "c": 3, "d": 4}
+
+d2 = !{"a": 1, "b": 2}
+d2.insert! "c", 3
+assert d2["c"] + 1 == 4
+d2.set! {"z": 0}
+assert d2 == {"z": 0}
+
+ints: Dict!({Str: Int}) = !{"a": 1}
+ints.insert! "b", -1
+assert ints["b"] == -1
+
+for! ["x", "y"], k =>
+    ints.insert! k, 0
+assert ints == {"a": 1, "b": -1, "x": 0, "y": 0}
+
+immut = {"a": 1}
+copied = !immut
+copied.insert! "b", 2
+assert immut == {"a": 1}
+
+make!() =
+    m = !{"a": 1}
+    m.insert! "b", 2
+    m
+made = make!()
+made.insert! "c", 3
+assert made == {"a": 1, "b": 2, "c": 3}
+
+# reading it as a dict of a wider type does not change its type
+read = !{"a": 1}
+first(x: {Str or Int: Obj}) = x["a"]
+_ = first read
+read.insert! "b", 2
+for! read, k =>
+    assert k.upper() in {"A", "B"}
+
+# the type of the value depends on the key
+hetero = !{"a": 1, "b": "c"}
+assert hetero["a"] + 1 == 2
+assert hetero["b"].upper() == "C"
+print! d, d2, ints, copied, made

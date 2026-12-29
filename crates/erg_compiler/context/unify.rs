@@ -700,8 +700,18 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
                 if sub.len() == 1 && sup.len() == 1 {
                     let sub_key = sub.keys().next().unwrap();
                     let sup_key = sup.keys().next().unwrap();
-                    // contravariant
-                    self.sub_unify_tp(sup_key, sub_key, _variance, allow_divergence)?;
+                    // The keys of `!{"a": 1}` are `?K(:> {"a"})`, which is open to others. To
+                    // read them as a `Str or Int` does not make them so
+                    let is_open = |k: &TyParam| {
+                        <&Type>::try_from(k)
+                            .is_ok_and(|k| k.get_sub().is_some_and(|sub| sub != Type::Never))
+                    };
+                    if is_open(sup_key) || is_open(sub_key) {
+                        self.sub_unify_tp(sub_key, sup_key, _variance, allow_divergence)?;
+                    } else {
+                        // contravariant
+                        self.sub_unify_tp(sup_key, sub_key, _variance, allow_divergence)?;
+                    }
                     let sub_value = sub.values().next().unwrap();
                     let sup_value = sup.values().next().unwrap();
                     self.sub_unify_tp(sub_value, sup_value, _variance, allow_divergence)?;

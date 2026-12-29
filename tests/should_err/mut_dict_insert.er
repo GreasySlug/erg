@@ -1,0 +1,12 @@
+d = !{"a": 1}
+d.insert! 1, 1 # ERR
+d.insert! "b", "c" # ERR
+d.merge! {"b": "c"} # ERR
+d.set! {1: 1} # ERR
+_ = !{"a": 1}["c"] # ERR
+
+# anything can be in it after that
+obj = !{"a": 1}
+put!(ref! x: Dict!({Str: Obj})) = x.insert! "b", "c"
+put! obj
+_ = obj["b"] + 1 # ERR

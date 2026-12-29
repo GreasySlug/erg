@@ -35,6 +35,7 @@ impl<ASTBuilder: ASTBuildable> GenericASTLowerer<ASTBuilder> {
             .context
             .sub_unify_with_coercion(found, expect, loc, Some(name))
             .map_err(|_err| {
+                let found = &self.module.context.readable_type(found.clone());
                 LowerError::type_mismatch_error(
                     self.cfg().input.clone(),
                     line!() as usize,

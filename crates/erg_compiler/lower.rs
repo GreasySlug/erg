@@ -1953,6 +1953,44 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
+    /// `!{"a": 1}` can get other keys and values than those of the literal, like `![1]` and
+    /// `!{1}` can get other elements: `Dict!({{"a"}: {1}})` ~> `Dict!({?K(:> {"a"}): ?V(:> {1})})`.
+    /// A heterogeneous dict (`!{"a": 1, "b": "c"}`) is left as it is: the type of the value
+    /// depends on the key there.
+    /// So is one whose keys were stated (`d as {{"a", "b"}: Int}`): an entry of a literal has
+    /// one key.
+    fn open_mut_dict(&self, t: &mut Type) {
+        if !t.is_dict_mut() {
+            return;
+        }
+        let ctx = &self.module.context;
+        let Ok(dict) = ctx.convert_type_to_dict_type(t.clone()) else {
+            return;
+        };
+        let is_stated = |k: &Type| k.refinement_values().is_some_and(|vs| vs.len() > 1);
+        if dict.keys().any(is_stated) {
+            return;
+        }
+        let mut key_t = Type::Never;
+        let mut value_t = Type::Never;
+        for (k, v) in dict.iter() {
+            key_t = ctx.union(&key_t, k);
+            value_t = ctx.union(&value_t, v);
+        }
+        let is_one_class = |t: &Type| {
+            t != &Type::Never
+                && !t.is_unbound_var()
+                && ctx
+                    .coerce(t.derefine(), &())
+                    .is_ok_and(|t| t.union_pair().is_none())
+        };
+        if is_one_class(&key_t) && is_one_class(&value_t) {
+            let open = |t| ty_tp(free_var(ctx.level, Constraint::new_supertype_of(t)));
+            let kv = TyParam::Dict(dict! { open(key_t) => open(value_t) });
+            *t = poly("Dict!", vec![kv]);
+        }
+    }
+
     fn lower_unary(
         &mut self,
         unary: ast::UnaryOp,
@@ -1992,7 +2030,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::new(vec![])))
             });
         let mut args = [hir::PosArg::new(arg)];
-        let vi = self
+        let mut vi = self
             .module
             .context
             .get_unaryop_t(&unary.op, &mut args, &self.cfg.input, &self.module.context)
@@ -2000,6 +2038,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 errors.extend(errs);
                 VarInfo::ILLEGAL
             });
+        if unary.op.is(TokenKind::Mutate)
+            && let Some(ret_t) = vi.t.mut_return_t()
+        {
+            self.open_mut_dict(ret_t);
+        }
         if let Some(expect) = expect
             && let Err(_errs) =
                 self.module

@@ -438,6 +438,11 @@ fn exec_mut_collection_eq() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_dict_insert() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_dict_insert.er", 0)
+}
+
+#[test]
 fn exec_mut_dict() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_dict.er", 0)
 }
@@ -1562,6 +1567,11 @@ fn exec_cycle_ref_err() -> Result<(), ()> {
 #[test]
 fn exec_mut_list_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/mut_list.er", 0, 7)
+}
+
+#[test]
+fn exec_mut_dict_insert_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/mut_dict_insert.er", 0, 6)
 }
 
 #[test]

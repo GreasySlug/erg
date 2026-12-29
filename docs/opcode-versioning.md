@@ -27,7 +27,8 @@ python3.15 crates/erg_common/opcodes/generate.py --check   # 古くなってい�
 
 - **`OpcodeSetVersion`**: ターゲットの CPython（`V311`〜`V315`）。`from_python_version(v)` で選ぶ。
 - **`table()`**: そのバージョンの `OpcodeTable`。
-- **命令ごとのメソッド**（`call()`, `copy()`, `jump_backward()`, `cache_entries_call()` など）: 表を引くだけ。`opcodes!` と `cache_entries!` に1行ずつ並んでいる。そのバージョンにない命令は 0 を返す。
+- **`code(op)` / `has(op)` / `cache_entries(op)`**: 表を引く。
+- **`pop_jump_if_false()`, `pop_jump_if_true()`, `load_closure()`**: バージョンによって名前が違う命令について、ターゲットでの `Op` を返す。
 - **`features()`**: そのバージョンの `Features`。
 
 ### 3. 命令の意味の違い（`Features`）
@@ -60,6 +61,7 @@ if self.opcode_set.features().null_after_callable { ... }
 
 ## 注意点
 
-- **2つの書き込み経路**: `write_opcode(CommonOpcode)` は `translate_common()` で番号を変換してから書き、`write_instr(u8)` は `opcode_set` のメソッドが返した変換済みの番号をそのまま書く。`CommonOpcode` の値は 3.11 の番号なので、3.13 以降の番号と衝突する。混ぜてはいけない。
+- **命令は書き込むまで名前（`Op`）のまま扱う**: codegen は番号を持たない。`self.write_op(Op::LOAD_CONST)` が、書き込むときにターゲットの番号を引く。保持や比較も `Op` で行う（`instr == Op::LOAD_ATTR`）。書き込み済みのコードを読み返すときは `self.byte(Op::X)` と比べるか、`opcode_set.table().op(byte)` で `Op` に戻す。
+- **ターゲットにない命令を `write_op` に渡すとクラッシュする**: 呼び出し側のバグ。先に `Features` のフィールドで分岐する。
 - **番号やキャッシュ数を手で書かない**: 間違っているなら `3.NN.txt` が古い。その Python で `generate.py` を実行する。
 - **codegen でバージョンを比較しない**: 違いには `Features` のフィールドとして名前を付ける。

@@ -14,44 +14,40 @@ You are a specialist in Erg's Python bytecode code generation. You debug opcode 
 ```text
 HIR → codegen.rs → CodeObj → serialize.rs → .pyc
          ↓
-   CommonOpcode (hardcoded 3.11/3.12 values)
+   Op (an instruction's name, no number)
          ↓
-   write_opcode() → translate_common() → version-specific byte
-   write_instr()  → opcode_set method  → version-specific byte (no translation)
+   write_op() → OpcodeTable of the target → version-specific byte
 ```
 
 ## Key Source Files
 
 ### Opcode Definitions
-- `crates/erg_common/opcode.rs` — `CommonOpcode` enum (shared names, 3.11/3.12 numeric values)
+- `crates/erg_common/opcode.rs` — `CompareOp`, `BinOpCode`: arguments of instructions
 - `crates/erg_common/opcodes/generate.py` — run by a Python, writes its `opcodes/3.NN.txt` and `opcode_table.rs`
 - `crates/erg_common/opcode_table.rs` — **generated, never edited**: `Op` (every instruction name) and a table per version
-- `crates/erg_common/opcode_set.rs` — `OpcodeSetVersion`: a method per opcode, which looks the table up
+- `crates/erg_common/opcode_set.rs` — `OpcodeSetVersion`: the target version
+  - `code(op)` / `has(op)` / `cache_entries(op)`: from the table
+  - `pop_jump_if_false()`, `pop_jump_if_true()`, `load_closure()`: the `Op` of an instruction that goes by another name in some versions
   - `Features`: what each version changed in the meaning of the instructions; the codegen branches on its fields, never on a version
-  - `translate_common(u8) -> u8`: maps CommonOpcode values to 3.13+ values (identity for ≤3.12)
-  - `cache_entries_*()`: inline cache sizes, from the table
   - `encode_compare_arg()`: version-dependent COMPARE_OP argument encoding
 
 ### Code Generation
 - `crates/erg_compiler/codegen.rs` — Main codegen (`PyCodeGenerator`)
-  - `write_opcode(CommonOpcode)` — translates then writes (for CommonOpcode values)
-  - `write_instr<C: Into<u8>>(C)` — writes as-is (for opcode_set method results)
-  - `common_byte(CommonOpcode) -> u8` — translates for comparisons
+  - `write_op(Op)` — the only way an instruction is written; crashes if the target does not have it
+  - `byte(Op) -> u8` — the number in the target, for reading the code back
   - `select_load_instr()` / `select_store_instr()` — version-aware instruction selection
   - `emit_call_instr()` — PRECALL/CALL/KW_NAMES version handling
   - `emit_for_instr()` — FOR_ITER + CACHE + END_FOR (3.12+)
-  - `extend_arg()` — EXTENDED_ARG insertion (translated for 3.13+)
+  - `extend_arg()` — EXTENDED_ARG insertion
 
 ### Serialization
 - `crates/erg_common/serialize.rs` — .pyc file format (magic number, header, marshal)
 
-## Critical: Two Write Paths
+## Critical: an instruction is a name until it is written
 
-**`write_opcode(CommonOpcode)`** — for ~50 CommonOpcode usages in codegen.rs. Calls `translate_common()` which remaps values for 3.13+.
-
-**`write_instr(u8)`** — for opcode_set method returns (e.g., `self.opcode_set.call()`). Already version-correct, no translation.
-
-These CANNOT be merged: 3.13 values collide with CommonOpcode values (e.g., `CommonOpcode::UNARY_NEGATIVE=11` vs `END_FOR=11` in 3.13).
+The codegen holds, compares and passes `Op`, never a number: every version numbers its
+instructions differently. `write_op(Op)` looks the number up as it writes. A literal number, or
+a byte kept from one place and written in another, is the bug to look for first.
 
 ## Version-Specific Pitfalls
 
@@ -82,7 +78,7 @@ These CANNOT be merged: 3.13 values collide with CommonOpcode values (e.g., `Com
 - BINARY_OP cache: 1 → 5 entries
 - COMPARE_OP encoding: `(cmp << 5) | mask` — unchanged from 3.13 (the `<<4`→`<<5` shift happened in 3.13)
 - FOR_ITER exhaustion → END_FOR (pops 1) + POP_ITER (jump target = END_FOR, not past POP_ITER); 3.13 used POP_TOP instead of POP_ITER
-- `edit_code(idx, CommonOpcode::NOP as usize)` writes raw 9 (=END_FOR in 3.14) — must use `translate_common()`
+- `edit_code()` takes bytes: to overwrite an instruction, pass `self.byte(Op::NOP)`, not a literal (9 is END_FOR in 3.14)
 
 ### Python 3.15
 
@@ -146,7 +142,7 @@ bash tests/bytecodeNNN/run_tests.sh [python_path]
 | Symptom | Likely Cause |
 | ------- | ------------ |
 | Segfault (exit 139) | Wrong opcode values, missing CACHE entries, stack layout mismatch |
-| `NameError: '::#path'` | Preamble opcodes not translated (STORE_NAME, LOAD_GLOBAL via write_instr instead of write_opcode) |
+| `NameError: '::#path'` | A wrong instruction in the preamble (STORE_NAME, LOAD_GLOBAL): a number written without `write_op` |
 | `dis.dis()` works but execution fails | Opcodes correct but CACHE/stack layout wrong |
 | `TypeError: NoneType not callable` | Missing PUSH_NULL, wrong CALL argument count, CACHE misalignment |
 | `SystemError: unknown opcode` | Opcode value not recognized by target Python version |

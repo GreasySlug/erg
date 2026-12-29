@@ -6,7 +6,7 @@ argument-hint: "<version>"
 
 # Adding a New Python Version
 
-Read `.claude/rules/bytecode.md` first: it has the two opcode write paths and the table of
+Read `.claude/rules/bytecode.md` first: it has how an instruction is written and the table of
 differences between the versions. Add a column for the new version to that table when done.
 
 1. Run `python3.NN crates/erg_common/opcodes/generate.py`. It writes `opcodes/3.NN.txt` and
@@ -15,8 +15,9 @@ differences between the versions. Add a column for the new version to that table
    cache size that changed, is where the code generator has to change
 2. Add a variant to `OpcodeSetVersion` in `opcode_set.rs`, and its arm to `from_python_version()`,
    `table()` and `features()`; add it to `ALL` in the tests there
-3. For an instruction the code generator needs and no method returns yet, add a line to
-   `opcodes!` or `cache_entries!` in `opcode_set.rs`
+3. An instruction that was renamed (as `POP_JUMP_FORWARD_IF_FALSE` to `POP_JUMP_IF_FALSE`) gets
+   a method of `OpcodeSetVersion` that returns the `Op` of the target. Any other is written by
+   its name, `self.write_op(Op::X)`, with nothing to add
 4. Check for semantic changes (stack layout, instruction format, calling convention). Add
    `Features::VNNN` in `opcode_set.rs` as `Self { <what changed>, ..Self::V<previous> }` and
    return it from `features()`. For a change no field describes, add a field named after the
@@ -28,6 +29,6 @@ differences between the versions. Add a column for the new version to that table
 
 **Common pitfalls when adding versions:**
 
-- `edit_code()` with raw `CommonOpcode::X as usize` bypasses translation — use `translate_common()` first (3.13+)
+- `edit_code()` takes bytes: to overwrite an instruction, pass `self.byte(Op::X)`, never a literal
 - New opcodes before conditional jumps (e.g., `TO_BOOL` in 3.13+) affect ALL jump offset calculations
 - FOR_ITER jump target must account for new post-loop opcodes (e.g., `POP_ITER` in 3.14)

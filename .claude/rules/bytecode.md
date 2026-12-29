@@ -21,25 +21,30 @@ The codegen targets multiple Python bytecode versions (3.11–3.15). Version-spe
 | ---- | ---- |
 | `crates/erg_common/opcodes/generate.py` | Asks the interpreter running it for its instructions; writes `opcodes/3.NN.txt` and `opcode_table.rs` |
 | `crates/erg_common/opcode_table.rs` | **Generated, never edited**: `Op` (every instruction name) and a table per version (number, cache entries, jump) |
-| `crates/erg_common/opcode.rs` | `CommonOpcode` enum — shared opcode names with 3.11/3.12 numeric values |
-| `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — a method per opcode, which looks the table up |
+| `crates/erg_common/opcode.rs` | `CompareOp`, `BinOpCode`: arguments of instructions |
+| `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — the target: `code(op)`, `cache_entries(op)`, and the few instructions that go by another name in some versions (`pop_jump_if_false()`) |
 | `crates/erg_common/opcode_set.rs` | `Features` — what each version changed in the meaning of the instructions, one constant per version; written by hand |
-| `crates/erg_compiler/codegen.rs` | Main codegen — uses `CommonOpcode::*` and `self.opcode_set.*()` |
+| `crates/erg_compiler/codegen.rs` | Main codegen — names instructions by `Op::*`; `write_op` is the one place a number is written |
 | `crates/erg_common/serialize.rs` | Magic number, .pyc header format |
 
-## Two Opcode Write Paths (Critical for 3.13+)
+## One way to write an instruction
 
-Python 3.13 renumbered ALL opcodes. The codegen has two write paths:
+Every version numbers its instructions differently (3.13 renumbered all of them), so the
+codegen never holds a number. An instruction is an `Op`, a name, until it is written:
 
 ```rust
-// 1. For CommonOpcode values — translates via opcode_set before writing
-self.write_opcode(LOAD_CONST);  // CommonOpcode → translate_common() → version-specific byte
-
-// 2. For opcode_set method results — already version-specific, no translation
-self.write_instr(self.opcode_set.call());  // u8, already correct for target version
+self.write_op(Op::LOAD_CONST);                        // looks the number up, then writes
+self.write_op(self.opcode_set.pop_jump_if_false());   // an `Op` too: the name differs in 3.11
+let instr: Op = self.select_load_instr(kind, acc);    // kept and compared as an `Op`
+if instr == Op::LOAD_ATTR { ... }
 ```
 
-**These cannot be merged**: 3.13 opcode values collide with CommonOpcode values (e.g. `END_FOR=11` vs `UNARY_NEGATIVE=11`).
+- `write_op` crashes on an instruction the target does not have. That is a bug of the caller:
+  it has to branch on a field of `Features` first.
+- To read the code back (patching, peepholes), compare bytes with `self.byte(Op::X)`, or turn
+  a byte into its `Op` with `opcode_set.table().op(byte)`. Never with a literal.
+- The argument and the inline cache are still the caller's to write:
+  `self.opcode_set.cache_entries(Op::X) * 2` zero bytes.
 
 ## Never branch on the version in the codegen
 

@@ -1193,12 +1193,14 @@ pub(crate) fn __range_getitem__(mut args: ValueArgs, _ctx: &Context) -> EvalValu
     let Ok(end) = usize::try_from(end) else {
         return Err(type_mismatch("Nat", end, "end"));
     };
-    // The same rule as `Range.__getitem__` in `lib/core/_erg_range.py`: the element is
-    // `start + index` if the range contains it, whichever ends are open. A closed
-    // range `1..3` therefore has the element 3 at index 2, and it used to be an
-    // IndexError here (the end was always treated as exclusive) while the program
-    // ran fine.
-    let res = start + index;
+    // The same rule as `Range.__getitem__` in `lib/core/_erg_range.py`: the element at
+    // `index` is counted from the first one, which is `start + 1` if that end is open
+    // (`(1<..3)[0] == 2`), and has to be in the range.
+    let first = match op {
+        IntervalOp::LeftOpen | IntervalOp::Open => start + 1,
+        IntervalOp::Closed | IntervalOp::RightOpen => start,
+    };
+    let res = first + index;
     let contained = match op {
         IntervalOp::Closed => start <= res && res <= end,
         IntervalOp::RightOpen => start <= res && res < end,

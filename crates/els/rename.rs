@@ -16,6 +16,7 @@ use lsp_types::{
 use erg_common::dict::Dict;
 use erg_common::pathutil::NormalizedPathBuf;
 use erg_common::set::Set;
+use erg_common::shared::Shared;
 use erg_common::traits::{Locational, Stream};
 
 use erg_compiler::artifact::BuildRunnable;
@@ -28,10 +29,38 @@ use crate::_log;
 use crate::server::{ELSResult, RedirectableStdout, Server};
 use crate::util::{self, NormalizedUrl};
 
+/// Marks files as being edited until it is dropped.
+struct EditingGuard {
+    editing: Shared<Set<NormalizedUrl>>,
+    uris: Vec<NormalizedUrl>,
+}
+
+impl EditingGuard {
+    fn new(editing: Shared<Set<NormalizedUrl>>) -> Self {
+        Self {
+            editing,
+            uris: vec![],
+        }
+    }
+
+    fn insert(&mut self, uri: NormalizedUrl) {
+        self.editing.borrow_mut().insert(uri.clone());
+        self.uris.push(uri);
+    }
+}
+
+impl Drop for EditingGuard {
+    fn drop(&mut self) {
+        let mut editing = self.editing.borrow_mut();
+        for uri in &self.uris {
+            editing.remove(uri);
+        }
+    }
+}
+
 impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
-    pub(crate) fn rename(&mut self, msg: &Value) -> ELSResult<()> {
+    pub(crate) fn rename(&mut self, msg: &Value, id: i64) -> ELSResult<()> {
         let params = RenameParams::deserialize(&msg["params"])?;
-        let id = msg["id"].as_i64().unwrap();
         self.send_log(format!("rename request: {params:?}"))?;
         let uri = NormalizedUrl::new(params.text_document_position.text_document.uri);
         let pos = params.text_document_position.position;
@@ -79,15 +108,23 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                         self.commit_change(&mut changes, referrer, params.new_name.clone());
                     }
                 }
-                let dependencies = self.dependencies_of(&uri);
-                self.file_cache
-                    .editing
-                    .borrow_mut()
-                    .extend(dependencies.clone());
+                let mut targets = self.dependencies_of(&uri);
+                let changed = changes
+                    .keys()
+                    .map(|uri| NormalizedUrl::new(uri.clone()))
+                    .collect::<Vec<_>>();
+                // Nothing else is to check these files while the client is editing them.
+                let mut editing = EditingGuard::new(self.file_cache.editing.clone());
+                targets.iter().for_each(|uri| editing.insert(uri.clone()));
                 let check_lock = self.check_lock.clone();
                 let _guard = check_lock.lock().unwrap_or_else(|e| e.into_inner());
-                for uri in changes.keys() {
-                    self.clear_cache(&NormalizedUrl::new(uri.clone()));
+                for uri in &changed {
+                    for cleared in self.clear_cache(uri) {
+                        if !targets.contains(&cleared) {
+                            editing.insert(cleared.clone());
+                            targets.push(cleared);
+                        }
+                    }
                 }
                 let timestamps = self.get_timestamps(changes.keys());
                 let edit = WorkspaceEdit::new(changes);
@@ -99,15 +136,24 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                     }
                     sleep(Duration::from_millis(50));
                 }
+                // `check_file` skips what is being edited
+                drop(editing);
+                // The disk has the new text of a file the client has not open. The edits
+                // to an open one arrive as `didChange`, after this returns.
+                for uri in &changed {
+                    if !self.file_cache.is_open(uri) {
+                        let _ = self.file_cache.reload_from_disk(uri);
+                    }
+                }
                 let mut checked = Set::new();
-                // recheck dependencies and finally the file itself
-                for dep in dependencies {
-                    let code = self.file_cache.get_entire_code(&dep)?.to_string();
-                    self.check_file(dep.clone(), code, &mut checked)?;
-                    self.file_cache.editing.borrow_mut().remove(&dep);
+                // recheck dependencies, the file itself and then what was cleared
+                for target in targets {
+                    let Ok(code) = self.file_cache.get_entire_code(&target) else {
+                        continue;
+                    };
+                    self.check_file(target, code, &mut checked)?;
                 }
                 self.send_empty_diagnostics(checked)?;
-                // dependents are checked after changes are committed
                 return Ok(());
             }
         }
@@ -117,9 +163,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
     /// `textDocument/prepareRename`: validate that the symbol under the cursor can
     /// be renamed and return the range it spans (so the editor can pre-select it).
     /// Returns `null` when the position is not a renameable user-defined symbol.
-    pub(crate) fn prepare_rename(&mut self, msg: &Value) -> ELSResult<()> {
+    pub(crate) fn prepare_rename(&mut self, msg: &Value, id: i64) -> ELSResult<()> {
         let params = TextDocumentPositionParams::deserialize(&msg["params"])?;
-        let id = msg["id"].as_i64().unwrap();
         let uri = NormalizedUrl::new(params.text_document.uri);
         let pos = params.position;
         if let Some(tok) = self.file_cache.get_symbol(&uri, pos)

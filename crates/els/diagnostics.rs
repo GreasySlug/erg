@@ -149,6 +149,11 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             _log!(self, "skipped: {uri}");
             return Ok(());
         }
+        // modules are found by their path
+        if util::file_path(&uri).is_none() {
+            _log!(self, "not a file: {uri}");
+            return Ok(());
+        }
         let path = util::uri_to_path(&uri);
         let mode = if path.to_string_lossy().ends_with(".d.er") {
             "declare"

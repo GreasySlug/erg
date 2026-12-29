@@ -38,6 +38,14 @@ fn _get_code_from_uri(uri: &Url) -> ELSResult<String> {
     Ok(code)
 }
 
+/// Lets the compiler read `code` for the file of `uri`. A document that is not a file
+/// (`untitled:`) cannot be imported, so there is nothing to do for it.
+fn update_vfs(uri: &Url, code: &str) {
+    if let Ok(path) = uri.to_file_path() {
+        VFS.update(path, code.to_string());
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FileCacheEntry {
     pub code: String,
@@ -543,6 +551,19 @@ impl FileCache {
             // crate::_log!(self, "171: double update detected: {ver:?}, {}, code:\n{}", entry.ver, entry.code);
             return;
         }
+        let ver = ver.unwrap_or_else(|| entry.map_or(1, |entry| entry.ver));
+        drop(lock);
+        self.replace(uri, code, ver);
+    }
+
+    /// `textDocument/didOpen`: the client's text is the document from now on, even if
+    /// the file was read from disk before (which gave it a version of its own).
+    pub(crate) fn open(&self, uri: &NormalizedUrl, code: String, ver: i32) {
+        self.replace(uri, code, ver);
+        self.mark_open(uri);
+    }
+
+    fn replace(&self, uri: &NormalizedUrl, code: String, ver: i32) {
         let token_stream = match Lexer::from_str(code.clone()).lex() {
             Ok(ts) => Some(ts),
             Err((ts, es)) => {
@@ -550,15 +571,7 @@ impl FileCache {
                 Some(ts)
             }
         };
-        let ver = ver.unwrap_or({
-            if let Some(entry) = entry {
-                entry.ver
-            } else {
-                1
-            }
-        });
-        drop(lock);
-        VFS.update(uri.to_file_path().unwrap(), code.clone());
+        update_vfs(uri, &code);
         self.files
             .borrow_mut()
             .insert(uri.clone(), FileCacheEntry::new(code, ver, token_stream));
@@ -580,7 +593,7 @@ impl FileCache {
                 Some(ts)
             }
         };
-        VFS.update(uri.to_file_path().unwrap(), code.clone());
+        update_vfs(uri, &code);
         entry.code = code;
         // entry.ver += 1;
         entry.token_stream = token_stream;
@@ -628,7 +641,7 @@ impl FileCache {
             }
             code.replace_range(start..end, &change.text);
         }
-        VFS.update(uri.to_file_path().unwrap(), code.clone());
+        update_vfs(&uri, &code);
         let token_stream = match Lexer::from_str(code.clone()).lex() {
             Ok(ts) => Some(ts),
             Err((ts, es)) => {
@@ -654,6 +667,10 @@ impl FileCache {
     /// wrote, and the next `didOpen` or `didSave` makes it exact again.
     pub fn resync_from_disk(&self) {
         for uri in self.entries() {
+            // there is nothing to read an `untitled:` document from
+            if util::file_path(&uri).is_none() {
+                continue;
+            }
             if let Err(err) = self.reload_from_disk(&uri) {
                 lsp_log!("failed to resync {uri}: {err}");
                 self.files.borrow_mut().remove(&uri);
@@ -662,7 +679,9 @@ impl FileCache {
     }
 
     pub fn remove(&mut self, uri: &NormalizedUrl) {
-        VFS.remove(uri.to_file_path().unwrap());
+        if let Ok(path) = uri.to_file_path() {
+            VFS.remove(path);
+        }
         self.files.borrow_mut().remove(uri);
         self.opened.borrow_mut().remove(uri);
     }
@@ -681,10 +700,9 @@ impl FileCache {
                 lsp_log!("failed to find old uri: {}", file.old_uri);
                 continue;
             };
-            VFS.rename(
-                old_uri.to_file_path().unwrap(),
-                new_uri.to_file_path().unwrap(),
-            );
+            if let (Ok(old), Ok(new)) = (old_uri.to_file_path(), new_uri.to_file_path()) {
+                VFS.rename(old, new);
+            }
             let was_open = self.opened.borrow_mut().remove(&old_uri);
             if was_open {
                 self.opened.borrow_mut().insert(new_uri.clone());

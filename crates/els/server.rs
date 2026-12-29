@@ -2,7 +2,7 @@ use std::any::type_name;
 use std::io;
 use std::io::{BufRead, Read, stdin};
 use std::ops::Not;
-use std::panic;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -86,6 +86,55 @@ pub const ASK_AUTO_SAVE_ID: i64 = 10001;
 static NEXT_CLIENT_REQ_ID: AtomicI64 = AtomicI64::new(20000);
 
 pub type ELSResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// The JSON-RPC error code of a failure of the server itself.
+const INTERNAL_ERROR: i64 = -32603;
+
+/// The id of a request. Numbers sent as strings are accepted.
+fn request_id(id: &Value) -> Option<i64> {
+    id.as_i64()
+        .or_else(|| id.as_str().and_then(|s| s.parse().ok()))
+}
+
+/// Checks a header line, returning the value of `Content-Length`.
+fn parse_header(line: &str) -> io::Result<Option<usize>> {
+    let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
+    let Some((name, value)) = line.split_once(':') else {
+        return Err(invalid(format!("Header '{line}' is malformed")));
+    };
+    let value = value.trim();
+    match &name.to_ascii_lowercase()[..] {
+        "content-length" => value
+            .parse::<usize>()
+            .map(Some)
+            .map_err(|_| invalid("Couldn't read size".to_string())),
+        "content-type" => {
+            // `application/vscode-jsonrpc; charset=utf-8`, or only the charset
+            // as old clients send it
+            let mut params = value.split(';').map(str::trim);
+            let charset = match params.next() {
+                Some(media) if media.contains('/') => params.find_map(|param| {
+                    let (key, value) = param.split_once('=')?;
+                    key.trim()
+                        .eq_ignore_ascii_case("charset")
+                        .then(|| value.trim().trim_matches('"'))
+                }),
+                first => first,
+            };
+            match charset {
+                Some(charset)
+                    if !charset.eq_ignore_ascii_case("utf-8")
+                        && !charset.eq_ignore_ascii_case("utf8") =>
+                {
+                    Err(invalid(format!("Content type '{value}' is invalid")))
+                }
+                _ => Ok(None),
+            }
+        }
+        // Ignore unknown headers (specification doesn't say what to do in this case).
+        _ => Ok(None),
+    }
+}
 
 pub type ErgLanguageServer = Server<PackageBuilder>;
 
@@ -1169,32 +1218,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 break;
             }
 
-            let res: Vec<&str> = buffer.split(' ').collect();
-
-            // Make sure header is valid.
-            if res.len() != 2 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Header '{buffer}' is malformed"),
-                ));
-            }
-            let header_name = res[0].to_lowercase();
-            let header_value = res[1].trim();
-
-            match header_name.as_ref() {
-                "content-length:" => {
-                    size = Some(header_value.parse::<usize>().map_err(|_e| {
-                        io::Error::new(io::ErrorKind::InvalidData, "Couldn't read size")
-                    })?);
-                }
-                "content-type:" if header_value != "utf8" && header_value != "utf-8" => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("Content type '{header_value}' is invalid"),
-                    ));
-                }
-                // Ignore unknown headers (specification doesn't say what to do in this case).
-                _ => (),
+            if let Some(length) = parse_header(&buffer)? {
+                size = Some(length);
             }
         }
         let size = match size {
@@ -1228,8 +1253,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
 
     fn dispatch_inner(&mut self, msg: Value) -> ELSResult<()> {
         match (
-            msg.get("id")
-                .and_then(|i| i.as_i64().or(i.as_str().and_then(|s| s.parse().ok()))),
+            msg.get("id").and_then(request_id),
             msg.get("method").and_then(|m| m.as_str()),
         ) {
             (Some(id), Some(method)) => self.handle_request(&msg, id, method),
@@ -1280,7 +1304,19 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             let _ = self.send_request_cancelled(id);
             return;
         }
-        match handler(self, params) {
+        // A panic must not leave the client waiting for the answer.
+        let result = panic::catch_unwind(AssertUnwindSafe(|| handler(self, params)));
+        let Ok(result) = result else {
+            let _ = self.send_stdout(&ErrorMessage::new(
+                Some(id),
+                json!({
+                    "code": INTERNAL_ERROR,
+                    "message": format!("{} panicked", R::METHOD),
+                }),
+            ));
+            return;
+        };
+        match result {
             Ok(result) => {
                 if self.scheduler.is_cancelled(id) {
                     _log!(self, "canceled after handler: {id}");
@@ -1347,8 +1383,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         match method {
             "initialize" => self.init(msg, id),
             "shutdown" => self.shutdown(id),
-            Rename::METHOD => self.rename(msg),
-            PrepareRenameRequest::METHOD => self.prepare_rename(msg),
+            Rename::METHOD => self.rename(msg, id),
+            PrepareRenameRequest::METHOD => self.prepare_rename(msg, id),
             Completion::METHOD => self.parse_send::<Completion>(id, msg),
             ResolveCompletionItem::METHOD => self.parse_send::<ResolveCompletionItem>(id, msg),
             GotoDefinition::METHOD => self.parse_send::<GotoDefinition>(id, msg),
@@ -1425,8 +1461,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 self.send_log(format!("{method}: {uri}"))?;
                 let code = params.text_document.text;
                 let ver = params.text_document.version;
-                self.file_cache.update(&uri, code.clone(), Some(ver));
-                self.file_cache.mark_open(&uri);
+                self.file_cache.open(&uri, code.clone(), ver);
                 let token = self.start_work_done_progress("checking files ...");
                 let mut checked = Set::new();
                 let check_lock = self.check_lock.clone();
@@ -1485,7 +1520,10 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 self.send_empty_diagnostics(closed)
             }
             "$/cancelRequest" => {
-                let id = msg["params"]["id"].as_i64().unwrap();
+                // no request is being handled under an id that is not a number
+                let Some(id) = request_id(&msg["params"]["id"]) else {
+                    return Ok(());
+                };
                 let task = self.scheduler.cancel(id);
                 if task.is_some() {
                     _log!(self, "cancellation approved: {id}");
@@ -1818,10 +1856,27 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         self.shared.raw_ref_builtins_ctx().map(|mc| &mc.context)
     }
 
-    pub(crate) fn clear_cache(&mut self, uri: &NormalizedUrl) {
-        let path = NormalizedPathBuf::from(util::uri_to_path(uri));
-        self.shared.clear(&path);
-        self.previous.remove(&path);
+    /// Forgets the module of `uri` and those of the files that import it, directly or
+    /// not, and returns all of these files.
+    ///
+    /// Not `SharedCompilerResource::clear`, which does not tell what it cleared, so
+    /// that it can be checked again.
+    pub(crate) fn clear_cache(&mut self, uri: &NormalizedUrl) -> Vec<NormalizedUrl> {
+        let mut cleared = vec![uri.clone()];
+        let mut i = 0;
+        while let Some(uri) = cleared.get(i).cloned() {
+            for dependent in self.dependents_of(&uri) {
+                if !cleared.contains(&dependent) {
+                    cleared.push(dependent);
+                }
+            }
+            let path = NormalizedPathBuf::from(util::uri_to_path(&uri));
+            self.shared.const_calls.remove_module(&path);
+            self.shared.clear_path(&path);
+            self.previous.remove(&path);
+            i += 1;
+        }
+        cleared
     }
 
     #[allow(unused)]
@@ -1959,6 +2014,47 @@ mod check_tests {
             .check_file(uri.clone(), code, &mut Set::new())
             .unwrap();
         (server, receiver, uri)
+    }
+
+    #[test]
+    fn a_panicking_request_is_answered() {
+        let (mut server, receiver, uri) = server("panic");
+        let params = lsp_types::HoverParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams::new(
+                lsp_types::TextDocumentIdentifier::new(uri.raw()),
+                Position::new(0, 0),
+            ),
+            work_done_progress_params: Default::default(),
+        };
+        server.execute_request::<HoverRequest>(42, params, |_, _| panic!("boom"));
+        let answer = receiver
+            .try_iter()
+            .find(|msg| msg.get("id") == Some(&json!(42)))
+            .expect("no answer");
+        assert_eq!(answer["error"]["code"], json!(INTERNAL_ERROR));
+    }
+
+    #[test]
+    fn headers() {
+        assert_eq!(parse_header("Content-Length: 12\r\n").unwrap(), Some(12));
+        assert_eq!(parse_header("content-length:12\r\n").unwrap(), Some(12));
+        for ok in [
+            "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n",
+            "Content-Type: application/vscode-jsonrpc;charset=utf8\r\n",
+            "Content-Type: application/vscode-jsonrpc\r\n",
+            "Content-Type: utf8\r\n",
+            "X-Unknown: a b c\r\n",
+        ] {
+            assert_eq!(parse_header(ok).unwrap(), None, "{ok}");
+        }
+        for bad in [
+            "Content-Type: application/vscode-jsonrpc; charset=utf-16\r\n",
+            "Content-Type: latin1\r\n",
+            "Content-Length: x\r\n",
+            "garbage\r\n",
+        ] {
+            assert!(parse_header(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

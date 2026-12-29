@@ -191,15 +191,21 @@ pub(crate) fn get_metadata_from_uri(uri: &Url) -> ELSResult<Metadata> {
     Ok(metadata(path)?)
 }
 
+/// The file of `uri`, or `None` if it is not one (`untitled:`).
+pub(crate) fn file_path(uri: &NormalizedUrl) -> Option<PathBuf> {
+    uri.to_file_path()
+        .or_else(|_| denormalize(uri.clone().raw()).to_file_path())
+        .ok()
+}
+
+/// For a `uri` that is not a file, the path is the URI itself: it names no file and
+/// no module.
 pub(crate) fn uri_to_path(uri: &NormalizedUrl) -> PathBuf {
-    normalize_path(
-        uri.to_file_path()
-            .unwrap_or_else(|_| denormalize(uri.clone().raw()).to_file_path().unwrap()),
-    )
+    normalize_path(file_path(uri).unwrap_or_else(|| PathBuf::from(uri.as_str())))
 }
 
 pub(crate) fn denormalize(uri: Url) -> Url {
-    Url::parse(&uri.as_str().replace("c:", "file:///c%3A")).unwrap()
+    Url::parse(&uri.as_str().replace("c:", "file:///c%3A")).unwrap_or(uri)
 }
 
 #[cfg(test)]

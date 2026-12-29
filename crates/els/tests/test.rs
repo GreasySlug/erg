@@ -1909,6 +1909,120 @@ fn test_eliminate_unused_parameter_keeps_the_function() -> Result<(), Box<dyn st
     Ok(())
 }
 
+/// The server may have read the file from disk before the client opens it
+/// with unsaved changes.
+#[test]
+#[exec_new_thread]
+fn test_did_open_replaces_the_text_read_from_disk() -> Result<(), Box<dyn std::error::Error>> {
+    let (_, uri) = scratch_file("unsaved.er", "x = 1\n")?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    assert_eq!(
+        client.server.get_file_cache().get_entire_code(&uri)?,
+        "x = 1\n"
+    );
+    client.server.dispatch(json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": { "textDocument": {
+            "uri": uri.clone().raw(), "languageId": "erg", "version": 1, "text": "y = 2\n",
+        }},
+    }))?;
+    assert_eq!(
+        client.server.get_file_cache().get_entire_code(&uri)?,
+        "y = 2\n"
+    );
+    Ok(())
+}
+
+/// A document that is not a file (an unsaved editor tab) has no path.
+#[test]
+#[exec_new_thread]
+fn test_non_file_uri() -> Result<(), Box<dyn std::error::Error>> {
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    let uri = "untitled:Untitled-1";
+    let notify = |method: &str, params: serde_json::Value| json!({ "jsonrpc": "2.0", "method": method, "params": params });
+    client.server.dispatch(notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "erg", "version": 1, "text": "x = 1\n" } }),
+    ))?;
+    client.server.dispatch(notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": { "uri": uri, "version": 2 },
+            "contentChanges": [{ "text": "x = 2\n" }],
+        }),
+    ))?;
+    client.server.dispatch(notify(
+        "textDocument/didSave",
+        json!({ "textDocument": { "uri": uri } }),
+    ))?;
+    client.request::<HoverRequest>(HoverParams {
+        text_document_position_params: pos_params(lsp_types::Url::parse(uri)?, 0, 0),
+        work_done_progress_params: Default::default(),
+    })?;
+    client.server.dispatch(notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": uri } }),
+    ))?;
+    Ok(())
+}
+
+/// Ids may be strings, in requests and in their cancellation.
+#[test]
+#[exec_new_thread]
+fn test_string_ids() -> Result<(), Box<dyn std::error::Error>> {
+    let (path, uri) = scratch_file("string_ids.er", "x = 1\n")?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify_open(&path.to_string_lossy())?;
+    for id in ["not-a-number", "12345"] {
+        client.server.dispatch(json!({
+            "jsonrpc": "2.0",
+            "method": "$/cancelRequest",
+            "params": { "id": id },
+        }))?;
+    }
+    for (id, method) in [
+        ("77", "textDocument/prepareRename"),
+        ("78", "textDocument/rename"),
+    ] {
+        client.server.dispatch(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": {
+                "textDocument": { "uri": uri.clone().raw() },
+                "position": { "line": 0, "character": 0 },
+                "newName": "y",
+            },
+        }))?;
+    }
+    Ok(())
+}
+
+/// Rename drops the modules it edits, and has to check them again.
+#[test]
+#[exec_new_thread]
+fn test_rename_rechecks_the_file() -> Result<(), Box<dyn std::error::Error>> {
+    let (path, uri) = scratch_file("rename_recheck.er", "x = 1\nprint! x\n")?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify_open(&path.to_string_lossy())?;
+    client
+        .request_rename(uri.clone().raw(), 0, 0, "y")?
+        .ok_or("no rename edit")?;
+    // answered from the checked module only
+    let definition = client.request_goto_definition(uri.raw(), 1, 7)?;
+    assert!(definition.is_some(), "the module was not checked again");
+    Ok(())
+}
+
 #[test]
 #[exec_new_thread]
 fn test_code_action_only() -> Result<(), Box<dyn std::error::Error>> {
@@ -1977,5 +2091,27 @@ fn test_document_link_in_comment() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("no links")?;
     let ranges = links.iter().map(|link| link.range).collect::<Vec<_>>();
     assert_eq!(ranges, vec![oneline_range(1, 6, 10)]);
+    Ok(())
+}
+
+/// Rename forgets the modules that import what it edits, and has to check them too.
+#[test]
+#[exec_new_thread]
+fn test_rename_rechecks_the_importers() -> Result<(), Box<dyn std::error::Error>> {
+    let (imported, imported_uri) = scratch_file("renamed_mod.er", ".x = 1\n")?;
+    let (importer, uri) = scratch_file(
+        "rename_importer.er",
+        "m = import \"renamed_mod\"\nprint! m.x\n",
+    )?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify_open(&imported.to_string_lossy())?;
+    client.notify_open(&importer.to_string_lossy())?;
+    client
+        .request_rename(imported_uri.raw(), 0, 1, "y")?
+        .ok_or("no rename edit")?;
+    let definition = client.request_goto_definition(uri.raw(), 1, 9)?;
+    assert!(definition.is_some(), "the importer was not checked again");
     Ok(())
 }

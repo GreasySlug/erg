@@ -5,3 +5,6 @@ a = import "a"
 
 .odd 0 = False
 .odd n = a.even(n - 1)
+
+.M = Int or Str
+.id_m(x: a.N): a.N = x

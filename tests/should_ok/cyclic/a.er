@@ -5,3 +5,7 @@ b = import "b"
 
 .even 0 = True
 .even n: Nat = b.odd(n - 1)
+
+# an alias of a type that has no name of its own
+.N = Int or Str
+.id_n(x: b.M): b.M = x

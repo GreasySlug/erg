@@ -431,7 +431,12 @@ impl Context {
                     self.recover_guard(ty, params)
                 }
                 Err((ty, es)) => {
-                    errs.extend(es);
+                    // As with the parameters: it is reported when the definition is
+                    // checked, if it is still an error then. `b.C` is none in a module that
+                    // imports `b` in a cycle, where `b` is yet to be checked.
+                    if mode.is_normal() {
+                        errs.extend(es);
+                    }
                     ty
                 }
             }

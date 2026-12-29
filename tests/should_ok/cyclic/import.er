@@ -4,3 +4,7 @@ b = import "b"
 assert a.f() == 1
 assert a.even 2
 assert b.odd 3
+id_(x: a.N): b.M = x
+assert str(a.id_n(1)) == "1"
+assert str(b.id_m("a")) == "a"
+assert str(id_(2)) == "2"

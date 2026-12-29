@@ -1,0 +1,9 @@
+l = [1, 2, 3]
+print! l[-3], l[-1]
+print! l[-4] # ERR
+print! l[-5] # ERR
+t = (1, 2)
+print! t[-3] # ERR
+m = ![1]
+m.push! 2
+print! m[-2]

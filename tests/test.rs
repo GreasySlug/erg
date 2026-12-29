@@ -498,6 +498,11 @@ fn exec_and_or_narrowing_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_negative_index_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/negative_index.er", 0, 3)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

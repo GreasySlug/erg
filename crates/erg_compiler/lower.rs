@@ -2497,7 +2497,16 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             &self.cfg.input,
             &self.module.context,
         ) {
-            Ok(vi) => vi,
+            Ok(vi) => {
+                // a negative index counts from the end, so only the length tells that
+                // there is nothing at it
+                if let Some(err) =
+                    self.index_out_of_range_error(&obj, &call.attr_name, &hir_args, true)
+                {
+                    errs.push(err);
+                }
+                vi
+            }
             Err((vi, es)) => {
                 if pushed {
                     self.module.context.higher_order_caller.pop();
@@ -2629,6 +2638,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         obj: &hir::Expr,
         attr_name: &Option<ast::Identifier>,
         args: &hir::Args,
+        from_end: bool,
     ) -> Option<LowerError> {
         if attr_name.as_ref()?.inspect() != "__getitem__" || args.pos_args.len() != 1 {
             return None;
@@ -2639,8 +2649,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             (_, ValueObj::Nat(n)) => i64::try_from(*n).ok()?,
             _ => return None,
         };
+        // the length in the type of a mutable list is not to be relied on to refuse a call
+        if from_end && &obj.ref_t().qual_name()[..] == "List!" {
+            return None;
+        }
         let len = known_len(obj.ref_t())?;
-        if 0 <= nth && (nth as usize) < len {
+        // `from_end`: the call was accepted, so `-len <= nth < 0` is an element
+        let first = if from_end {
+            -i64::try_from(len).ok()?
+        } else {
+            0
+        };
+        if first <= nth && nth < i64::try_from(len).ok()? {
             return None;
         }
         Some(LowerError::index_out_of_range(

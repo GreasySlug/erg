@@ -18,6 +18,36 @@
 use crate::opcode_table::{self, Op};
 use crate::python_util::PythonVersion;
 
+/// What an instruction does to the depth of the stack: how many values it
+/// leaves, less how many it takes. For most it depends on the argument `n`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StackEffect {
+    /// The same whatever the argument.
+    Fixed(i8),
+    /// `base + per * n`: as many values as the argument says (`BUILD_TUPLE`, `CALL`).
+    PerArg(i8, i8),
+    /// `base + per * (n & 1)`: the low bit of the argument is a flag (`LOAD_ATTR`).
+    LowBit(i8, i8),
+    /// `base + per * (n & 15).count_ones()`: a value for each flag (`MAKE_FUNCTION` up to 3.12).
+    Flags(i8, i8),
+    /// `dis.stack_effect` does not say, or says something of another form.
+    Unknown,
+}
+
+impl StackEffect {
+    /// The effect with the argument `arg`; `None` if it is not known.
+    pub const fn of(self, arg: usize) -> Option<i64> {
+        let (base, per, n) = match self {
+            Self::Fixed(base) => (base, 0, 0),
+            Self::PerArg(base, per) => (base, per, arg),
+            Self::LowBit(base, per) => (base, per, arg & 1),
+            Self::Flags(base, per) => (base, per, (arg & 15).count_ones() as usize),
+            Self::Unknown => return None,
+        };
+        Some(base as i64 + per as i64 * n as i64)
+    }
+}
+
 /// The instructions of one version of CPython. The tables themselves are in
 /// `opcode_table.rs`, which is generated.
 #[derive(Debug)]
@@ -30,11 +60,16 @@ pub struct OpcodeTable {
     ops: [Option<Op>; 256],
     caches: [u8; Op::COUNT],
     jumps: [bool; Op::COUNT],
+    stack: [StackEffect; Op::COUNT],
+    stack_taken: [StackEffect; Op::COUNT],
 }
 
+/// (instruction, number, inline cache entries, whether it jumps, what it does to
+/// the depth of the stack, the same when it jumps)
+pub type OpcodeEntry = (Op, u8, u8, bool, StackEffect, StackEffect);
+
 impl OpcodeTable {
-    /// `entries`: (instruction, number, inline cache entries, whether it jumps)
-    pub const fn new(minor: u8, magic_number: u32, entries: &[(Op, u8, u8, bool)]) -> Self {
+    pub const fn new(minor: u8, magic_number: u32, entries: &[OpcodeEntry]) -> Self {
         let mut table = Self {
             minor,
             magic_number,
@@ -42,14 +77,18 @@ impl OpcodeTable {
             ops: [None; 256],
             caches: [0; Op::COUNT],
             jumps: [false; Op::COUNT],
+            stack: [StackEffect::Unknown; Op::COUNT],
+            stack_taken: [StackEffect::Unknown; Op::COUNT],
         };
         let mut i = 0;
         while i < entries.len() {
-            let (op, code, cache, jump) = entries[i];
+            let (op, code, cache, jump, stack, stack_taken) = entries[i];
             table.codes[op as usize] = Some(code);
             table.ops[code as usize] = Some(op);
             table.caches[op as usize] = cache;
             table.jumps[op as usize] = jump;
+            table.stack[op as usize] = stack;
+            table.stack_taken[op as usize] = stack_taken;
             i += 1;
         }
         table
@@ -73,6 +112,17 @@ impl OpcodeTable {
     /// Whether the argument of `op` is a jump target.
     pub const fn jumps(&self, op: Op) -> bool {
         self.jumps[op as usize]
+    }
+
+    /// What `op` does to the depth of the stack where execution goes on to the
+    /// next instruction.
+    pub const fn stack_effect(&self, op: Op) -> StackEffect {
+        self.stack[op as usize]
+    }
+
+    /// What the jump `op` does to the depth of the stack where it jumps.
+    pub const fn stack_effect_taken(&self, op: Op) -> StackEffect {
+        self.stack_taken[op as usize]
     }
 }
 
@@ -402,6 +452,47 @@ mod tests {
             assert_eq!(features.load_assertion_error, has(Op::LOAD_ASSERTION_ERROR));
             assert_eq!(features.before_with, has(Op::BEFORE_WITH), "{version:?}");
             assert_eq!(features.before_with, !has(Op::LOAD_SPECIAL), "{version:?}");
+        }
+    }
+
+    /// What `Features` says an instruction does to the stack is what CPython says.
+    #[test]
+    fn features_agree_with_the_stack_effects() {
+        use StackEffect::{Fixed, LowBit};
+        for version in ALL {
+            let (table, features) = (version.table(), version.features());
+            let effect = |op| table.stack_effect(op);
+            // a method takes two slots, the bound method or NULL and the receiver
+            assert_eq!(
+                !features.load_method,
+                effect(Op::LOAD_ATTR) == LowBit(0, 1),
+                "{version:?}"
+            );
+            assert_eq!(
+                features.set_function_attribute,
+                effect(Op::MAKE_FUNCTION) == Fixed(0),
+                "{version:?}"
+            );
+            assert_eq!(
+                features.call_function_ex_flag,
+                effect(Op::CALL_FUNCTION_EX) == LowBit(-2, -1),
+                "{version:?}"
+            );
+            assert_eq!(
+                features.iter_index,
+                effect(Op::GET_ITER) == Fixed(1),
+                "{version:?}"
+            );
+            if features.loop_exit.has_end_for() {
+                // the value only, or the iterator with it
+                let pops_iterator = features.loop_exit == LoopExit::EndFor;
+                let end_for = if pops_iterator { -2 } else { -1 };
+                assert_eq!(effect(Op::END_FOR), Fixed(end_for), "{version:?}");
+            }
+            if features.loop_exit == LoopExit::EndForPopIter {
+                let pop_iter = if features.iter_index { -2 } else { -1 };
+                assert_eq!(effect(Op::POP_ITER), Fixed(pop_iter), "{version:?}");
+            }
         }
     }
 }

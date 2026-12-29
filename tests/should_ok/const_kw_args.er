@@ -1,9 +1,9 @@
 # Builtin compile-time functions must accept their declared keyword names.
 #
-# This file is only compiled, not executed: CPython's `abs`/`len`/... reject
-# keyword arguments, so the emitted call would fail at run time. The point here
-# is that the *compile-time* implementations bind them, which the singleton type
-# ascriptions below check (they only hold if the keyword reached the function).
+# The singleton type ascriptions below check that the *compile-time*
+# implementations bind them (they only hold if the keyword reached the function),
+# and the assertions at the end that the calls work at run time: CPython's
+# `abs`/`len`/... reject keyword arguments, so they are passed by position.
 AbsKw: {3} = abs(n := -3)
 NotKw: {False} = not(b := True)
 # NOTE: `str` is overloaded, and overload resolution does not match keyword
@@ -25,3 +25,9 @@ OctKw: {"0o10"} = oct(X := 8)
 PowKw: {9} = pow(base := 3, exp := 2)
 DivModKw: {(3, 1)} = divmod(a := 7, b := 2)
 SortedKw: {[1, 2, 3]} = sorted(iterable := [3, 1, 2])
+
+assert AbsKw == 3 and not NotKw and LenKw == 3 and RevKw == 3
+assert SuccKw == 2 and PredKw == 0 and IntKw == 7 and NatKw == 7
+assert RoundKw == 2 and OrdKw == 97 and ChrKw == "a" and HexKw == "0xff"
+assert BinKw == "0b101" and OctKw == "0o10" and PowKw == 9
+assert DivModKw == (3, 1) and SortedKw == [1, 2, 3]

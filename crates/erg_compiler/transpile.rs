@@ -734,7 +734,9 @@ impl PyScriptGenerator {
             "if__" | "for__" | "while__" | "with__" | "discard__" | "assert__" => {
                 self.load_builtin_controls_if_not();
             }
-            "int__" | "nat__" | "str__" | "float__" | "bool__" => self.load_convertors_if_not(),
+            "int__" | "nat__" | "str__" | "float__" | "bool__" | "succ__" | "pred__" => {
+                self.load_convertors_if_not()
+            }
             "add" | "sub" | "mul" | "truediv" | "floordiv" | "mod" | "pow" | "eq" | "ne" | "lt"
             | "le" | "gt" | "ge" | "and_" | "or_" | "xor" | "lshift" | "rshift" | "pos" | "neg"
             | "invert" | "is_" | "is_not" | "call" => self.import_name_if_not("operator", name),
@@ -1012,19 +1014,12 @@ impl PyScriptGenerator {
     fn write_lit(&mut self, lit: Literal, out: &mut String) {
         // `Fraction`'s *string* constructor parses decimals and scientific
         // notation exactly; passing the text unquoted would go through a float
-        // and give `Ratio(0.1)` its binary value rather than 1/10. Digit
-        // separators go first -- `Fraction` only learned to skip them in 3.11.
-        if lit.is(TokenKind::RatioLit) {
+        // and give `Ratio(0.1)` its binary value rather than 1/10.
+        if let Some(text) = lit.ratio_text() {
             self.load_ratio_if_not();
             out.push_str("Ratio(\"");
-            Self::write_escaped_str(&lit.token.content.replace('_', ""), out);
+            Self::write_escaped_str(&text, out);
             out.push_str("\")");
-            return;
-        }
-        // A folded rational (`0.1 + 0.2`) has no literal text to fall back on.
-        if let ValueObj::Ratio(n, d) = &lit.value {
-            self.load_ratio_if_not();
-            write!(out, "Ratio(\"{n}/{d}\")").unwrap();
             return;
         }
         if let ValueObj::Str(s) = &lit.value {

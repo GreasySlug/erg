@@ -316,6 +316,26 @@ f(1, 2, a := 4)
 ",
     ),
     (
+        "keyword_arguments_of_builtins",
+        "\
+print! abs(n := -3), len(s := [1, 2]), divmod(b := 2, a := 7), pow(exp := 2, base := 3)
+print! int(obj := \"11\", base := 2), int(\"11\", base := 2), list(iterable := [1, 2])
+print! sum(iterable := [1, 2], start := 3), max([1, 3], default := 0)
+print! \"a-b-c\".replace(\"-\", into := \"+\"), \"a-b-c\".replace(pat := \"-\", into := \"+\")
+print! \"a b c\".split(sep := \" \", maxsplit := 1), {\"a\": 1}.get(key := \"b\", default := 2)
+print! 1, 2, sep := \"-\"
+print! succ(1), pred(n := 1), pred(0)
+if! cond := True, then := do!:
+    print! \"then\"
+f(n: Int, s: Int) = n - s
+print! f(s := 1, n := 3)
+",
+    ),
+    (
+        "ratio_zero_with_exponent",
+        "print! 0e+2000000000, 0.0e+2000000000, -0.0, 1_0.5, 2.5e-3, 6.62607015e-34\n",
+    ),
+    (
         "runtime_names",
         "\
 print! list([1, 2, 3].iter().map(x -> x + 1).filter(x -> x > 2))

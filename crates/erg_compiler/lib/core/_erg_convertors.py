@@ -28,3 +28,12 @@ def float__(f):
 
 def str__(s):
     return Str(s)
+
+
+def succ__(n):
+    return Nat(n + 1)
+
+
+def pred__(n):
+    # saturates like the compile-time one
+    return Nat(max(n - 1, 0))

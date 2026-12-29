@@ -99,6 +99,23 @@ impl Literal {
         self.token.is(kind)
     }
 
+    /// What to build a `Ratio` from at run time (as `Fraction` reads it), if it is one.
+    ///
+    /// A literal is passed as it is written: its value is a `Float` if it does not fit
+    /// `ValueObj::Ratio`. Not so zero, as `Fraction("0e+2000000000")` would compute the
+    /// power of ten. The digit separators go: `Fraction` only learned them in 3.11.
+    pub fn ratio_text(&self) -> Option<Str> {
+        match &self.value {
+            ValueObj::Ratio(0, _) => Some(Str::ever("0")),
+            _ if self.is(TokenKind::RatioLit) => {
+                Some(Str::from(self.token.content.replace('_', "")))
+            }
+            // A folded rational (`0.1 + 0.2`) has no literal text to fall back on.
+            ValueObj::Ratio(n, d) => Some(Str::from(format!("{n}/{d}"))),
+            _ => None,
+        }
+    }
+
     #[inline]
     pub fn is_doc_comment(&self) -> bool {
         self.token.is(TokenKind::DocComment)

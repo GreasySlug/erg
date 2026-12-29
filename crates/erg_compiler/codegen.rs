@@ -1251,7 +1251,7 @@ impl PyCodeGenerator {
             "if__" | "for__" | "while__" | "with__" | "discard__" | "assert__" => {
                 self.load_control();
             }
-            "int__" | "nat__" | "str__" | "float__" | "bool__" => {
+            "int__" | "nat__" | "str__" | "float__" | "bool__" | "succ__" | "pred__" => {
                 self.load_convertors();
             }
             "add" | "sub" | "mul" | "truediv" | "floordiv" | "mod" | "pow" | "eq" | "ne" | "lt"
@@ -2548,15 +2548,11 @@ impl PyCodeGenerator {
     /// emitted as plain constants. In `no_std` mode `Ratio` falls back to a float const.
     fn emit_literal(&mut self, lit: Literal) {
         if !self.cfg.no_std {
-            if lit.is(TokenKind::RatioLit) {
-                return self.emit_ratio(lit.token.content);
-            }
-            // A folded rational (`A = 0.1 + 0.2`) has no literal text to fall back
-            // on, and `Fraction` is not a marshal constant, so build it from `n/d`.
-            // Without this it would be serialized as the nearest `f64`, and the
+            // `Fraction` is not a marshal constant: without this a folded rational
+            // (`A = 0.1 + 0.2`) would be serialized as the nearest `f64`, and the
             // program would print 0.3 where `0.1 + 0.2` prints 3/10.
-            if let ValueObj::Ratio(n, d) = lit.value {
-                return self.emit_ratio(Str::from(format!("{n}/{d}")));
+            if let Some(text) = lit.ratio_text() {
+                return self.emit_ratio(text);
             }
         }
         self.emit_load_const(lit.value);
@@ -2567,13 +2563,10 @@ impl PyCodeGenerator {
     /// (`Fraction("0.1") == 1/10`), so the literal text is passed through as
     /// written. `Fraction(0.1)` would take the float route and give it its binary
     /// value instead.
-    ///
-    /// Digit separators are dropped first; they are no part of the value.
     fn emit_ratio(&mut self, content: Str) {
         self.emit_push_null();
         self.emit_load_name_instr(Identifier::static_public("Ratio"));
         self.fixup_push_null_order();
-        let content = Str::from(content.replace('_', ""));
         let arg = Expr::Literal(Literal::new(ValueObj::Str(content), Token::DUMMY));
         let args = Args::single(PosArg::new(arg));
         self.emit_args_311(args);

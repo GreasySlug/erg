@@ -3,9 +3,10 @@ use erg_common::log;
 use erg_common::traits::Stream;
 
 use crate::hir::{
-    Accessor, Args, Block, Call, Def, Dict, Expr, GuardClause, HIR, List, Params, ReDef, Set,
-    Signature, Tuple,
+    Accessor, Args, Block, Call, Def, Dict, Expr, GuardClause, HIR, List, Params, PosArg, ReDef,
+    Set, Signature, Tuple,
 };
+use crate::ty::{ParamTy, SubrType};
 use crate::varinfo::VarInfo;
 
 /// Desugares HIR to make it more like Python semantics.
@@ -87,6 +88,58 @@ impl HIRDesugarer {
             }
             _ => {}
         };
+    }
+}
+
+/// Passes the keyword arguments of a builtin by position where they can be.
+///
+/// The names of the parameters are Erg's. Python's function calls them something else or,
+/// mostly, takes them by position only: `abs(n := -3)` cannot be `abs(n=-3)`. The arguments
+/// are put (and evaluated) in the order of the parameters, up to one that is not given.
+fn pass_builtin_args_by_position(call: &mut Call) {
+    let args = &call.args;
+    if args.kw_args.is_empty() || args.var_args.is_some() || args.kw_var.is_some() {
+        return;
+    }
+    let callee = match (&call.attr_name, call.obj.as_ref()) {
+        (Some(attr), _) => attr,
+        (None, Expr::Accessor(Accessor::Ident(ident))) => ident,
+        (None, Expr::Accessor(Accessor::Attr(attr))) => &attr.ident,
+        _ => return,
+    };
+    if !callee.vi.kind.is_builtin() {
+        return;
+    }
+    let Ok(subr) = <&SubrType>::try_from(&callee.vi.t) else {
+        return;
+    };
+    // what comes after `*args` can only be passed by name
+    if subr.var_params.is_some() {
+        return;
+    }
+    // Python takes these by name only (`key`, `default`)
+    let defaults = match &callee.inspect()[..] {
+        "max" | "min" | "sort" | "sort!" => &[],
+        _ => &subr.default_params[..],
+    };
+    let is_self = |param: &&ParamTy| param.name().is_some_and(|name| &name[..] == "self");
+    let params = subr
+        .non_default_params
+        .iter()
+        .skip_while(is_self)
+        .chain(defaults)
+        .map(|param| param.name().cloned())
+        .collect::<Vec<_>>();
+    for name in params.into_iter().skip(call.args.pos_args.len()) {
+        let kw_args = &mut call.args.kw_args;
+        let Some(i) = kw_args
+            .iter()
+            .position(|arg| Some(&arg.keyword.content) == name.as_ref())
+        else {
+            return;
+        };
+        let arg = kw_args.remove(i);
+        call.args.pos_args.push(PosArg::new(arg.expr));
     }
 }
 
@@ -194,6 +247,7 @@ impl BlockParamRenamer {
     }
 
     fn call(&mut self, call: &mut Call) {
+        pass_builtin_args_by_position(call);
         self.expr(&mut call.obj);
         let is_control = call.attr_name.is_none()
             && matches!(

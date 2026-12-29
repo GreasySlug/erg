@@ -1,5 +1,34 @@
-inspect = pyimport "inspect"
-
-.print_tb!: (tb: inspect.Traceback, limit := Nat or NoneType, file := File! or NoneType) => NoneType
+.FrameSummary: ClassType
+.FrameSummary.
+    filename: Str
+    lineno: Nat or NoneType
+    name: Str
+    line: Str or NoneType
+.StackSummary: ClassType
+.StackSummary <: Iterable(.FrameSummary)
+.StackSummary.
+    format: (self: .StackSummary) -> [Str; _]
 
 .TracebackException: ClassType
+.TracebackException.
+    stack: .StackSummary
+    from_exception: (exc: BaseException, limit := Int or NoneType) -> .TracebackException
+    format: (self: .TracebackException, chain := Bool) -> Iterator(Str)
+    format_exception_only: (self: .TracebackException) -> Iterator(Str)
+
+# `tb` is the `__traceback__` of an exception
+.print_tb!: (tb: Obj, limit := Int or NoneType, file := Obj) => NoneType
+.print_exception!: (
+    exc: BaseException, limit := Int or NoneType, file := Obj, chain := Bool
+) => NoneType
+.print_exc!: (limit := Int or NoneType, file := Obj, chain := Bool) => NoneType
+.print_stack!: (f := Obj, limit := Int or NoneType, file := Obj) => NoneType
+.extract_tb: (tb: Obj, limit := Int or NoneType) -> .StackSummary
+.extract_stack!: (f := Obj, limit := Int or NoneType) => .StackSummary
+.format_list: (extracted_list: Iterable(.FrameSummary)) -> [Str; _]
+.format_exception_only: (exc: BaseException or NoneType) -> [Str; _]
+.format_exception: (exc: BaseException, limit := Int or NoneType, chain := Bool) -> [Str; _]
+.format_exc!: (limit := Int or NoneType, chain := Bool) => Str
+.format_tb: (tb: Obj, limit := Int or NoneType) -> [Str; _]
+.format_stack!: (f := Obj, limit := Int or NoneType) => [Str; _]
+.clear_frames!: (tb: Obj) => NoneType

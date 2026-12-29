@@ -4761,6 +4761,13 @@ impl Context {
     }
 
     pub(crate) fn get_namespace_path(&self, namespace: &Str) -> Option<PathBuf> {
+        if let Some(path) = self
+            .shared
+            .as_ref()
+            .and_then(|shared| shared.names.get_path(namespace))
+        {
+            return Some(path.to_path_buf());
+        }
         // get the true name
         let namespace = if let Some((_, vi)) = self.get_var_info(namespace) {
             if let Some(path) = vi.t.module_path() {
@@ -4798,12 +4805,21 @@ impl Context {
         self.get_mod_with_path(self.get_namespace_path(namespace)?.as_path())
     }
 
+    /// `deep.C` is in `deep`, but `deeper` and `deep/er` are not
+    fn is_in_namespace(&self, namespace: &str) -> bool {
+        namespace.is_empty()
+            || self
+                .name
+                .strip_prefix(namespace)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ':']))
+    }
+
     pub(crate) fn get_mono_type(&self, name: &Str) -> Option<&TypeContext> {
         if let Some(ctx) = self.rec_local_get_mono_type(name) {
             return Some(ctx);
         }
         let typ = Type::Mono(Str::rc(name));
-        if self.name.starts_with(&typ.namespace()[..])
+        if self.is_in_namespace(&typ.namespace())
             && let Some(ctx) = self.rec_local_get_mono_type(&typ.local_name())
         {
             return Some(ctx);
@@ -4846,7 +4862,7 @@ impl Context {
             return Some(ctx);
         }
         let typ = Type::Mono(Str::rc(name));
-        if self.name.starts_with(&typ.namespace()[..])
+        if self.is_in_namespace(&typ.namespace())
             && let Some(ctx) = self.rec_local_get_poly_type(&typ.local_name())
         {
             return Some(ctx);
@@ -4903,7 +4919,7 @@ impl Context {
             return Some(ctx);
         }
         let typ = Type::Mono(Str::rc(name));
-        if self.name.starts_with(&typ.namespace()[..])
+        if self.is_in_namespace(&typ.namespace())
             && let Some(ctx) = self.rec_local_get_type(&typ.local_name())
         {
             return Some(ctx);

@@ -2029,3 +2029,75 @@ print! \"rev is loaded\"
     assert_eq!(bytecode.as_deref(), Ok("rev is loaded\nabcr\n"));
     assert_eq!(transpiled, bytecode);
 }
+
+/// A module has one name, and one of its own, whatever the modules that import it call it.
+#[test]
+fn modules_in_directories() {
+    let deep = "\
+.C = Class { .n = Int }
+.C.
+    g self = self.n
+.B|T: Type| = Class { .v = T }
+.B(T).
+    get(self): T = self.v
+.D = Patch Int
+.D.
+    dbl(self: Int): Int = self * 2
+";
+    let mid = "\
+deep = import \"deep\"
+.C = deep.C
+.D = deep.D
+.mk() = deep.C.new { .n = 3 }
+.box() = deep.B.new { .v = 4 }
+.f(c: deep.C): Int = c.g()
+.six() = 3.dbl()
+";
+    // another module that is `import \"deep\"` where it is imported
+    let other = "\
+.C = Class { .s = Str }
+.C.
+    get_s self = self.s
+";
+    let main = "\
+pk = import \"pk\"
+mid = import \"sub/mid\"
+sub_deep = import \"sub/deep\"
+deep = import \"deep\"
+print! pk.c().g(), mid.box().get(), mid.C.new({ .n = 5 }).g()
+print! mid.f(pk.c()), mid.f(sub_deep.C.new { .n = 7 })
+print! mid.D.dbl(4), mid.six()
+print! deep.C.new({ .s = \"s\" }).get_s(), pk.other()
+";
+    let files = [
+        ("main.er", main),
+        ("deep.er", other),
+        ("sub/deep.er", deep),
+        ("sub/mid.er", mid),
+        (
+            "pk/__init__.er",
+            "m = import \"../sub/mid\"\nd = import \"../deep\"\n.c() = m.mk()\n.other() = d.C.new({ .s = \"o\" }).get_s()\n",
+        ),
+    ];
+    let expected = "3 4 5\n3 7\n8 6\ns o\n";
+    let (bytecode, transpiled) = package_outputs("module_names", &files);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+    // the two classes are not taken for each other
+    let wrong = "\
+mid = import \"sub/mid\"
+deep = import \"deep\"
+print! mid.f(deep.C.new { .s = \"s\" })
+";
+    let (bytecode, _) = package_outputs(
+        "module_names_err",
+        &[
+            ("main.er", wrong),
+            ("deep.er", other),
+            ("sub/deep.er", deep),
+            ("sub/mid.er", mid),
+        ],
+    );
+    let err = bytecode.unwrap_err();
+    assert!(err.contains("sub/deep.C"), "{err}");
+}

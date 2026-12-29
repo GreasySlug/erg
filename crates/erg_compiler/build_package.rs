@@ -898,6 +898,7 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
         let import_cfg = cfg.inherit(import_path.clone());
         let import_path = NormalizedPathBuf::from(import_path.clone());
         self.shared.graph.add_node_if_none(&import_path);
+        let mod_name = self.name_module(&import_path, __name__);
         // If we import `foo/bar`, we also need to import `foo`
         let first = __name__.split('/').next().unwrap_or_default();
         let root_path = if !first.is_empty() && first != "." && first != &__name__[..] {
@@ -922,7 +923,8 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
                 // pass
             } else if let Some(mut ast) = self.parse(&root_import_path) {
                 let _ = self.resolve(&mut ast, &root_import_cfg);
-                let entry = ASTEntry::new(__name__.clone(), ast);
+                let name = self.name_module(&root_import_path, &Str::rc(first));
+                let entry = ASTEntry::new(name, ast);
                 let prev = self.asts.insert(root_import_path, entry);
                 debug_assert!(prev.is_none());
             }
@@ -943,7 +945,7 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
         }
         let mut ast = self
             .parse(&import_path)
-            .unwrap_or_else(|| AST::new(__name__.clone(), Module::new(vec![])));
+            .unwrap_or_else(|| AST::new(mod_name.clone(), Module::new(vec![])));
         if let Err(mut errs) = self.resolve(&mut ast, &import_cfg) {
             self.inlines.insert(import_path.clone(), from_path.clone());
             *expr = Expr::InlineModule(InlineModule::new(
@@ -959,10 +961,21 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
                 return Err(errs);
             }
         }
-        let entry = ASTEntry::new(__name__.clone(), ast);
+        let entry = ASTEntry::new(mod_name, ast);
         let prev = self.asts.insert(import_path, entry);
         debug_assert!(prev.is_none());
         Ok(())
+    }
+
+    /// The name of the module, for its types too. Declarations of Python modules are named
+    /// as Python names them.
+    fn name_module(&self, path: &NormalizedPathBuf, imported_as: &Str) -> Str {
+        let file = path.to_string_lossy();
+        if !file.ends_with(".er") || file.ends_with(".d.er") {
+            return imported_as.clone();
+        }
+        let main_dir = self.cfg.input.dir();
+        self.shared.names.register(path, &main_dir, imported_as)
     }
 
     /// Parse the file and build the AST. It may return `Some()` even if there are errors.

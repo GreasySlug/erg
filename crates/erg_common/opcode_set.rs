@@ -5,8 +5,9 @@
 //! everywhere. What a version is made of:
 //!
 //! - [`OpcodeTable`]: the number of each instruction, its inline cache entries and
-//!   whether it jumps. Generated (`opcodes/generate.py` writes `opcode_table.rs`);
-//!   the methods of [`OpcodeSetVersion`] only look it up.
+//!   whether it jumps. Generated (`opcodes/generate.py` writes `opcode_table.rs`).
+//!   The code generator names an instruction by its [`Op`], and the number is
+//!   looked up where it is written.
 //! - [`Features`]: what the version changed in the meaning of the instructions.
 //!   Written by hand, and the code generator asks for these by name and never for
 //!   a version.
@@ -260,74 +261,67 @@ impl OpcodeSetVersion {
         }
     }
 
-    /// The number of `op`, or 0 if this version does not have it: [`Features`]
-    /// says which instructions there are, and the code generator must not emit
-    /// one that is not there.
-    fn code(&self, op: Op) -> u8 {
-        self.table().code(op).unwrap_or(0)
+    /// The number of `op`; `None` if this version does not have it.
+    pub const fn code(&self, op: Op) -> Option<u8> {
+        self.table().code(op)
     }
 
-    /// The number of `op`, or of `other` if this version does not have `op`.
-    fn code_or(&self, op: Op, other: Op) -> u8 {
-        match self.table().code(op) {
-            Some(code) => code,
-            None => self.code(other),
+    /// Whether this version has `op`.
+    pub const fn has(&self, op: Op) -> bool {
+        self.table().code(op).is_some()
+    }
+
+    /// How many 2-byte `CACHE` entries follow `op`; 0 if this version does not have it.
+    pub const fn cache_entries(&self, op: Op) -> usize {
+        self.table().cache_entries(op)
+    }
+
+    // An instruction that goes by another name in some versions. The others
+    // are written by their own name (`Op::CALL`), and which of them a version
+    // has is for `Features` to say.
+
+    /// LOAD_CLOSURE; a pseudo-instruction from 3.13 on, which the assembler writes as LOAD_FAST.
+    pub const fn load_closure(&self) -> Op {
+        if self.has(Op::LOAD_CLOSURE) {
+            Op::LOAD_CLOSURE
+        } else {
+            Op::LOAD_FAST
         }
     }
 
-    /// PRECALL, where it goes before CALL.
-    pub fn precall(&self) -> Option<u8> {
-        self.table().code(Op::PRECALL)
-    }
-
-    /// LOAD_CLOSURE; a pseudo-instruction from 3.13 on, which the assembler writes as LOAD_FAST.
-    pub fn load_closure(&self) -> u8 {
-        self.code_or(Op::LOAD_CLOSURE, Op::LOAD_FAST)
-    }
-
-    /// The conditional jumps had forward and backward forms in 3.11 only.
-    pub fn pop_jump_forward_if_false(&self) -> u8 {
-        self.code_or(Op::POP_JUMP_FORWARD_IF_FALSE, Op::POP_JUMP_IF_FALSE)
-    }
-
-    pub fn pop_jump_forward_if_true(&self) -> u8 {
-        self.code_or(Op::POP_JUMP_FORWARD_IF_TRUE, Op::POP_JUMP_IF_TRUE)
-    }
-
-    pub fn pop_jump_backward_if_false(&self) -> u8 {
-        self.code_or(Op::POP_JUMP_BACKWARD_IF_FALSE, Op::POP_JUMP_IF_FALSE)
-    }
-
-    pub fn pop_jump_backward_if_true(&self) -> u8 {
-        self.code_or(Op::POP_JUMP_BACKWARD_IF_TRUE, Op::POP_JUMP_IF_TRUE)
-    }
-
-    /// POP_JUMP_IF_FALSE; POP_JUMP_FORWARD_IF_FALSE in 3.11.
-    pub fn pop_jump_if_false(&self) -> u8 {
-        self.pop_jump_forward_if_false()
+    /// POP_JUMP_IF_FALSE; POP_JUMP_FORWARD_IF_FALSE in 3.11, where the
+    /// conditional jumps had a forward and a backward form.
+    pub const fn pop_jump_if_false(&self) -> Op {
+        if self.has(Op::POP_JUMP_FORWARD_IF_FALSE) {
+            Op::POP_JUMP_FORWARD_IF_FALSE
+        } else {
+            Op::POP_JUMP_IF_FALSE
+        }
     }
 
     /// POP_JUMP_IF_TRUE; POP_JUMP_FORWARD_IF_TRUE in 3.11.
-    pub fn pop_jump_if_true(&self) -> u8 {
-        self.pop_jump_forward_if_true()
+    pub const fn pop_jump_if_true(&self) -> Op {
+        if self.has(Op::POP_JUMP_FORWARD_IF_TRUE) {
+            Op::POP_JUMP_FORWARD_IF_TRUE
+        } else {
+            Op::POP_JUMP_IF_TRUE
+        }
     }
 
-    /// Whether `byte` is one of this version's jump opcodes.
-    ///
-    /// A sanity check for the places that patch a jump argument after the fact:
-    /// `CommonOpcode::is_jump_op` reads the numbering used up to 3.12, which 3.13
-    /// renumbered out from under it.
+    /// Whether `byte` is one of the jumps the code generator patches the
+    /// argument of after the fact, or widens with EXTENDED_ARG as it writes it.
     pub fn is_jump_op(&self, byte: u8) -> bool {
-        [
-            self.jump_forward(),
-            self.jump_backward(),
-            self.pop_jump_if_false(),
-            self.pop_jump_if_true(),
-            self.pop_jump_forward_if_false(),
-            self.jump_if_true_or_pop(),
-            self.jump_if_false_or_pop(),
-        ]
-        .contains(&byte)
+        self.table().op(byte).is_some_and(|op| {
+            op == self.pop_jump_if_false()
+                || op == self.pop_jump_if_true()
+                || matches!(
+                    op,
+                    Op::JUMP_FORWARD
+                        | Op::JUMP_BACKWARD
+                        | Op::JUMP_IF_TRUE_OR_POP
+                        | Op::JUMP_IF_FALSE_OR_POP
+                )
+        })
     }
 
     /// Encode COMPARE_OP argument for the target Python version.
@@ -355,145 +349,6 @@ impl OpcodeSetVersion {
     pub fn encode_import_name_arg(&self, namei: usize) -> usize {
         namei << self.features().import_name_shift
     }
-
-    /// Translate a `CommonOpcode` value to this version's opcode byte.
-    ///
-    /// `CommonOpcode` has the numbers of 3.11, which 3.12 kept. An instruction
-    /// that is gone becomes a NOP; the code generator is not to emit it
-    /// ([`Features`]).
-    pub fn translate_common(&self, common: u8) -> u8 {
-        if matches!(self, Self::V311 | Self::V312) {
-            return common;
-        }
-        let Some(op) = opcode_table::V311.op(common) else {
-            // not an instruction of CPython: one of `CommonOpcode`'s own
-            return common;
-        };
-        match op {
-            // merged into LOAD_ATTR
-            Op::LOAD_METHOD => self.code(Op::LOAD_ATTR),
-            op => self.code_or(op, Op::NOP),
-        }
-    }
-}
-
-/// An instruction that needs nothing but its number: 0 where the version does
-/// not have it (see `OpcodeSetVersion::code`).
-macro_rules! opcodes {
-    ($($(#[$doc: meta])* $method: ident => $op: ident,)*) => {
-        impl OpcodeSetVersion {
-            $(
-                $(#[$doc])*
-                pub fn $method(&self) -> u8 {
-                    self.code(Op::$op)
-                }
-            )*
-        }
-    };
-}
-
-opcodes! {
-    call => CALL,
-    /// `COPY 1` is what DUP_TOP was.
-    copy => COPY,
-    /// `SWAP 2` is what ROT_TWO was.
-    swap => SWAP,
-    load_deref => LOAD_DEREF,
-    store_deref => STORE_DEREF,
-    resume => RESUME,
-    copy_free_vars => COPY_FREE_VARS,
-    make_cell => MAKE_CELL,
-    jump_forward => JUMP_FORWARD,
-    jump_backward => JUMP_BACKWARD,
-    push_null => PUSH_NULL,
-    /// Up to 3.12; then CALL_KW.
-    kw_names => KW_NAMES,
-    /// 3.13+. Replaces the KW_NAMES + CALL pattern.
-    call_kw => CALL_KW,
-    /// Up to 3.13; then LOAD_SPECIAL.
-    before_with => BEFORE_WITH,
-    /// 3.14+, which replaced `BEFORE_WITH`: it looks a dunder up on the type and
-    /// pushes it with its receiver, the way `LOAD_ATTR` does for a method.
-    /// Oparg 0 is `__enter__`, 1 is `__exit__`.
-    load_special => LOAD_SPECIAL,
-    dict_merge => DICT_MERGE,
-    /// Up to 3.13; then BINARY_OP with NB_SUBSCR=26.
-    binary_subscr => BINARY_SUBSCR,
-    /// 3.11; then CALL_INTRINSIC_1(PrintExpr=1).
-    print_expr => PRINT_EXPR,
-    compare_op => COMPARE_OP,
-    /// 3.11; then COPY(1) + POP_JUMP_IF_TRUE + POP_TOP.
-    jump_if_true_or_pop => JUMP_IF_TRUE_OR_POP,
-    /// 3.11; then COPY(1) + POP_JUMP_IF_FALSE + POP_TOP.
-    jump_if_false_or_pop => JUMP_IF_FALSE_OR_POP,
-    binary_op => BINARY_OP,
-    is_op => IS_OP,
-    /// Up to 3.13; then LOAD_COMMON_CONSTANT.
-    load_assertion_error => LOAD_ASSERTION_ERROR,
-    reraise => RERAISE,
-    with_except_start => WITH_EXCEPT_START,
-    pop_except => POP_EXCEPT,
-    push_exc_info => PUSH_EXC_INFO,
-    list_extend => LIST_EXTEND,
-    /// 3.11; then CALL_INTRINSIC_1(ListToTuple=6).
-    list_to_tuple => LIST_TO_TUPLE,
-    /// 3.12+. Replaces PRINT_EXPR, IMPORT_STAR, LIST_TO_TUPLE, etc.
-    call_intrinsic_1 => CALL_INTRINSIC_1,
-    /// 3.12+.
-    call_intrinsic_2 => CALL_INTRINSIC_2,
-    /// 3.12 and 3.13. Combines LOAD_CONST + RETURN_VALUE.
-    return_const => RETURN_CONST,
-    /// 3.12+. Used after FOR_ITER loops.
-    end_for => END_FOR,
-    /// 3.13+. Converts TOS to bool before conditional jumps.
-    to_bool => TO_BOOL,
-    /// 3.14+. Pops the iterator after END_FOR.
-    pop_iter => POP_ITER,
-    /// 3.13+. Replaces MAKE_FUNCTION flags.
-    /// Arg: 1=defaults, 2=kwdefaults, 4=annotations, 8=closure.
-    set_function_attribute => SET_FUNCTION_ATTRIBUTE,
-    /// 3.14+. Replaces LOAD_ASSERTION_ERROR.
-    /// Arg: 0=AssertionError, 1=NotImplementedError.
-    load_common_constant => LOAD_COMMON_CONSTANT,
-    /// 3.12+.
-    pop_jump_if_not_none => POP_JUMP_IF_NOT_NONE,
-    /// 3.12+.
-    pop_jump_if_none => POP_JUMP_IF_NONE,
-}
-
-/// The number of 2-byte CACHE entries after an instruction: 0 where the version
-/// does not have it.
-macro_rules! cache_entries {
-    ($($method: ident => $op: ident,)*) => {
-        impl OpcodeSetVersion {
-            $(
-                pub fn $method(&self) -> usize {
-                    self.table().cache_entries(Op::$op)
-                }
-            )*
-        }
-    };
-}
-
-cache_entries! {
-    cache_entries_load_global => LOAD_GLOBAL,
-    cache_entries_load_attr => LOAD_ATTR,
-    cache_entries_compare_op => COMPARE_OP,
-    cache_entries_call => CALL,
-    cache_entries_binary_subscr => BINARY_SUBSCR,
-    cache_entries_store_attr => STORE_ATTR,
-    cache_entries_binary_op => BINARY_OP,
-    cache_entries_for_iter => FOR_ITER,
-    cache_entries_precall => PRECALL,
-    cache_entries_call_kw => CALL_KW,
-    cache_entries_pop_jump_if_false => POP_JUMP_IF_FALSE,
-    cache_entries_pop_jump_if_true => POP_JUMP_IF_TRUE,
-    cache_entries_jump_backward => JUMP_BACKWARD,
-    cache_entries_contains_op => CONTAINS_OP,
-    cache_entries_to_bool => TO_BOOL,
-    cache_entries_get_iter => GET_ITER,
-    cache_entries_resume => RESUME,
-    cache_entries_call_function_ex => CALL_FUNCTION_EX,
 }
 
 #[cfg(test)]

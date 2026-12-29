@@ -10,7 +10,7 @@ use erg_common::config::ErgConfig;
 use erg_common::impl_display_from_debug;
 #[allow(unused_imports)]
 use erg_common::log;
-use erg_common::opcode::{BinOpCode, CommonOpcode};
+use erg_common::opcode::BinOpCode;
 use erg_common::opcode_table::{self, Op};
 use erg_common::python_util::{PythonVersion, env_magic_number, exec_pyc_code};
 use erg_common::serialize::*;
@@ -597,7 +597,7 @@ impl CodeObj {
                 ldelta = lnotab_iter.next().unwrap_or(&0);
             }
             if let (Some(op), Some(arg)) = (code_iter.next(), code_iter.next()) {
-                let pushed = if CommonOpcode::try_from(*op) == Ok(CommonOpcode::EXTENDED_ARG) {
+                let pushed = if opcode_table::V311.op(*op) == Some(Op::EXTENDED_ARG) {
                     extended_arg.push(*arg);
                     true
                 } else {
@@ -635,9 +635,7 @@ impl CodeObj {
         let op311 = opcode_table::V311.op(*op).unwrap();
         let s_op = op311.to_string();
         write!(instrs, "{idx:>15} {s_op:<26}").unwrap();
-        if let Ok(op) = CommonOpcode::try_from(*op) {
-            self.dump_additional_info(op, arg, idx, instrs);
-        }
+        self.dump_additional_info(op311, arg, idx, instrs);
         match op311 {
             Op::STORE_DEREF | Op::LOAD_DEREF => {
                 write!(instrs, "{arg} ({})", self.varnames[arg]).unwrap();
@@ -676,9 +674,9 @@ impl CodeObj {
         instrs.push('\n');
     }
 
-    fn dump_additional_info(&self, op: CommonOpcode, arg: usize, idx: usize, instrs: &mut String) {
+    fn dump_additional_info(&self, op: Op, arg: usize, idx: usize, instrs: &mut String) {
         match op {
-            CommonOpcode::COMPARE_OP => {
+            Op::COMPARE_OP => {
                 let op = match arg {
                     0 => "<",
                     1 => "<=",
@@ -690,27 +688,27 @@ impl CodeObj {
                 };
                 write!(instrs, "{arg} ({op})").unwrap();
             }
-            CommonOpcode::STORE_NAME
-            | CommonOpcode::LOAD_NAME
-            | CommonOpcode::STORE_GLOBAL
-            | CommonOpcode::LOAD_GLOBAL
-            | CommonOpcode::STORE_ATTR
-            | CommonOpcode::LOAD_ATTR
-            | CommonOpcode::LOAD_METHOD
-            | CommonOpcode::IMPORT_NAME
-            | CommonOpcode::IMPORT_FROM => {
+            Op::STORE_NAME
+            | Op::LOAD_NAME
+            | Op::STORE_GLOBAL
+            | Op::LOAD_GLOBAL
+            | Op::STORE_ATTR
+            | Op::LOAD_ATTR
+            | Op::LOAD_METHOD
+            | Op::IMPORT_NAME
+            | Op::IMPORT_FROM => {
                 write!(instrs, "{arg} ({})", self.names[arg]).unwrap();
             }
-            CommonOpcode::STORE_FAST | CommonOpcode::LOAD_FAST => {
+            Op::STORE_FAST | Op::LOAD_FAST => {
                 write!(instrs, "{arg} ({})", self.varnames[arg]).unwrap();
             }
-            CommonOpcode::LOAD_CONST => {
+            Op::LOAD_CONST => {
                 write!(instrs, "{arg} ({})", self.consts[arg]).unwrap();
             }
-            CommonOpcode::FOR_ITER => {
+            Op::FOR_ITER => {
                 write!(instrs, "{arg} (to {})", idx + arg * 2 + 2).unwrap();
             }
-            CommonOpcode::MAKE_FUNCTION => {
+            Op::MAKE_FUNCTION => {
                 let flag = match arg {
                     8 => "(closure)",
                     4 => "(annotations)",
@@ -720,7 +718,21 @@ impl CodeObj {
                 };
                 write!(instrs, "{arg} {flag}").unwrap();
             }
-            other if other.take_arg() => {
+            Op::DELETE_NAME
+            | Op::UNPACK_EX
+            | Op::BUILD_TUPLE
+            | Op::BUILD_LIST
+            | Op::BUILD_SET
+            | Op::BUILD_MAP
+            | Op::JUMP_IF_FALSE_OR_POP
+            | Op::JUMP_IF_TRUE_OR_POP
+            | Op::CONTAINS_OP
+            | Op::DELETE_FAST
+            | Op::RAISE_VARARGS
+            | Op::CALL_FUNCTION_EX
+            | Op::EXTENDED_ARG
+            | Op::BUILD_CONST_KEY_MAP
+            | Op::BUILD_STRING => {
                 write!(instrs, "{arg}").unwrap();
             }
             _ => {}

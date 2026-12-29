@@ -6,14 +6,40 @@ Enum types can be used as-is with type specifications, but further methods can b
 A partially typed system with an enumerated type is called an enumerated partially typed.
 
 ```python
-Bool = {True, False}
+Answer = {True, False}
 Status = {"ok", "error"}
+
+status: Status = "ok"
 ```
 
-Since `1..7` can be rewritten as `{1, 2, 3, 4, 5, 6, 7}`, so when element is finite, the Enum types essentially equivalent the Range types.
+```python,compile_fail
+Status = {"ok", "error"}
+
+status: Status = "unknown" # TypeError
+```
+
+Since `1..7` can be rewritten as `{1, 2, 3, 4, 5, 6, 7}`, when the elements are finite, the Enum types are essentially equivalent to the Range types.
 
 ```python
-Binary! = Class {0, 1}!.
+Binary = Class {0, 1}
+Binary.
+    value self = self::base
+    invert self =
+        if self::base == 0:
+            do: Binary.new 1
+            do: Binary.new 0
+
+b = Binary.new 0
+assert b.invert().value() == 1
+```
+
+The mutable version of an Enum type is written with `!`.
+
+> __Note__: Mutable Enum types are not implemented yet.
+
+```python,checker_ignore
+Binary! = Class {0, 1}!
+Binary!.
     invert! ref! self =
         if! self == 0:
             do!:
@@ -54,34 +80,47 @@ impl ExtraStatus {
 ```
 
 ```python
-# Status > ExtraStatus, and elements of Status can use methods of ExtraStatus.
-Status = Trait {"Ok", "Error"}
-    # ...
-ExtraStatus = Trait {"Ok", "Error", "Unknown"}
-    # ...
+# Status is a subtype of ExtraStatus, and elements of Status can use methods for ExtraStatus.
+Status = {"Ok", "Error"}
+ExtraStatus = {"Ok", "Error", "Unknown"}
+
+StatusPatch = Patch ExtraStatus
+StatusPatch.
+    is_ok self = self == "Ok"
+
+s: Status = "Ok"
+e: ExtraStatus = s
+assert s.is_ok()
+assert e.is_ok()
 ```
 
-Methods can also be added by patching.
+As in this example, methods can be added by patching.
 
 Use the `or` operator to explicitly indicate inclusion or to add a choice to an existing Enum type.
 
 ```python
+Status = {"Ok", "Error"}
 ExtraStatus = Status or {"Unknown"}
+
+s: ExtraStatus = "Unknown"
 ```
 
 An enumerated type in which all classes to which an element belongs are identical is called a homogenous enumerated type.
 
-By default, a class whose requirement type is an homogeneous enumerated type can be treated as a subclass of the class to which the element belongs.
-
-If you do not wish to do so, you can make it a wrapper class.
+The elements themselves can always be used as objects of the class to which they belong. If you want to hide its methods, you can make it a wrapper class.
 
 ```python
-Abc = Class {"A", "B", "C"}
-Abc.new("A").is_uppercase()
+Abc = {"A", "B", "C"}
+a: Abc = "A"
+assert a.isupper()
+```
 
-OpaqueAbc = Class {inner = {"A", "B", "C"}}.
-    new inner: {"A", "B", "C"} = Self.new {inner;}
-OpaqueAbc.new("A").is_uppercase() # TypeError
+```python,compile_fail
+OpaqueAbc = Class {inner = {"A", "B", "C"}}
+OpaqueAbc.
+    new inner: {"A", "B", "C"} = Self {inner;}
+
+OpaqueAbc.new("A").isupper() # TypeError: OpaqueAbc has no `.isupper`
 ```
 
 <p align='center'>

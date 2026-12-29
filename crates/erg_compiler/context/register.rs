@@ -2611,13 +2611,33 @@ impl Context {
                     Ok(())
                 };
                 // `Subsume A and B` has both as its supertraits
+                let mut not_traits = CompileErrors::empty();
                 for sup in generator.base_or_sup().map_or(vec![], |t| t.typ().ands()) {
                     if let Some(sup_ctx) = self.get_nominal_type_ctx(&sup) {
+                        // `Subsume Int`: the checker takes any type for a `TraitType`
+                        if !sup_ctx.kind.is_trait() {
+                            let loc = call
+                                .and_then(|call| call.args.get_left_or_key("Super"))
+                                .map_or(ident.loc(), |sup| sup.loc());
+                            not_traits.push(CompileError::not_a_trait_error(
+                                self.cfg.input.clone(),
+                                line!() as usize,
+                                loc,
+                                self.caused_by(),
+                                &sup,
+                            ));
+                            continue;
+                        }
                         ctx.register_supertraits_of(sup, sup_ctx);
                     } else {
                         log!(err "{sup} not found");
                     }
                 }
+                let res = if not_traits.is_empty() {
+                    res
+                } else {
+                    concat_result(res, Err(not_traits))
+                };
                 let res2 = if is_mono {
                     self.register_gen_mono_type(ident, generator, ctx, Const)
                 } else {

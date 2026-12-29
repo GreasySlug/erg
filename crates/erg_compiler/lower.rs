@@ -4419,6 +4419,36 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             )
             .into());
         }
+        // a builtin trait (`Inherit Eq`)
+        if let Some(TypeObj::Builtin { t, .. }) = type_obj.base_or_sup() {
+            let is_trait = self
+                .module
+                .context
+                .get_nominal_type_ctx(t)
+                .is_some_and(|ctx| ctx.kind.is_trait());
+            if is_trait {
+                let class = sup_class
+                    .local_name()
+                    .map_or_else(|| sup_class.to_string_notype(), |name| name.to_string());
+                let sub = sub_sig.ident().inspect();
+                let example = format!("{sub} = Class {{...}}, Impl := {class}");
+                let hint = switch_lang!(
+                    "japanese" => format!("{class}はトレイトです。クラスはトレイトを継承するのではなく実装します (`{example}`)"),
+                    "simplified_chinese" => format!("{class}是trait。类不继承trait，而是实现它 (`{example}`)"),
+                    "traditional_chinese" => format!("{class}是trait。類不繼承trait，而是實現它 (`{example}`)"),
+                    "english" => format!("{class} is a trait; a class does not inherit a trait but implements it (`{example}`)"),
+                );
+                return Err(LowerError::inheritance_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    class,
+                    sup_class.loc(),
+                    sub.into(),
+                    Some(hint),
+                )
+                .into());
+            }
+        }
         Ok(())
     }
 

@@ -1,0 +1,11 @@
+# what a trait subsumes is a trait, and what a class inherits is a class
+T = Subsume Int # ERR
+C = Class()
+U = Subsume C # ERR
+V = Subsume Eq and Int # ERR
+D = Inherit Eq # ERR
+
+# OK
+W = Subsume Eq and Hash
+N = Inherit Int
+print! T, U, V, D, W, N

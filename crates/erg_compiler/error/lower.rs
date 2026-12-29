@@ -655,6 +655,40 @@ impl LowerError {
         )
     }
 
+    /// `T = Subsume Int`: what a trait subsumes is a trait
+    pub fn not_a_trait_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        typ: &Type,
+    ) -> Self {
+        let found = StyledString::new(readable_name(&typ.to_string()), Some(ERR), Some(ATTR));
+        let hint = switch_lang!(
+            "japanese" => "クラスを継承するには`Inherit`を使ってください",
+            "simplified_chinese" => "要继承类，请使用`Inherit`",
+            "traditional_chinese" => "要繼承類，請使用`Inherit`",
+            "english" => "use `Inherit` to inherit a class",
+        )
+        .to_string();
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
+                switch_lang!(
+                    "japanese" => format!("{found}はトレイトではないので、`Subsume`できません"),
+                    "simplified_chinese" => format!("{found}不是特质，无法`Subsume`"),
+                    "traditional_chinese" => format!("{found}不是特質，無法`Subsume`"),
+                    "english" => format!("{found} is not a trait, so it cannot be subsumed"),
+                ),
+                errno,
+                TypeError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
     pub fn type_not_found(
         input: Input,
         errno: usize,

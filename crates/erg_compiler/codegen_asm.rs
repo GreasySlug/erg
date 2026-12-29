@@ -56,7 +56,8 @@ impl JumpSite {
     }
 }
 
-const fn is_backward(op: Op) -> bool {
+/// Whether the jump `op` counts its argument back from the next instruction.
+pub(crate) const fn is_backward(op: Op) -> bool {
     matches!(
         op,
         Op::JUMP_BACKWARD
@@ -65,6 +66,21 @@ const fn is_backward(op: Op) -> bool {
             | Op::POP_JUMP_BACKWARD_IF_TRUE
             | Op::POP_JUMP_BACKWARD_IF_NONE
             | Op::POP_JUMP_BACKWARD_IF_NOT_NONE
+    )
+}
+
+/// Whether execution never goes on from `op` to the instruction after it.
+pub(crate) const fn ends_block(op: Op) -> bool {
+    matches!(
+        op,
+        Op::JUMP_FORWARD
+            | Op::JUMP_BACKWARD
+            | Op::JUMP_BACKWARD_NO_INTERRUPT
+            | Op::RETURN_VALUE
+            | Op::RETURN_CONST
+            | Op::RAISE_VARARGS
+            | Op::RERAISE
+            | Op::INTERPRETER_EXIT
     )
 }
 

@@ -9,11 +9,12 @@ use erg_common::traits::{Locational, Stream};
 use erg_common::{fn_name, log};
 
 use erg_common::opcode::BinOpCode;
-use erg_common::opcode_set::{LoopExit, OpcodeSetVersion};
+use erg_common::opcode_set::OpcodeSetVersion;
 use erg_common::opcode_table::Op;
 use erg_parser::token::{Token, TokenKind};
 
 use crate::codegen::PyCodeGenerator;
+use crate::codegen_asm::{ends_block, is_backward};
 use crate::compile::AccessKind;
 use crate::context::ControlKind;
 use crate::error::CompileError;
@@ -406,18 +407,18 @@ fn push_varint(table: &mut Vec<u8>, value: usize, msb: u8) {
     table.push((value & 0x3f) as u8 | msb);
 }
 
-fn opcode_name(opcode_set: OpcodeSetVersion, byte: u8) -> Option<String> {
-    opcode_set.table().op(byte).map(|op| op.to_string())
-}
-
 /// How many values are on the stack before each instruction (by offset / 2), as far
 /// as it is reachable without an exception.
 ///
 /// The codegen's own count only has to be large enough for `co_stacksize`; an
-/// exception table needs the exact one. Only the instructions the codegen emits are
-/// known here.
+/// exception table needs the exact one. What each instruction does to the depth
+/// is what CPython says it does (`OpcodeTable::stack_effect`).
+///
+/// A conditional jump is followed both ways. `FOR_ITER` from 3.12 on is followed
+/// as CPython's own compiler sees it: to the `END_FOR` its argument points at,
+/// with the value it would have pushed, though the interpreter skips both.
 fn stack_depths(code: &[u8], opcode_set: OpcodeSetVersion) -> Result<Vec<Option<u32>>, String> {
-    let features = opcode_set.features();
+    let table = opcode_set.table();
     let mut depths = vec![None; code.len() / 2];
     let mut todo = vec![(0usize, 0i64)];
     while let Some((mut idx, mut depth)) = todo.pop() {
@@ -425,133 +426,38 @@ fn stack_depths(code: &[u8], opcode_set: OpcodeSetVersion) -> Result<Vec<Option<
         while idx < depths.len() {
             let byte = code[idx * 2];
             arg = arg << 8 | code[idx * 2 + 1] as usize;
-            let name = opcode_name(opcode_set, byte).ok_or(format!("unknown opcode {byte}"))?;
+            let op = table.op(byte).ok_or(format!("unknown opcode {byte}"))?;
             if depth < 0 {
-                return Err(format!("negative depth before {name} at {}", idx * 2));
+                return Err(format!("negative depth before {op} at {}", idx * 2));
             }
             match depths[idx] {
                 Some(known) if i64::from(known) == depth => break,
                 Some(known) => {
                     return Err(format!(
-                        "depth {known} and {depth} before {name} at {}",
+                        "depth {known} and {depth} before {op} at {}",
                         idx * 2
                     ));
                 }
                 None => depths[idx] = Some(depth as u32),
             }
-            if name == "EXTENDED_ARG" {
+            if op == Op::EXTENDED_ARG {
                 idx += 1;
                 continue;
             }
-            let n = arg as i64;
-            let cache = match &name[..] {
-                "JUMP_BACKWARD" => opcode_set.cache_entries(Op::JUMP_BACKWARD),
-                "FOR_ITER" => opcode_set.cache_entries(Op::FOR_ITER),
-                _ if name.starts_with("POP_JUMP") => {
-                    opcode_set.cache_entries(Op::POP_JUMP_IF_FALSE)
-                }
-                _ => 0,
-            };
-            let next = idx + 1 + cache;
-            let mut falls_through = true;
-            match &name[..] {
-                "CACHE" | "NOP" | "RESUME" | "COPY_FREE_VARS" | "MAKE_CELL" | "SWAP"
-                | "PRECALL" | "KW_NAMES" | "TO_BOOL" | "UNARY_POSITIVE" | "UNARY_NEGATIVE"
-                | "UNARY_NOT" | "UNARY_INVERT" | "LIST_TO_TUPLE" | "CALL_INTRINSIC_1"
-                | "YIELD_VALUE" | "DELETE_NAME" => {}
-                "LOAD_CONST"
-                | "LOAD_SMALL_INT"
-                | "LOAD_NAME"
-                | "LOAD_FAST"
-                | "LOAD_DEREF"
-                | "LOAD_CLOSURE"
-                | "LOAD_COMMON_CONSTANT"
-                | "LOAD_ASSERTION_ERROR"
-                | "LOAD_BUILD_CLASS"
-                | "LOAD_METHOD"
-                | "LOAD_SPECIAL"
-                | "PUSH_NULL"
-                | "COPY"
-                | "IMPORT_FROM"
-                | "BEFORE_WITH"
-                | "WITH_EXCEPT_START"
-                | "PUSH_EXC_INFO" => depth += 1,
-                "LOAD_GLOBAL" => depth += 1 + (n & 1),
-                "LOAD_ATTR" if !features.load_method => depth += n & 1,
-                "LOAD_ATTR" => {}
-                "POP_TOP"
-                | "POP_EXCEPT"
-                | "STORE_NAME"
-                | "STORE_FAST"
-                | "STORE_GLOBAL"
-                | "STORE_DEREF"
-                | "BINARY_OP"
-                | "COMPARE_OP"
-                | "IS_OP"
-                | "CONTAINS_OP"
-                | "BINARY_SUBSCR"
-                | "IMPORT_NAME"
-                | "IMPORT_STAR"
-                | "PRINT_EXPR"
-                | "LIST_EXTEND"
-                | "DICT_MERGE"
-                | "SET_FUNCTION_ATTRIBUTE" => depth -= 1,
-                "STORE_ATTR" => depth -= 2,
-                "STORE_SUBSCR" => depth -= 3,
-                "UNPACK_SEQUENCE" => depth += n - 1,
-                "BUILD_TUPLE" | "BUILD_LIST" | "BUILD_SET" => depth += 1 - n,
-                "BUILD_MAP" => depth += 1 - 2 * n,
-                "BUILD_CONST_KEY_MAP" => depth -= n,
-                "MAKE_FUNCTION" if features.set_function_attribute => {}
-                "MAKE_FUNCTION" => depth -= i64::from(n.count_ones()),
-                "CALL" => depth -= n + 1,
-                "CALL_KW" => depth -= n + 2,
-                "CALL_FUNCTION_EX" if !features.call_function_ex_flag => depth -= 3,
-                "CALL_FUNCTION_EX" => depth -= 2 + (n & 1),
-                "GET_ITER" if features.iter_index => depth += 1,
-                "GET_ITER" | "END_SEND" => {}
-                "END_FOR" if features.loop_exit == LoopExit::EndFor => depth -= 2,
-                "END_FOR" => depth -= 1,
-                "POP_ITER" if features.iter_index => depth -= 2,
-                "POP_ITER" => depth -= 1,
-                "FOR_ITER" => {
-                    // where there is an `END_FOR`, the jump skips it
-                    let target = next + arg + features.loop_exit.has_end_for() as usize;
-                    let exhausted = if features.loop_exit.for_iter_pops_iterator() {
-                        depth - 1
-                    } else {
-                        depth
-                    };
-                    todo.push((target, exhausted));
-                    depth += 1;
-                }
-                "JUMP_FORWARD" => {
-                    todo.push((next + arg, depth));
-                    falls_through = false;
-                }
-                "JUMP_BACKWARD" => {
-                    let target = next.checked_sub(arg).ok_or("jump before the code")?;
-                    todo.push((target, depth));
-                    falls_through = false;
-                }
-                "JUMP_IF_TRUE_OR_POP" | "JUMP_IF_FALSE_OR_POP" => {
-                    todo.push((next + arg, depth));
-                    depth -= 1;
-                }
-                _ if name.starts_with("POP_JUMP") => {
-                    depth -= 1;
-                    let target = if name.contains("BACKWARD") {
-                        next.checked_sub(arg).ok_or("jump before the code")?
-                    } else {
-                        next + arg
-                    };
-                    todo.push((target, depth));
-                }
-                "RETURN_VALUE" | "RAISE_VARARGS" | "RERAISE" => falls_through = false,
-                _ => return Err(format!("the stack effect of {name} is not known")),
+            let unknown = || format!("the stack effect of {op} is not known");
+            let next = idx + 1 + table.cache_entries(op);
+            if table.jumps(op) {
+                let target = if is_backward(op) {
+                    next.checked_sub(arg).ok_or("jump before the code")?
+                } else {
+                    next + arg
+                };
+                let taken = table.stack_effect_taken(op).of(arg).ok_or_else(unknown)?;
+                todo.push((target, depth + taken));
             }
+            depth += table.stack_effect(op).of(arg).ok_or_else(unknown)?;
             arg = 0;
-            if !falls_through {
+            if ends_block(op) {
                 break;
             }
             idx = next;

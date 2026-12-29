@@ -144,11 +144,6 @@ impl LoopExit {
     pub const fn has_end_for(self) -> bool {
         !matches!(self, Self::ForIter)
     }
-
-    /// Whether the exhausted `FOR_ITER` has popped the iterator by the time it lands.
-    pub const fn for_iter_pops_iterator(self) -> bool {
-        matches!(self, Self::ForIter | Self::EndFor)
-    }
 }
 
 /// What differs between the versions in the meaning of the instructions, as

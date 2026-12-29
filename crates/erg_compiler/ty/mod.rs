@@ -2850,6 +2850,23 @@ impl Type {
         }
     }
 
+    /// The type of a patch, or of a variable that is another name of one:
+    /// `{pat.Rev}` of `Rev = pat.Rev`
+    pub fn is_patch(&self) -> bool {
+        self == &Self::Patch || self.aliased_patch().is_some()
+    }
+
+    /// `pat.Rev` of `{pat.Rev}`
+    pub fn aliased_patch(&self) -> Option<&Type> {
+        match self.singleton_value() {
+            Some(TyParam::Value(ValueObj::Type(value::TypeObj::Builtin {
+                t,
+                meta_t: Self::Patch,
+            }))) => Some(t),
+            _ => None,
+        }
+    }
+
     pub fn is_record(&self) -> bool {
         match self {
             Self::FreeVar(fv) if fv.is_linked() => fv.crack().is_record(),

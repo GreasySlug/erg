@@ -18,6 +18,7 @@ pub mod declare;
 pub mod desugar_hir;
 pub mod effectcheck;
 pub mod error;
+mod forward_def;
 pub mod hir;
 pub mod link_ast;
 pub mod link_hir;

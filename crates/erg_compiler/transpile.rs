@@ -51,13 +51,19 @@ fn debind(ident: &Identifier) -> Option<Str> {
 }
 
 fn demangle(name: &str) -> String {
-    name.trim_start_matches("::<module>")
+    let mut name = name
+        .trim_start_matches("::<module>")
         .replace("::", "__")
         .replace('.', "_")
         .replace('!', "__erg_proc__")
         .replace('$', "__erg_shared__")
         // the module of a patch is a path: `::sub/pat.Rev.twice`
-        .replace(['/', '\\', '-', ' '], "_")
+        .replace(['/', '\\', '-', ' '], "_");
+    // in the body of a class, `__name` would be `_Class__name`
+    if name.starts_with("__") && !name.ends_with("__") {
+        name.push_str("__");
+    }
+    name
 }
 
 // TODO:
@@ -1852,7 +1858,7 @@ impl PyScriptGenerator {
                 // `1.foo()`: the receiver is the first argument of the patch's
                 // function; `P1.foo(1)`: the patch only names the function, and
                 // the receiver is among the arguments already
-                if !matches!(call.obj.ref_t(), Type::Patch) {
+                if !call.obj.ref_t().is_patch() {
                     self.write_expr(*call.obj, out);
                     out.push_str(", ");
                 }
@@ -2752,9 +2758,10 @@ impl PyScriptGenerator {
             };
             let name = format!(
                 "{}{}",
-                demangle(&patch_def.sig.ident().to_string_notype()),
-                demangle(&def.sig.ident().to_string_notype()),
+                patch_def.sig.ident().to_string_notype(),
+                def.sig.ident().to_string_notype(),
             );
+            let name = demangle(&name);
             def.sig.ident_mut().raw.name = VarName::from_str(Str::from(name));
             push_indent(out, self.level);
             self.write_def(def, out);

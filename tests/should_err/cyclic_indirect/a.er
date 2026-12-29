@@ -1,0 +1,8 @@
+.before() = .f(1)
+b = import "b"
+
+w = b.sum() # ERR: `sum` uses `x`
+.x: Int = 1
+.f n: Int = n + 1
+v = b.sum() # OK
+.g() = b.h() + v + w

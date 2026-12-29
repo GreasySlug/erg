@@ -54,6 +54,7 @@ use crate::error::{
     LowerResult, LowerWarning, LowerWarnings, SingleLowerResult,
 };
 use crate::error::{binop_to_dname, known_len, literal_type};
+use crate::forward_def::ForwardDefs;
 use crate::hir;
 use crate::hir::HIR;
 use crate::link_ast::ASTLinker;
@@ -86,6 +87,7 @@ pub struct GenericASTLowerer<ASTBuilder: ASTBuildable = DefaultASTBuilder> {
     pub(crate) errs: LowerErrors,
     pub(crate) warns: LowerWarnings,
     fresh_gen: FreshNameGenerator,
+    pub(crate) forward_defs: ForwardDefs,
     /// One frame per subroutine body currently being lowered, innermost last.
     /// Tracks where the error propagation operator (`x?`) returns to.
     subr_frames: Vec<SubrFrame>,
@@ -255,6 +257,7 @@ impl<ASTBuilder: ASTBuildable> GenericASTLowerer<ASTBuilder> {
             errs: LowerErrors::empty(),
             warns: LowerWarnings::empty(),
             fresh_gen: FreshNameGenerator::new("lower"),
+            forward_defs: ForwardDefs::default(),
             subr_frames: vec![],
             unreachable_depth: 0,
             _parser: PhantomData,
@@ -268,6 +271,7 @@ impl<ASTBuilder: ASTBuildable> GenericASTLowerer<ASTBuilder> {
             errs: LowerErrors::empty(),
             warns: LowerWarnings::empty(),
             fresh_gen: FreshNameGenerator::new("lower"),
+            forward_defs: ForwardDefs::default(),
             subr_frames: vec![],
             unreachable_depth: 0,
             _parser: PhantomData,
@@ -1367,10 +1371,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     }
                     Triple::None => {
                         let self_t = obj.t();
-                        let hint = self
-                            .module
-                            .context
-                            .get_no_attr_hint(&self_t, attr.ident.inspect());
+                        let hint =
+                            self.forward_ref_hint(&obj, attr.ident.inspect())
+                                .or_else(|| {
+                                    self.module
+                                        .context
+                                        .get_no_attr_hint(&self_t, attr.ident.inspect())
+                                });
                         let err = LowerError::no_attr_error(
                             self.cfg.input.clone(),
                             line!() as usize,
@@ -1393,6 +1400,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     // self.errs.extend(errs);
                 }
                 let ident = hir::Identifier::new(attr.ident, None, vi);
+                let obj = self.imported_patch(&obj, &ident).unwrap_or(obj);
                 let acc = hir::Accessor::Attr(hir::Attribute::new(obj, ident));
                 // debug_assert!(acc.ref_t().has_no_qvar(), "{acc} has qvar");
                 if errors.is_empty() {
@@ -1409,6 +1417,31 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 )
             }),
         }
+    }
+
+    /// The patch that gives `obj` the attribute, if it is of another module: `Rev` for
+    /// `"ab".twice` after `{Rev;} = import "pat"`. The function is not a variable of this
+    /// module, so it is called as `Rev.twice("ab")`.
+    fn imported_patch(&mut self, obj: &hir::Expr, attr: &hir::Identifier) -> Option<hir::Expr> {
+        let func = attr.vi.py_name.as_ref()?.strip_prefix("::")?;
+        if obj.ref_t().is_patch() {
+            return None;
+        }
+        let name = self
+            .module
+            .context
+            .imported_patches()
+            .into_iter()
+            .find_map(|(name, patch)| {
+                let method = func.strip_prefix(&patch.name[..])?;
+                method
+                    .starts_with(['.', ':'])
+                    .then(|| name.inspect().clone())
+            })?;
+        let token = Token::new_with_loc(TokenKind::Symbol, name, attr.loc());
+        let ident = ast::Identifier::private_from_token(token);
+        let ident = self.lower_ident(ident, None).ok()?;
+        Some(hir::Expr::Accessor(hir::Accessor::Ident(ident)))
     }
 
     fn lower_ident(
@@ -2305,6 +2338,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             None
         };
+        if let Some(patch) = attr_name
+            .as_ref()
+            .and_then(|a| self.imported_patch(&obj, a))
+        {
+            let receiver = std::mem::replace(&mut obj, patch);
+            hir_args.insert_pos(0, hir::PosArg::new(receiver));
+        }
         let mut call = hir::Call::new(obj, attr_name, hir_args);
         if let Some((found, expect)) = call
             .signature_t()
@@ -2338,7 +2378,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let is_method_call = is_attr
             && subr.self_t().is_some()
             && !obj.ref_t().is_singleton_refinement_type()
-            && !matches!(obj.ref_t(), Type::Patch);
+            && !obj.ref_t().is_patch();
         let params = subr
             .non_default_params
             .iter()
@@ -2952,7 +2992,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
-    fn lower_def(&mut self, def: ast::Def, expect_body: Option<&Type>) -> FailableOption<hir::Def> {
+    pub(crate) fn lower_def(
+        &mut self,
+        def: ast::Def,
+        expect_body: Option<&Type>,
+    ) -> FailableOption<hir::Def> {
         log!(info "entered {}({})", fn_name!(), def.sig);
         let mut errors = LowerErrors::empty();
         if def.def_kind().is_class_or_trait() && self.module.context.kind != ContextKind::Module {
@@ -4016,35 +4060,27 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let base = Self::get_require_or_sup_or_base(hir_def.body.block.remove(0)).unwrap();
         let mut hir_methods = hir::Block::empty();
         for mut methods in class_def.methods_list.into_iter() {
-            let kind = ContextKind::PatchMethodDefs(base_t.clone());
-            self.module.context.grow(
-                hir_def.sig.ident().inspect(),
-                kind,
-                hir_def.sig.vis().clone(),
-                None,
-            );
-            for attr in methods.attrs.iter_mut() {
-                match attr {
-                    ast::ClassAttr::Def(def) => {
-                        if methods.vis.is_public() {
-                            def.sig.ident_mut().unwrap().vis = VisModifierSpec::Public(
-                                Token::new(
-                                    TokenKind::Dot,
-                                    ".",
-                                    def.sig.ln_begin().unwrap_or(0),
-                                    def.sig.col_begin().unwrap_or(0),
-                                )
-                                .loc(),
-                            );
-                        }
-                        if let Err(es) = self.module.context.register_def(def) {
-                            errors.extend(es);
-                        }
-                    }
-                    ast::ClassAttr::Decl(_) | ast::ClassAttr::Doc(_) => {}
+            let mut attrs = std::mem::take(&mut methods.attrs);
+            for attr in attrs.iter_mut() {
+                if let ast::ClassAttr::Def(def) = attr {
+                    methods.publish(def);
                 }
             }
-            for attr in methods.attrs.into_iter() {
+            // registered in `register_defs`
+            let registered = &mut self.module.context.undefined_patch_methods;
+            if let Some(idx) = registered.iter().position(|(_, id, _)| *id == methods.id) {
+                let (_, _, ctx) = registered.remove(idx);
+                self.module.context.replace(ctx);
+            } else {
+                let kind = ContextKind::PatchMethodDefs(base_t.clone());
+                self.module.context.grow(
+                    hir_def.sig.ident().inspect(),
+                    kind,
+                    hir_def.sig.vis().clone(),
+                    None,
+                );
+            }
+            for attr in attrs.into_iter() {
                 match attr {
                     ast::ClassAttr::Def(def) => match self.lower_def(def, None) {
                         Ok(def) => {
@@ -5205,6 +5241,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             return self.lower_call(inline.import, expect);
         }
         let parent = self.get_mod_ctx().context.get_module().unwrap().clone();
+        let parent = self.declare_forward_defs(parent);
         let mod_ctx = ModuleContext::new(parent, dict! {});
         let mod_name = mod_name(&path);
         let mut builder = GenericHIRBuilder::<A>::new_submodule(mod_ctx, &mod_name);
@@ -5276,6 +5313,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 return Err(self.return_incomplete_artifact(hir));
             }
         }
+        self.forward_defs = ForwardDefs::new(&ast);
         let mut module = hir::Module::with_capacity(ast.module.len());
         if let Err(errs) = self.module.context.preregister_consts(ast.module.block()) {
             self.errs.extend(errs);
@@ -5287,13 +5325,16 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         if !cyclic_errs.is_empty() {
             self.errs.extend(cyclic_errs);
         }
-        for chunk in ast.module.into_iter() {
+        for (i, chunk) in ast.module.into_iter().enumerate() {
+            self.forward_defs.current = i;
             match self.lower_chunk(chunk, None) {
                 Ok(chunk) => {
+                    self.check_forward_refs(&chunk);
                     module.push(chunk);
                 }
                 Err((chunk, errs)) => {
                     if let Some(chunk) = chunk {
+                        self.check_forward_refs(&chunk);
                         module.push(chunk);
                     }
                     self.errs.extend(errs);

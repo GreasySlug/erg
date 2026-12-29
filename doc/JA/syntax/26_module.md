@@ -89,35 +89,38 @@ Ergでは、モジュール間の循環的な依存関係を定義すること�
 # foo.er
 bar = import "bar"
 
-print! bar.g 1
 .f x = x
+print! bar.g 1
 ```
 
 ```python
 # bar.er
 foo = import "foo"
 
-print! foo.f 1
-.g x = x
+.g x = foo.f x
 ```
 
-しかし、手続き呼び出しによって作られた変数は、循環参照モジュールで定義することはできません。
-これは、Ergが依存関係に従って定義の順番を並べ替えるからです。
+関数の中では、相手のモジュールが定義しているものを参照できます。関数の外で参照できるのは、相手のモジュールがインポートより上で定義しているものだけです。それ以外は、評価される時点でまだ定義されていないためです。
+関数の外で呼び出す関数の中で参照しているものについても同様です。
+また、そのモジュールの関数を呼び出して定義する変数には、型を明示する必要があります。
 
-```python,compile_fail
+```python
 # foo.er
+.x = 1
 bar = import "bar"
 
-print! bar.x
-.x = g!(1) # ModuleError: 手続き呼び出しで作られた変数は、循環参照モジュールで定義できない
+.f n: Int = n + 1
+.y: Int = .f(2)
+print! bar.sum()
 ```
 
-```python
+```python,compile_fail
 # bar.er
 foo = import "foo"
 
-print! foo.x
-.x = 0
+.sum() = foo.x + foo.y # OK
+.a = foo.x # OK
+.b = foo.f 1 # NameError: fを定義するモジュールのインポートが終わる前に、fを参照することは出来ません
 ```
 
 また、エントリポイントであるErgモジュール（すなわち `__name__ == "__main__"` であるモジュール）は循環参照の対象になることはできません。

@@ -1,0 +1,8 @@
+.before n: Int = n
+b = import "b"
+
+.f n: Int = n + 1
+.N = 4
+@Inheritable
+.D = Class {.n = Int}
+.g() = b.h()

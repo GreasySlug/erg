@@ -298,8 +298,31 @@ the trait is known (`y: T` with `T <: Reverse`) the value has to say which funct
 - A public glue patch of an imported module counts too (`imported_glue_patches`). `"a".rev()`
   is then a member of the trait (`find_imported_glue_attrs`), not a call of the function,
   which is in a module that may have no name here.
+- The methods of patches are registered before anything is lowered, like those of classes,
+  but kept apart (`Context::undefined_patch_methods`): in its own module a patch is not in
+  effect before its definition. Only a module inlined in an import cycle is shown them.
 - Operators (`Impl := Eq`) are set on the class, where Python looks for them, unless the
   class has the operator already.
+
+### Import cycles
+
+If `a` imports `b` and `b` imports `a`, `b` is checked in the middle of `a`
+(`lower_inline_module`), against a copy of the context of `a`. Functions and classes are
+registered by then (`register_defs`). For the variables below the import,
+`declare_forward_defs` (forward_def.rs) determines the types ahead of time in that copy: as
+stated, or by checking the definition, unless it uses a function of the module (its type is
+not complete, and a call would add to it).
+
+`b` can use what `a` defines below the import (`Context::undefined_defs`) in functions only:
+anything else is evaluated before `a` has defined it. `check_forward_refs` walks the HIR of
+`b` for that. It has to know what is evaluated on import: `Inherit a.C` is, and so are
+default arguments and the blocks of `if`, but not `Class {x = a.C}` or a type specification.
+
+The body of a function counts where the function is called: `z = k()` is an error if `k` uses
+`a.x`. What each function uses is kept in `SharedCompilerResource::function_uses` (by
+`def_loc`, only for modules in a cycle), and `find_undefined_use` follows the calls, through
+other modules as well. `a` itself is checked for calls of `b`'s functions that use what `a`
+defines further down. A function that is passed as an argument is not followed.
 
 ### The transpiler's scopes
 
@@ -333,6 +356,16 @@ A Python module that belongs to the program (`pyimport "./foo"`) is named from t
 directory of the main module, whichever module imports it (`HIRLinker::py_module_path`).
 Python has that directory on `sys.path` when it runs a script; `CodeObj::exec` puts it
 there for `erg main.er`. Never name one by the path it was opened with.
+
+### Names of patches
+
+A method of a patch is a function of the module that defines the patch (`::pat.Rev.twice`),
+so the run-time value of a patch is that module (`HIRLinker::replace_patch`):
+`Rev = pat.Rev` stores `pat`, and `Rev.twice("ab")` reads the function from it. The type tells
+the two apart: the patch itself is a `Patch`, another name of it is a `{pat.Rev}`
+(`Type::is_patch` is true for both). `"ab".twice()` with a patch of another module needs a
+name of the patch in scope and is lowered to `Rev.twice("ab")` (`imported_patch` in lower.rs);
+glue patches need no name.
 
 ### Bytecode Test Suites
 

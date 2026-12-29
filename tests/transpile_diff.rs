@@ -1687,6 +1687,149 @@ print! c1 == c2, g(c1, c2)
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }
 
+/// In a cycle, a module is checked while the patches of the other one are not defined yet
+#[test]
+fn patches_of_modules_in_a_cycle() {
+    let (bytecode, transpiled) = package_outputs(
+        "patch_cycle",
+        &[
+            (
+                "main.er",
+                "a = import \"a\"\nprint! a.g(), \"z\".rev(), a.f(\"y\")\n",
+            ),
+            (
+                "a.er",
+                "\
+b = import \"b\"
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.f|T <: .Reverse| y: T = y.rev()
+.StrRev = Patch Str, Impl := .Reverse
+.StrRev.
+    rev self = \"rev \" + self
+.Twice = Patch Str
+.Twice.
+    twice self = self + self
+.g() = b.h(\"q\")
+",
+            ),
+            (
+                "b.er",
+                "\
+c = import \"c\"
+a = import \"a\"
+.h(s: Str) = s.rev() + \", \" + a.f(s) + \", \" + c.k(s)
+",
+            ),
+            ("c.er", "a = import \"a\"\n.k(s: Str) = a.Twice.twice(s)\n"),
+        ],
+    );
+    let expected = "rev q, rev q, qq rev z rev y\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
+/// In a cycle, a module reads variables of the other one that are defined after the import
+#[test]
+fn variables_of_modules_in_a_cycle() {
+    let (bytecode, transpiled) = package_outputs(
+        "variable_cycle",
+        &[
+            ("main.er", "a = import \"a\"\nprint! a.g!()\n"),
+            (
+                "a.er",
+                "\
+b = import \"b\"
+k() = 3
+.x = 3
+.y = .x + 1
+.xs = [1, 2]
+.stated: Int = k()
+.C = Class {.n = Int}
+.C.
+    lim = 4
+.c = .C.new {.n = 8}
+.P = Patch Str
+.P.
+    lim = 5
+.Labeled = Trait {.label = Str}
+.IntLabeled = Patch Int, Impl := .Labeled
+.IntLabeled.
+    label = \"int\"
+.f = (x: Int) -> x + 1
+.count = !1
+.g!() =
+    b.inc!()
+    b.h(), .count
+",
+            ),
+            (
+                "b.er",
+                "\
+c = import \"c\"
+a = import \"a\"
+.z = 6
+.inc!() = a.count.inc!()
+.h() = [a.x, a.y, a.xs[1], a.stated, a.C.lim, a.c.n, a.P.lim, a.f(1), c.sum()], 1.label
+",
+            ),
+            (
+                "c.er",
+                "a = import \"a\"\nb = import \"b\"\n.sum() = a.x + b.z\n",
+            ),
+        ],
+    );
+    let expected = "(([3, 4, 2, 3, 4, 8, 5, 2, 9], 'int'), 2)\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
+/// What a module may use of the other one in a cycle outside of its functions: what is
+/// defined above the import, and types where they are not evaluated
+#[test]
+fn definitions_of_modules_in_a_cycle() {
+    let (bytecode, transpiled) = package_outputs(
+        "definition_cycle",
+        &[
+            ("main.er", "a = import \"a\"\nprint! a.g()\n"),
+            (
+                "a.er",
+                "\
+.before n: Int = n
+b = import \"b\"
+.N = 4
+.C = Class {.n = Int}
+.T = Trait {.rev = (self: Self) -> Str}
+.g() = b.h()
+",
+            ),
+            (
+                "b.er",
+                "\
+a = import \"a\"
+w = a.before 1
+D = Class {.c = a.C}
+E = Class {.n = Int}
+E|<: a.T|.
+    rev self = str self.n
+StrRev = Patch Str, Impl := a.T
+StrRev.
+    rev self = self + \"s\"
+k(c: a.C) = c.n
+l() = a.N + m()
+m() = 1
+v = m()
+.h() =
+    c = a.C.new {.n = 1}
+    [w, k(c), D.new({.c = c}).c.n, a.N, l(), v], E.new({.n = 1}).rev() + \"x\".rev()
+",
+            ),
+        ],
+    );
+    let expected = "([1, 1, 1, 4, 5, 1], '1xs')\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
 /// A method of a patch is a function of the module that defines the patch, and is
 /// looked for there.
 #[test]
@@ -1796,4 +1939,67 @@ s
         err.contains("TypeError: the type of ") && err.contains(" is mismatched"),
         "{err}"
     );
+}
+
+/// Another name of a patch can be used as the patch, and gives the types its methods if the
+/// patch is of another module.
+#[test]
+fn another_name_of_a_patch() {
+    let lib = "\
+.Rev = Patch Str
+.Rev.
+    twice(self: Str): Str = self + self
+    cat self, other: Str = self + other
+    show! self = print! \"v\", self
+    lim = 10
+.R1 = .Rev
+.u() = .R1.twice(\"u\")
+";
+    let main = "\
+C = Class { .n = Int }
+C.
+    m self, s: Str = self.n, s.twice(), Rev.twice(s)
+{Rev; R1;} = import \"lib\"
+lib = import \"lib\"
+print! \"ab\".twice(), Rev.twice(\"ab\"), R1.twice(\"x\"), lib.R1.twice(\"y\"), lib.u()
+print! \"ab\".cat(\"c\"), \"ab\".cat(other:=\"d\"), Rev.cat(\"a\", other:=\"e\")
+\"q\".show!()
+print! \"ab\".lim, Rev.lim
+print! list(map(Rev.twice, [\"a\", \"b\"]))
+f(s: Str) =
+    L = lib.Rev
+    g() = s.twice() + L.twice(\"k\")
+    g()
+print! f(\"m\")
+for! [\"1\", \"2\"], i =>
+    print! i.twice()
+c = C.new { .n = 1 }
+print! c.m(\"z\")
+Own = Patch Int
+Own.
+    dbl(self: Int): Int = self * 2
+Own2 = Own
+print! Own2.dbl(3), 3.dbl()
+";
+    let expected = "\
+abab abab xx yy uu
+abc abd ae
+v q
+10 10
+['aa', 'bb']
+mmkk
+11
+22
+(1, 'zz', 'zz')
+6 6
+";
+    let (bytecode, transpiled) =
+        package_outputs("patch_alias", &[("main.er", main), ("lib.er", lib)]);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+    // a module by itself does not bring its patches with it
+    let wrong = "lib = import \"lib\"\nprint! lib.u(), \"ab\".twice()\n";
+    let (bytecode, _) = package_outputs("patch_no_name", &[("main.er", wrong), ("lib.er", lib)]);
+    let err = bytecode.unwrap_err();
+    assert!(err.contains("has no attribute"), "{err}");
 }

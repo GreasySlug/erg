@@ -79,32 +79,39 @@ Erg 允许您定义模块之间的循环依赖关系。
 ```python
 # foo.er
 bar = import "bar"
-print! bar.g 1
+
 .f x = x
+print! bar.g 1
 ```
 
 ```python
 # bar.er
 foo = import "foo"
-print! foo.f 1
-.g x = x
+
+.g x = foo.f x
 ```
 
-但是，由过程调用创建的变量不能在循环引用模块中定义
-这是因为 Erg 根据依赖关系重新排列定义的顺序
+在函数中可以使用另一个模块定义的内容。在函数之外，只能使用另一个模块在导入语句之前定义的内容，因为其余内容在求值时尚未定义。
+在函数之外调用的函数所使用的内容也是如此。
+通过调用本模块的函数来定义的变量必须标注类型。
 
 ```python
 # foo.er
+.x = 1
 bar = import "bar"
-print! bar.x
-.x = g!(1) # 模块错误：由过程调用创建的变量不能在循环引用模块中定义
+
+.f n: Int = n + 1
+.y: Int = .f(2)
+print! bar.sum()
 ```
 
-```python,checker_ignore
+```python,compile_fail
 # bar.er
 foo = import "foo"
-print! foo.x
-.x = 0
+
+.sum() = foo.x + foo.y # OK
+.a = foo.x # OK
+.b = foo.f 1 # NameError: 在定义f的模块导入完成之前，不能引用f
 ```
 
 此外，作为入口点的 Erg 模块（即 `__name__ == "__main__"` 的模块）不能成为循环引用的主题

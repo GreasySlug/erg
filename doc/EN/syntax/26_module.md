@@ -87,35 +87,38 @@ Erg allows you to define circular dependencies between modules.
 # foo.er
 bar = import "bar"
 
-print! bar.g 1
 .f x = x
+print! bar.g 1
 ```
 
 ```python
 # bar.er
 foo = import "foo"
 
-print! foo.f 1
-.g x = x
+.g x = foo.f x
 ```
 
-However, variables created by procedure calls cannot be defined in circular reference modules.
-This is because Erg rearranges the order of definitions according to dependencies.
+Functions can use what the other module defines. Elsewhere, only what it defines above the import can be used: the rest is not defined yet when the code is evaluated.
+This includes functions that are called there.
+The type of a variable that is defined by calling a function of its module has to be stated.
 
-```python,compile_fail
+```python
 # foo.er
+.x = 1
 bar = import "bar"
 
-print! bar.x
-.x = g!(1) # ModuleError: variables created by procedure calls cannot be defined in circular reference modules
+.f n: Int = n + 1
+.y: Int = .f(2)
+print! bar.sum()
 ```
 
-```python
+```python,compile_fail
 # bar.er
 foo = import "foo"
 
-print! foo.x
-.x = 0
+.sum() = foo.x + foo.y # OK
+.a = foo.x # OK
+.b = foo.f 1 # NameError: cannot access f before the module that defines it is imported
 ```
 
 In addition, An Erg module that is an entry point (i.e., a module that `__name__ == "__main__"`) cannot be the subject of circular references.

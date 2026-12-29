@@ -1,0 +1,10 @@
+a = import "a"
+
+w = a.before 1 # OK: defined above the import
+x = a.f 1 # ERR
+y = a.N # ERR
+E = Inherit a.D # ERR
+k(n := a.N) = n # ERR
+if! True, do!:
+    print! a.f 1 # ERR
+.h() = w + x + y + k() + a.f(1) + a.N + E.new({.n = 1}).n

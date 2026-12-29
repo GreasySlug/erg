@@ -1182,11 +1182,35 @@ impl Context {
             ValueObj::Subr(resolve_decl_path),
         );
         let t_succ = nd_func(vec![kw(KW_N, Nat)], None, Nat);
-        let succ = ConstSubr::Builtin(BuiltinConstSubr::new(FUNC_SUCC, succ_func, t_succ, None));
-        self.register_builtin_const(FUNC_SUCC, vis.clone(), None, ValueObj::Subr(succ));
+        let succ = ConstSubr::Builtin(BuiltinConstSubr::new(
+            FUNC_SUCC,
+            succ_func,
+            t_succ.clone(),
+            None,
+        ));
+        self.register_py_builtin_const(
+            FUNC_SUCC,
+            vis.clone(),
+            Some(t_succ),
+            ValueObj::Subr(succ),
+            Some(FUNC_SUCC__),
+            None,
+        );
         let t_pred = nd_func(vec![kw(KW_N, Nat)], None, Nat);
-        let pred = ConstSubr::Builtin(BuiltinConstSubr::new(FUNC_PRED, pred_func, t_pred, None));
-        self.register_builtin_const(FUNC_PRED, vis.clone(), None, ValueObj::Subr(pred));
+        let pred = ConstSubr::Builtin(BuiltinConstSubr::new(
+            FUNC_PRED,
+            pred_func,
+            t_pred.clone(),
+            None,
+        ));
+        self.register_py_builtin_const(
+            FUNC_PRED,
+            vis.clone(),
+            Some(t_pred),
+            ValueObj::Subr(pred),
+            Some(FUNC_PRED__),
+            None,
+        );
         let t_derefine = nd_func(vec![kw(KW_T, Type)], None, Type);
         let derefine = ConstSubr::Builtin(BuiltinConstSubr::new(
             FUNC_DEREFINE,

@@ -2,9 +2,8 @@
 # hold. The singleton type ascriptions only hold if the literal folded to
 # exactly that rational.
 #
-# This file is only compiled, not executed: codegen builds a `Ratio` literal
-# from its source text, so `Fraction("0e+2000000000")` would spend the run
-# allocating a two-billion-digit integer.
+# At run time a `Ratio` literal is built from its source text, except for zero:
+# `Fraction("0e+2000000000")` would allocate a two-billion-digit integer.
 
 # 0 is 0 whatever the exponent is, and must not be scaled a digit at a time
 Zero: {0.0} = 0e+2000000000
@@ -19,3 +18,7 @@ Smallest: {1e-38} = 1e-38
 Plain: {0.1} = 0.1
 Pi2: {3.14} = 3.14
 Big: {1e+30} = 1e+30
+
+assert Zero == 0 and NegZero == 0 and ZeroFrac == 0
+assert Small * 4e+37 == 1 and Smallest * 1e+38 == 1
+assert Plain * 10 == 1 and Pi2 * 50 == 157 and Big == 10 ** 30

@@ -306,9 +306,7 @@ fn exec_pow() -> Result<(), ()> {
 
 #[test]
 fn exec_ratio_literal() -> Result<(), ()> {
-    // not executed: `Fraction("0e+2000000000")` would allocate a
-    // two-billion-digit integer at run time
-    expect_compile_success("tests/should_ok/ratio_literal.er", 8)
+    expect_success("tests/should_ok/ratio_literal.er", 0)
 }
 
 #[test]
@@ -538,8 +536,7 @@ fn exec_const_ratio() -> Result<(), ()> {
 
 #[test]
 fn exec_const_kw_args() -> Result<(), ()> {
-    // not executed: CPython's `abs`/`len`/... reject keyword arguments
-    expect_compile_success("tests/should_ok/const_kw_args.er", 17)
+    expect_success("tests/should_ok/const_kw_args.er", 0)
 }
 
 #[test]

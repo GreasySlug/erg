@@ -10,29 +10,34 @@
 .TimeoutExpired.
     cmd: Str
     timeout: Float
-    output: Bytes or NoneType
-    stdout: Bytes or NoneType
-    stderr: Bytes or NoneType
+    output: Bytes or Str or NoneType
+    stdout: Bytes or Str or NoneType
+    stderr: Bytes or Str or NoneType
 
 .CalledProcessError: ClassType
 .CalledProcessError <: SubprocessError
 .CalledProcessError.
     cmd: Str or [Str; _]
     returncode: Int
-    output: Bytes or NoneType
-    stdout: Bytes or NoneType
-    stderr: Bytes or NoneType
+    output: Bytes or Str or NoneType
+    stdout: Bytes or Str or NoneType
+    stderr: Bytes or Str or NoneType
 
 .CompletedProcess: ClassType
 .CompletedProcess.
     args: Str or [Str; _]
     returncode: Int
-    stdout: Bytes or NoneType
-    stderr: Bytes or NoneType
+    # `Str` with `text := True` or an `encoding`
+    stdout: Bytes or Str or NoneType
+    stderr: Bytes or Str or NoneType
+    check_returncode: (self: .CompletedProcess) -> NoneType
 
 .Popen: ClassType
+.Popen <: ContextManager
 .Popen.
     pid: Int
+    args: Str or [Str; _]
+    returncode: Int or NoneType
     stdin: File!
     stdout: File!
     stderr: File!
@@ -65,51 +70,66 @@
         process_group := Int,
     ) -> .Popen
     poll!: (self: .Popen) => Int or NoneType
-    wait!: (self: .Popen, timeout := Float) => Int
+    wait!: (self: .Popen, timeout := Int or Float or NoneType) => Int
+    communicate!: (
+        self: .Popen, input := Bytes or Str or NoneType, timeout := Int or Float or NoneType
+    ) => (Bytes or Str or NoneType, Bytes or Str or NoneType)
+    send_signal!: (self: .Popen, sig: Int) => NoneType
+    terminate!: (self: .Popen) => NoneType
+    kill!: (self: .Popen) => NoneType
 
 .run!: (
     args: Str or [Str; _],
-    stdin: File! or NoneType := NoneType,
-    input: Bytes or Str or NoneType := NoneType,
-    stdout: File! or NoneType := NoneType,
-    stderr: File! or NoneType := NoneType,
-    capture_output := Bool,
+    stdin := File! or Int or NoneType,
+    stdout := File! or Int or NoneType,
+    stderr := File! or Int or NoneType,
     shell := Bool,
-    cwd: Str or NoneType := NoneType,
-    timeout: Float or NoneType := NoneType,
+    cwd := PathLike or NoneType,
+    env := {Str: Str} or NoneType,
+    timeout := Int or Float or NoneType,
+    input := Bytes or Str or NoneType,
+    capture_output := Bool,
     check := Bool,
-    encoding: Str or NoneType := NoneType,
-    errors: Str or NoneType := NoneType,
-    text := Bool,
-    env: {Str: Str} or NoneType := NoneType,
-    universal_newlines := Bool,
+    encoding := Str or NoneType,
+    errors := Str or NoneType,
+    text := Bool or NoneType,
+    universal_newlines := Bool or NoneType,
 ) => .CompletedProcess
 .call!: (
     args: Str or [Str; _],
-    stdin: File! or NoneType := NoneType,
-    stdout: File! or NoneType := NoneType,
-    stderr: File! or NoneType := NoneType,
+    stdin := File! or Int or NoneType,
+    stdout := File! or Int or NoneType,
+    stderr := File! or Int or NoneType,
     shell := Bool,
-    cwd: Str or NoneType := NoneType,
-    timeout: Float or NoneType := NoneType,
+    cwd := PathLike or NoneType,
+    env := {Str: Str} or NoneType,
+    timeout := Int or Float or NoneType,
 ) => Int
 .check_call!: (
     args: Str or [Str; _],
-    stdin: File! or NoneType := NoneType,
-    stderr: File! or NoneType := NoneType,
+    stdin := File! or Int or NoneType,
+    stdout := File! or Int or NoneType,
+    stderr := File! or Int or NoneType,
     shell := Bool,
-    cwd: Str or NoneType := NoneType,
-    timeout: Float or NoneType := NoneType,
-) => {0} or Never
+    cwd := PathLike or NoneType,
+    env := {Str: Str} or NoneType,
+    timeout := Int or Float or NoneType,
+) => Int
 .check_output!: (
     args: Str or [Str; _],
-    stdin: File! or NoneType := NoneType,
-    stderr: File! or NoneType := NoneType,
+    stdin := File! or Int or NoneType,
+    stderr := File! or Int or NoneType,
     shell := Bool,
-    cwd: Str or NoneType := NoneType,
-    encoding: Str or NoneType := NoneType,
-    errors: Str or NoneType := NoneType,
-    universal_newlines := Bool,
-    timeout: Float or NoneType := NoneType,
-    text := Bool,
-) => Bytes or NoneType
+    cwd := PathLike or NoneType,
+    env := {Str: Str} or NoneType,
+    timeout := Int or Float or NoneType,
+    input := Bytes or Str or NoneType,
+    encoding := Str or NoneType,
+    errors := Str or NoneType,
+    text := Bool or NoneType,
+    universal_newlines := Bool or NoneType,
+) => Bytes or Str
+.getoutput!: (cmd: Str, encoding := Str or NoneType, errors := Str or NoneType) => Str
+.getstatusoutput!: (
+    cmd: Str, encoding := Str or NoneType, errors := Str or NoneType
+) => (Int, Str)

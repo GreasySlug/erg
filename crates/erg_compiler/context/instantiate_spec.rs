@@ -715,6 +715,18 @@ impl Context {
                     .get_singular_ctxs(namespace.as_ref(), self)
                     .map_err(|errs| (Type::Failure, errs.into()))?;
                 for ctx in ctxs {
+                    // `.N = Int or Str`: an alias of a type that has no name of its own.
+                    // The context of such a type is that of `Or`, and its type `Or(L, R)`
+                    let is_named = ctx.mono_types.contains_key(&t.inspect()[..])
+                        || ctx.poly_types.contains_key(&t.inspect()[..]);
+                    let alias = (!is_named)
+                        .then(|| ctx.consts.get(&t.inspect()[..])?.as_type(ctx))
+                        .flatten();
+                    if let Some(alias) = alias {
+                        return self
+                            .check_mono_type(alias.typ().clone(), &t)
+                            .map_err(|es| (Type::Failure, es));
+                    }
                     if let Some(ctx) = ctx.rec_local_get_type(t.inspect()) {
                         // TODO: visibility check
                         return self

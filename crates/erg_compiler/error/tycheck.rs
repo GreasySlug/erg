@@ -1112,6 +1112,34 @@ passed type args:     {args_len}"
         )
     }
 
+    /// `(1, 2) < (1, "a")`; `nth` is counted from 1
+    pub fn incomparable_elements_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        nth: usize,
+        lhs: &Type,
+        rhs: &Type,
+    ) -> Self {
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::only_loc(loc)],
+                switch_lang!(
+                    "japanese" => format!("タプルの{nth}番目の要素は大小比較できません: {lhs}と{rhs}"),
+                    "simplified_chinese" => format!("元组的第{nth}个元素无法比较大小: {lhs}和{rhs}"),
+                    "traditional_chinese" => format!("元組的第{nth}個元素無法比較大小: {lhs}和{rhs}"),
+                    "english" => format!("the {} elements of the tuples cannot be compared: {lhs} and {rhs}", ordinal_num(nth)),
+                ),
+                errno,
+                TypeError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
     pub fn method_definition_error(
         input: Input,
         errno: usize,

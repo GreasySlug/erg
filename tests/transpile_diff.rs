@@ -29,6 +29,16 @@ const MARKER: &str = "<<<erg_transpile_diff>>>";
 
 /// Programs whose two backends must print the same thing.
 const CASES: &[(&str, &str)] = &[
+    (
+        "tuple_ord",
+        "\
+sys = pyimport \"sys\"
+print!((1, 2) < (1, 3), (1, \"b\") < (1, \"a\"), (1, 2) < (1, 2, 3), (1, 2) >= (1, 2))
+print! sys.version_info >= (3, 11), max([(2, \"a\"), (1, \"b\")])
+f x, y = (x, 1) < (y, 2)
+print! f(1, 1), f(2, 1)
+",
+    ),
     // a builtin cell moved into a wider type is converted (`!1` is a `NatMut`)
     (
         "moved_mutable",

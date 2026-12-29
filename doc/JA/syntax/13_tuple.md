@@ -27,6 +27,18 @@ t = 1, True, "a"
 i, b, s = t
 ```
 
+タプルどうしは、先頭の要素から順に比べて大小を決めます。同じ位置の要素がすべて比較できる型でなければエラーになります。長さは違っても構いません。
+
+```python
+assert((1, 2) < (1, 3))
+assert((1, "b") < (2, "a"))
+assert((1, 2) < (1, 2, 3))
+```
+
+```python,compile_fail
+(1, 2) < (1, "a") # TypeError: the 2nd elements of the tuples cannot be compared: Nat and Str
+```
+
 タプルは違う型のオブジェクトを保持できますが、そのかわりリストのようなイテレーションができなくなります。
 
 ```python,compile_fail

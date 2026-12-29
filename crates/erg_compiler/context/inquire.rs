@@ -21,8 +21,8 @@ use erg_parser::token::Token;
 
 use crate::context::generalize::is_bounded_by_proj;
 use crate::ty::constructors::{
-    anon, closed_range, fn_met, fn1_met, free_var, func, func0, kw, mono, no_var_fn_met, or, poly,
-    pr1_met, proc, proc0, proj, ref_, refinement, subr_t,
+    anon, bin_op, closed_range, fn_met, fn1_met, free_var, func, func0, kw, mono, no_var_fn_met,
+    or, poly, pr1_met, proc, proc0, proj, ref_, refinement, subr_t,
 };
 use crate::ty::free::{Constraint, FreeTyParam, FreeTyVar};
 use crate::ty::typaram::TyParam;
@@ -2452,6 +2452,15 @@ impl Context {
                     similar_info,
                 )
             })?;
+        if matches!(cont, "__lt__" | "__le__" | "__gt__" | "__ge__") {
+            let (lhs, rhs) = (args[0].expr.t(), args[1].expr.t());
+            if let Some(res) = self.unify_ordered_tuples(&lhs, &rhs, &symbol) {
+                return res.map(|()| VarInfo {
+                    t: bin_op(lhs, rhs, Bool),
+                    ..t
+                });
+            }
+        }
         let op = hir::Expr::Accessor(hir::Accessor::private(symbol, t));
         self.get_call_t(&op, &None, args, &[], (None, None), input, namespace)
             .map_err(|(_, errs)| {
@@ -2468,6 +2477,52 @@ impl Context {
                     .collect();
                 TyCheckErrors::new(errs)
             })
+    }
+
+    /// Checks `lhs < rhs` of two tuples element by element, as `|O <: PartialOrd|(O, O) -> Bool`
+    /// is applied to each pair. (Merging the tuples as a whole into one `O` would lose the
+    /// types of the elements if one is a `NamedTuple`.) The elements only the longer one has
+    /// are never compared.
+    ///
+    /// This has to unify, not just judge: in `f x, y = (x, 1) < (y, 1)`, `x` and `y` get
+    /// their constraint here.
+    ///
+    /// `None` if one of them is not a tuple.
+    fn unify_ordered_tuples(
+        &self,
+        lhs: &Type,
+        rhs: &Type,
+        loc: &impl Locational,
+    ) -> Option<TyCheckResult<()>> {
+        let ls = self.convert_type_to_tuple_type(lhs.clone()).ok()?;
+        let rs = self.convert_type_to_tuple_type(rhs.clone()).ok()?;
+        for (i, (l, r)) in ls.iter().zip(rs.iter()).enumerate() {
+            let is_ok = match self.unify_ordered_tuples(l, r, loc) {
+                Some(res) => res.is_ok(),
+                None => self.unify_ordered(l, r, loc),
+            };
+            if !is_ok {
+                return Some(Err(TyCheckError::incomparable_elements_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    loc.loc(),
+                    self.caused_by(),
+                    i + 1,
+                    &l.derefine(),
+                    &r.derefine(),
+                )
+                .into()));
+            }
+        }
+        Some(Ok(()))
+    }
+
+    fn unify_ordered(&self, lhs: &Type, rhs: &Type, loc: &impl Locational) -> bool {
+        let partial_ord = mono("PartialOrd");
+        let operand = free_var(self.level, Constraint::new_subtype_of(partial_ord.clone()));
+        self.sub_unify(lhs, &operand, loc, None).is_ok()
+            && self.sub_unify(rhs, &operand, loc, None).is_ok()
+            && self.is_ordered(&operand.get_sub().unwrap_or(operand), &partial_ord)
     }
 
     pub(crate) fn get_unaryop_t(

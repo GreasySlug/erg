@@ -25,6 +25,18 @@ t = 1, True, "a"
 i, b, s = t
 ```
 
+Tuples are ordered by their first elements that differ. The elements at the same position must all be comparable, otherwise it is an error. The lengths may differ.
+
+```python
+assert((1, 2) < (1, 3))
+assert((1, "b") < (2, "a"))
+assert((1, 2) < (1, 2, 3))
+```
+
+```python,compile_fail
+(1, 2) < (1, "a") # TypeError: the 2nd elements of the tuples cannot be compared: Nat and Str
+```
+
 Tuples can hold objects of different types, so they cannot be iterated like arrays.
 
 ```python,compile_fail

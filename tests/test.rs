@@ -796,6 +796,11 @@ fn exec_tuple_test() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_tuple_ord() -> Result<(), ()> {
+    expect_success("tests/should_ok/tuple_ord.er", 0)
+}
+
+#[test]
 fn exec_try_op() -> Result<(), ()> {
     expect_success("tests/should_ok/try_op.er", 1)
 }
@@ -1408,6 +1413,25 @@ fn exec_subtyping_err() -> Result<(), ()> {
 #[test]
 fn exec_tuple_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/tuple.er", 0, 2)
+}
+
+#[test]
+fn exec_tuple_ord_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/tuple_ord.er", 0, 9)?;
+    let cannot = "elements of the tuples cannot be compared:";
+    expect_error_msgs(
+        "tests/should_err/tuple_ord.er",
+        vec![
+            (0, &format!("the 2nd {cannot} Nat and Str")),
+            (1, &format!("the 2nd {cannot} NoneType and NoneType")),
+            (
+                2,
+                &format!("the 1st {cannot} Tuple([Nat, Nat]) and Tuple([Nat, Str])"),
+            ),
+            (4, &format!("the 2nd {cannot} Nat and Str")),
+            (6, &format!("the 2nd {cannot} Int or Str and Int or Str")),
+        ],
+    )
 }
 
 #[test]

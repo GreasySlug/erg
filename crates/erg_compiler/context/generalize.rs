@@ -1505,6 +1505,9 @@ impl Context {
         if self.subtype_of(class, &Type::Never) {
             return true;
         }
+        if let Some(judge) = self.tuple_implements_ord(class, trait_) {
+            return judge;
+        }
         if class.is_monomorphic() {
             self.mono_class_trait_impl_exist(class, trait_)
         } else {

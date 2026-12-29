@@ -370,6 +370,23 @@ impl Context {
         (Maybe, false)
     }
 
+    /// Whether a tuple implements `Ord` / `PartialOrd`: it does if all of its elements do.
+    /// `None` if `t` is not a tuple or `trait_` is another trait.
+    pub(crate) fn tuple_implements_ord(&self, t: &Type, trait_: &Type) -> Option<bool> {
+        if !matches!(trait_, Mono(name) if matches!(&name[..], "Ord" | "PartialOrd")) {
+            return None;
+        }
+        let elems = self.convert_type_to_tuple_type(t.clone()).ok()?;
+        Some(elems.iter().all(|elem| self.is_ordered(elem, trait_)))
+    }
+
+    /// `Int or Str` is not ordered, though `Int` and `Str` are: an `Int` cannot be compared
+    /// with a `Str`. (This is what the types of `(1, 2)` and `(1, "a")` are merged into.)
+    pub(crate) fn is_ordered(&self, t: &Type, trait_: &Type) -> bool {
+        let t = t.derefine();
+        !matches!(t, Or(_)) && self.supertype_of(trait_, &t)
+    }
+
     fn classes_supertype_of(&self, lhs: &Type, rhs: &Type) -> (Credibility, bool) {
         if !self.is_class(lhs) || !self.is_class(rhs) {
             return (Maybe, false);
@@ -383,6 +400,9 @@ impl Context {
     fn traits_supertype_of(&self, lhs: &Type, rhs: &Type) -> (Credibility, bool) {
         if !self.is_trait(lhs) {
             return (Maybe, false);
+        }
+        if let Some(judge) = self.tuple_implements_ord(rhs, lhs) {
+            return (Absolutely, judge);
         }
         let Some(ty_ctx) = self.get_nominal_type_ctx(rhs) else {
             return (Maybe, false);

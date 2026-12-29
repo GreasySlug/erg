@@ -1,0 +1,13 @@
+sys = pyimport "sys"
+
+discard((1, 2) < (1, "a"))
+discard((1, None) < (1, None))
+discard(((1, 2), 3) < ((1, "a"), 0))
+discard((1, 2) < (1, [2]))
+discard(sys.version_info >= (3, "a"))
+discard((1, 2) < 3)
+g(x: (Int, Int or Str), y: (Int, Int or Str)) = x < y
+discard(max([(1, 2), (1, "a")]))
+# the type variables are constrained through the tuples
+f x, y = (x, 1) < (y, 2)
+discard f(1, "a")

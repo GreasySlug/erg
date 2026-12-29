@@ -308,22 +308,6 @@ impl OpcodeSetVersion {
         }
     }
 
-    /// Whether `byte` is one of the jumps the code generator patches the
-    /// argument of after the fact, or widens with EXTENDED_ARG as it writes it.
-    pub fn is_jump_op(&self, byte: u8) -> bool {
-        self.table().op(byte).is_some_and(|op| {
-            op == self.pop_jump_if_false()
-                || op == self.pop_jump_if_true()
-                || matches!(
-                    op,
-                    Op::JUMP_FORWARD
-                        | Op::JUMP_BACKWARD
-                        | Op::JUMP_IF_TRUE_OR_POP
-                        | Op::JUMP_IF_FALSE_OR_POP
-                )
-        })
-    }
-
     /// Encode COMPARE_OP argument for the target Python version.
     /// 3.11 and below: raw cmp value (0=LT, 1=LE, 2=EQ, 3=NE, 4=GT, 5=GE).
     /// 3.12: (cmp << 4) | compare_mask, where compare_mask encodes the fast-path.

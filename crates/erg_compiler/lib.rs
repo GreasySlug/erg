@@ -11,6 +11,7 @@ mod compile;
 pub use compile::*;
 pub mod build_package;
 mod codegen;
+mod codegen_asm;
 mod codegen_v311;
 pub mod complete;
 pub mod context;

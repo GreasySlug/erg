@@ -36,6 +36,7 @@ use erg_parser::token::DOT;
 use erg_parser::token::EQUAL;
 use erg_parser::token::{Token, TokenKind};
 
+use crate::codegen_asm::{Label, LabelState};
 use crate::codegen_v311::{ExcRegion, OpenWith};
 use crate::compile::{AccessKind, Name, StoreLoadKind};
 use crate::context::ControlKind;
@@ -562,6 +563,8 @@ pub struct PyCodeGenUnit {
     pub(crate) open_withs: Vec<OpenWith>,
     /// What the exception table is made of
     pub(crate) exc_regions: Vec<ExcRegion>,
+    /// Where the jumps of this unit go
+    pub(crate) labels: Vec<LabelState>,
 }
 
 impl PartialEq for PyCodeGenUnit {
@@ -608,6 +611,7 @@ impl PyCodeGenUnit {
             loop_host: None,
             open_withs: vec![],
             exc_regions: vec![],
+            labels: vec![],
         }
     }
 }
@@ -866,26 +870,6 @@ impl PyCodeGenerator {
         self.emit_print_expr();
     }
 
-    pub(crate) fn fill_jump(&mut self, idx: usize, jump_to: usize) {
-        let arg = jump_to / 2;
-        let bytes = u16::try_from(arg).unwrap().to_be_bytes();
-        *self.mut_cur_block_codeobj().code.get_mut(idx).unwrap() = bytes[0];
-        *self.mut_cur_block_codeobj().code.get_mut(idx + 2).unwrap() = bytes[1];
-    }
-
-    /// returns: shift bytes
-    pub(crate) fn calc_edit_jump(&mut self, idx: usize, jump_to: usize) -> usize {
-        let arg = jump_to / 2;
-        if idx == 0
-            || !self
-                .opcode_set
-                .is_jump_op(*self.cur_block_codeobj().code.get(idx - 1).unwrap())
-        {
-            self.crash(&format!("calc_edit_jump: not jump op: {idx} {jump_to}"));
-        }
-        self.edit_code(idx, arg)
-    }
-
     /// returns: shift bytes
     #[inline]
     pub(crate) fn edit_code(&mut self, idx: usize, arg: usize) -> usize {
@@ -929,6 +913,7 @@ impl PyCodeGenerator {
             shift_bytes += 2;
         }
         self.shift_exc_offsets(before_instr, shift_bytes);
+        self.shift_labels(before_instr, shift_bytes);
         if let Some(lines) = self.mut_cur_block_codeobj().lines.as_mut() {
             for (offset, _) in lines.iter_mut() {
                 if *offset > before_instr {
@@ -969,27 +954,19 @@ impl PyCodeGenerator {
                 1
             }
             Err(_) => {
-                // The EXTENDED_ARGs about to be inserted push this instruction
-                // further from where a *relative* jump was measured, so a jump
-                // argument has to grow by as many bytes as they take. Only a
-                // jump: adding it to, say, a name index would read the wrong
-                // name, which is what `LOAD_NAME` did from 3.14 on -- its new
-                // value, 93, was `JUMP_IF_FALSE_OR_POP` up to 3.11.
-                let is_jump = self
-                    .opcode_set
-                    .is_jump_op(*self.cur_block_codeobj().code.last().unwrap());
+                // Never the argument of a jump, which `emit_jump` writes: the
+                // EXTENDED_ARGs inserted here would move it away from where
+                // its distance was measured.
                 match u16::try_from(code) {
-                    Ok(_) => {
-                        let arg = code + if is_jump { 2 } else { 0 };
-                        let bytes = u16::try_from(arg).unwrap().to_be_bytes(); // [u8; 2]
+                    Ok(arg) => {
+                        let bytes = arg.to_be_bytes(); // [u8; 2]
                         let before_instr = self.lasti().saturating_sub(1);
                         self.mut_cur_block_codeobj().code.push(bytes[1]);
                         self.mut_cur_block().lasti += 1;
                         self.extend_arg(before_instr, &bytes) + 1
                     }
                     Err(_) => {
-                        let arg = code + if is_jump { 6 } else { 0 };
-                        let bytes = u32::try_from(arg).unwrap().to_be_bytes(); // [u8; 4]
+                        let bytes = u32::try_from(code).unwrap().to_be_bytes(); // [u8; 4]
                         let before_instr = self.lasti().saturating_sub(1);
                         self.mut_cur_block_codeobj().code.push(bytes[3]);
                         self.mut_cur_block().lasti += 1;
@@ -1751,26 +1728,6 @@ impl PyCodeGenerator {
         }
     }
 
-    /// Emit CACHE entries after POP_JUMP_IF_FALSE/TRUE (1 entry for 3.13+).
-    /// Returns the number of bytes written (0 or 2).
-    pub(crate) fn emit_pop_jump_cache(&mut self) -> usize {
-        let cache = self.opcode_set.cache_entries(Op::POP_JUMP_IF_FALSE) * 2;
-        if cache > 0 {
-            self.write_bytes(&vec![0; cache]);
-        }
-        cache
-    }
-
-    /// Emit CACHE entries after JUMP_BACKWARD (1 entry for 3.13+).
-    /// Returns the number of bytes written (0 or 2).
-    fn emit_jump_backward_cache(&mut self) -> usize {
-        let cache = self.opcode_set.cache_entries(Op::JUMP_BACKWARD) * 2;
-        if cache > 0 {
-            self.write_bytes(&vec![0; cache]);
-        }
-        cache
-    }
-
     pub(crate) fn emit_precall_and_call(&mut self, argc: usize) {
         if self.opcode_set.features().precall {
             self.write_op(Op::PRECALL);
@@ -1929,6 +1886,7 @@ impl PyCodeGenerator {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::NewLocals as u32;
         }
         self.remap_localsplus();
+        self.check_labels();
         self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();
@@ -2512,13 +2470,8 @@ impl PyCodeGenerator {
         self.emit_call_instr(1);
         self.stack_dec();
         self.emit_to_bool();
-        let idx_pop_jump_if_false = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
-        self.write_op(self.opcode_set.pop_jump_if_false());
-        // cannot detect where to jump to at this moment, so put as 0
-        self.write_arg(0);
-        let pjc = self.emit_pop_jump_cache();
+        let ok = self.new_label();
+        self.emit_jump(self.opcode_set.pop_jump_if_false(), ok);
         // POP_JUMP pops the condition
         self.stack_dec();
         // error path: record this call site, then return the error object itself
@@ -2545,8 +2498,7 @@ impl PyCodeGenerator {
             self.write_arg(0);
         }
         self.stack_dec();
-        let idx_ok_begin = self.lasti() - idx_pop_jump_if_false - 4 - pjc;
-        self.fill_jump(idx_pop_jump_if_false + 1, idx_ok_begin);
+        self.bind(ok);
         // success path: the value is already narrowed to the success type
         self.emit_load_name_instr(tmp);
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
@@ -2684,26 +2636,17 @@ impl PyCodeGenerator {
                     self.write_arg(1);
                     self.stack_inc();
                     self.emit_to_bool();
-                    let idx = self.lasti();
-                    self.write_op(Op::EXTENDED_ARG);
-                    self.write_arg(0);
-                    self.write_op(self.opcode_set.pop_jump_if_true());
-                    self.write_arg(0);
-                    let pjc = self.emit_pop_jump_cache();
+                    let end = self.new_label();
+                    self.emit_jump(self.opcode_set.pop_jump_if_true(), end);
                     self.stack_dec(); // POP_JUMP pops the copy
                     self.emit_pop_top(); // pop the original (falsy) value
                     self.emit_expr(*bin.rhs);
-                    let arg = self.lasti() - idx - 4 - pjc;
-                    self.fill_jump(idx + 1, arg);
+                    self.bind(end);
                 } else {
-                    let idx = self.lasti();
-                    self.write_op(Op::EXTENDED_ARG);
-                    self.write_arg(0);
-                    self.write_op(Op::JUMP_IF_TRUE_OR_POP);
-                    self.write_arg(0);
+                    let end = self.new_label();
+                    self.emit_jump(Op::JUMP_IF_TRUE_OR_POP, end);
                     self.emit_expr(*bin.rhs);
-                    let arg = self.lasti() - idx - 4;
-                    self.fill_jump(idx + 1, arg);
+                    self.bind(end);
                     self.stack_dec();
                 }
                 return;
@@ -2717,26 +2660,17 @@ impl PyCodeGenerator {
                     self.write_arg(1);
                     self.stack_inc();
                     self.emit_to_bool();
-                    let idx = self.lasti();
-                    self.write_op(Op::EXTENDED_ARG);
-                    self.write_arg(0);
-                    self.write_op(self.opcode_set.pop_jump_if_false());
-                    self.write_arg(0);
-                    let pjc = self.emit_pop_jump_cache();
+                    let end = self.new_label();
+                    self.emit_jump(self.opcode_set.pop_jump_if_false(), end);
                     self.stack_dec(); // POP_JUMP pops the copy
                     self.emit_pop_top(); // pop the original (truthy) value
                     self.emit_expr(*bin.rhs);
-                    let arg = self.lasti() - idx - 4 - pjc;
-                    self.fill_jump(idx + 1, arg);
+                    self.bind(end);
                 } else {
-                    let idx = self.lasti();
-                    self.write_op(Op::EXTENDED_ARG);
-                    self.write_arg(0);
-                    self.write_op(Op::JUMP_IF_FALSE_OR_POP);
-                    self.write_arg(0);
+                    let end = self.new_label();
+                    self.emit_jump(Op::JUMP_IF_FALSE_OR_POP, end);
                     self.emit_expr(*bin.rhs);
-                    let arg = self.lasti() - idx - 4;
-                    self.fill_jump(idx + 1, arg);
+                    self.bind(end);
                     self.stack_dec();
                 }
                 return;
@@ -2909,13 +2843,9 @@ impl PyCodeGenerator {
         let cond = args.remove(0);
         self.emit_expr(cond);
         self.emit_to_bool();
-        let idx_pop_jump_if_false = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
-        self.write_op(self.opcode_set.pop_jump_if_false());
-        // cannot detect where to jump to at this moment, so put as 0
-        self.write_arg(0);
-        let pjc = self.emit_pop_jump_cache();
+        let otherwise = self.new_label();
+        let end = self.new_label();
+        self.emit_jump(self.opcode_set.pop_jump_if_false(), otherwise);
         match args.remove(0) {
             // then block
             Expr::Lambda(lambda) => {
@@ -2928,14 +2858,9 @@ impl PyCodeGenerator {
             }
         }
         if args.get(0).is_some() {
-            let idx_jump_forward = self.lasti();
-            self.write_op(Op::EXTENDED_ARG);
-            self.write_arg(0);
-            self.write_op(Op::JUMP_FORWARD); // jump to end
-            self.write_arg(0);
+            self.emit_jump(Op::JUMP_FORWARD, end);
             // else block
-            let idx_else_begin = self.lasti() - idx_pop_jump_if_false - 4 - pjc;
-            self.fill_jump(idx_pop_jump_if_false + 1, idx_else_begin);
+            self.bind(otherwise);
             match args.remove(0) {
                 Expr::Lambda(lambda) => {
                     // let params = self.gen_param_names(&lambda.params);
@@ -2945,19 +2870,17 @@ impl PyCodeGenerator {
                     self.emit_expr(other.call_expr(Args::empty()));
                 }
             }
-            let idx_end = self.lasti();
-            self.fill_jump(idx_jump_forward + 1, idx_end - idx_jump_forward - 2 - 1);
+            self.bind(end);
             // FIXME: this is a hack to make sure the stack is balanced
             while self.stack_len() != init_stack_len + 1 {
                 self.stack_dec();
             }
         } else {
-            self.write_op(Op::JUMP_FORWARD);
-            self.write_arg(1);
+            self.emit_short_jump(Op::JUMP_FORWARD, end);
             // no else block
-            let idx_end = self.lasti() - idx_pop_jump_if_false - 3 - pjc;
-            self.fill_jump(idx_pop_jump_if_false + 1, idx_end);
+            self.bind(otherwise);
             self.emit_load_const(ValueObj::None);
+            self.bind(end);
             while self.stack_len() != init_stack_len + 1 {
                 self.stack_dec();
             }
@@ -2983,19 +2906,12 @@ impl PyCodeGenerator {
             // 3.15: an index goes with the iterator, and POP_ITER pops both
             self.stack_inc();
         }
-        let idx_for_iter = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
-        self.write_op(Op::FOR_ITER);
-        self.stack_inc();
+        let next = self.label_here();
+        let exhausted = self.new_label();
+        self.emit_jump(Op::FOR_ITER, exhausted);
         // FOR_ITER pushes a value onto the stack, but we can't know how many
         // but after executing this instruction, stack_len should be 1
-        // cannot detect where to jump to at this moment, so put as 0
-        self.write_arg(0);
-        // The interpreter skips FOR_ITER's inline cache. Without it, the next
-        // instruction (STORE_NAME) gets eaten as CACHE data.
-        let for_iter_cache = self.opcode_set.cache_entries(Op::FOR_ITER) * 2;
-        self.write_bytes(&vec![0; for_iter_cache]);
+        self.stack_inc();
         let Expr::Lambda(lambda) = args.remove(0) else {
             unreachable!()
         };
@@ -3007,20 +2923,14 @@ impl PyCodeGenerator {
             self.emit_pop_top();
         }
         debug_assert_eq!(self.stack_len(), init_stack_len - 1); // the iterator is remained
-        let idx = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
-        self.write_op(Op::JUMP_BACKWARD);
-        self.write_arg(0);
-        self.emit_jump_backward_cache(); // counted in `lasti`
-        self.fill_jump(idx + 1, self.lasti() - idx_for_iter);
-        // 3.12+: emit END_FOR after the loop (FOR_ITER's exhausted path jumps to END_FOR)
+        self.emit_jump(Op::JUMP_BACKWARD, next);
+        // The exhausted FOR_ITER jumps here: to the END_FOR where there is one
+        // (and the interpreter skips it), and not past what pops the iterator.
+        self.bind(exhausted);
         if self.opcode_set.features().loop_exit.has_end_for() {
             self.write_op(Op::END_FOR);
             self.write_arg(0);
         }
-        // Record idx_end BEFORE POP_ITER: FOR_ITER should jump to END_FOR, not past POP_ITER
-        let idx_end = self.lasti();
         match self.opcode_set.features().loop_exit {
             LoopExit::ForIter | LoopExit::EndFor => {}
             LoopExit::EndForPopTop => {
@@ -3032,16 +2942,6 @@ impl PyCodeGenerator {
                 self.write_arg(0);
             }
         }
-        // The exhausted FOR_ITER jumps `oparg` from after its cache, and one
-        // more instruction where that is an END_FOR: to `idx_end`.
-        // `fill_jump` takes the bytes from after EXTENDED_ARG + FOR_ITER.
-        let skipped = for_iter_cache
-            + if self.opcode_set.features().loop_exit.has_end_for() {
-                2
-            } else {
-                0
-            };
-        self.fill_jump(idx_for_iter + 1, idx_end - idx_for_iter - 2 - 2 - skipped);
         self.stack_dec();
         if self.opcode_set.features().iter_index {
             self.stack_dec();
@@ -3068,13 +2968,10 @@ impl PyCodeGenerator {
         // Evaluate again at the end of the loop
         self.emit_expr(cond.clone());
         self.emit_to_bool();
-        let idx_while = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
-        self.write_op(self.opcode_set.pop_jump_if_false());
-        self.write_arg(0);
-        let pjc1 = self.emit_pop_jump_cache();
+        let end = self.new_label();
+        self.emit_jump(self.opcode_set.pop_jump_if_false(), end);
         self.stack_dec();
+        let body = self.label_here();
         let Expr::Lambda(lambda) = args.remove(0) else {
             unreachable!()
         };
@@ -3085,37 +2982,17 @@ impl PyCodeGenerator {
         }
         self.emit_expr(cond);
         self.emit_to_bool();
-        let idx = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
         if !self.opcode_set.features().pop_jump_backward {
             // 3.12: POP_JUMP_BACKWARD_IF_TRUE was removed.
             // Use POP_JUMP_IF_FALSE (forward → end) + JUMP_BACKWARD (back → body).
-            self.write_op(self.opcode_set.pop_jump_if_false());
-            self.write_arg(0);
-            let pjc2 = self.emit_pop_jump_cache();
+            self.emit_jump(self.opcode_set.pop_jump_if_false(), end);
             self.stack_dec();
-            let idx_jb = self.lasti();
-            self.write_op(Op::EXTENDED_ARG);
-            self.write_arg(0);
-            self.write_op(Op::JUMP_BACKWARD);
-            self.write_arg(0);
-            self.emit_jump_backward_cache();
-            // Fill JUMP_BACKWARD: backward to body start (idx_while + 4 + pjc1)
-            self.fill_jump(idx_jb + 1, self.lasti() - idx_while - 4 - pjc1);
-            // Fill second POP_JUMP_IF_FALSE: forward to end (self.lasti())
-            self.fill_jump(idx + 1, self.lasti() - idx - 4 - pjc2);
-            // Fill first POP_JUMP_IF_FALSE: forward to end (self.lasti())
-            self.fill_jump(idx_while + 1, self.lasti() - idx_while - 4 - pjc1);
+            self.emit_jump(Op::JUMP_BACKWARD, body);
         } else {
-            let arg = self.lasti() - (idx_while + 2);
-            self.write_op(Op::POP_JUMP_BACKWARD_IF_TRUE);
-            self.write_arg(0);
-            self.fill_jump(idx + 1, arg);
+            self.emit_jump(Op::POP_JUMP_BACKWARD_IF_TRUE, body);
             self.stack_dec();
-            let idx_end = self.lasti() - idx_while - 3;
-            self.fill_jump(idx_while + 1, idx_end);
         }
+        self.bind(end);
         self.emit_load_const(ValueObj::None);
         debug_assert_eq!(self.stack_len(), _init_stack_len + 1);
     }
@@ -3126,7 +3003,7 @@ impl PyCodeGenerator {
         let expr = args.remove(0);
         self.emit_expr(expr);
         let len = args.len();
-        let mut jump_forward_points = vec![];
+        let end = self.new_label();
         while let Some(expr) = args.try_remove(0) {
             if len > 1 && !args.is_empty() {
                 self.dup_top();
@@ -3139,39 +3016,25 @@ impl PyCodeGenerator {
             if !lambda.params.defaults.is_empty() {
                 todo!("default values in match expression are not supported yet")
             }
-            let pop_jump_points = self.emit_match_pattern(lambda.params, args.is_empty());
+            let next_arm = self.emit_match_pattern(lambda.params, args.is_empty());
             self.emit_simple_block(lambda.body);
             // If we move on to the next arm, the stack size will increase
             // so `self.stack_dec();` for now (+1 at the end).
             self.stack_dec();
-            for pop_jump_point in pop_jump_points {
-                // The arm to jump to starts after the EXTENDED_ARG + JUMP_FORWARD
-                // written just below, so the target is `lasti + 4`; a relative
-                // jump counts from after POP_JUMP_IF_FALSE *and its cache*, at
-                // `pop_jump_point + 4 + cache`. The two fours cancel; the cache
-                // does not, and 3.13 is where it stopped being zero.
-                let idx = self.lasti()
-                    - pop_jump_point
-                    - self.opcode_set.cache_entries(Op::POP_JUMP_IF_FALSE) * 2;
-                self.fill_jump(pop_jump_point + 1, idx); // jump to the next arm
+            self.emit_jump(Op::JUMP_FORWARD, end);
+            // a guard that fails goes on to the next arm
+            if let Some(next_arm) = next_arm {
+                self.bind(next_arm);
             }
-            jump_forward_points.push(self.lasti());
-            self.write_op(Op::EXTENDED_ARG);
-            self.write_arg(0);
-            self.write_op(Op::JUMP_FORWARD); // jump to the end
-            self.write_arg(0);
         }
-        let lasti = self.lasti();
-        for jump_point in jump_forward_points.into_iter() {
-            let jump_to = lasti - jump_point - 2 - 2;
-            self.fill_jump(jump_point + 1, jump_to);
-        }
+        self.bind(end);
         self.stack_inc();
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
     }
 
-    /// return `None` if the arm is the last one
-    fn emit_match_pattern(&mut self, mut params: Params, is_last_arm: bool) -> Vec<usize> {
+    /// Returns where the guards of the arm jump to if one fails, to be bound at
+    /// the next arm; `None` if there is no such jump.
+    fn emit_match_pattern(&mut self, mut params: Params, is_last_arm: bool) -> Option<Label> {
         let param = params.non_defaults.remove(0);
         log!(info "entered {}({param})", fn_name!());
         let target = param.inspect().cloned();
@@ -3188,7 +3051,7 @@ impl PyCodeGenerator {
             }
             _other => unreachable!(),
         }
-        let mut pop_jump_points = vec![];
+        let mut next_arm = None;
         for mut guard in params.guards {
             if let GuardClause::Condition(Expr::BinOp(BinOp {
                 op:
@@ -3224,17 +3087,15 @@ impl PyCodeGenerator {
                         self.emit_pop_top();
                     } else {
                         self.emit_to_bool();
-                        pop_jump_points.push(self.lasti());
-                        // HACK: match branches often jump very far (beyond the u8 range),
-                        // so the jump destination should be reserved as the u16 range.
-                        // Other jump instructions may need to be replaced by this way.
-                        self.write_op(Op::EXTENDED_ARG);
-                        self.write_arg(0);
-                        // in 3.11, POP_JUMP_IF_FALSE is replaced with POP_JUMP_FORWARD_IF_FALSE
-                        // but the numbers are the same, only the way the jumping points are calculated is different.
-                        self.write_op(self.opcode_set.pop_jump_if_false()); // jump to the next case
-                        self.write_arg(0);
-                        self.emit_pop_jump_cache();
+                        let label = match next_arm {
+                            Some(label) => label,
+                            None => {
+                                let label = self.new_label();
+                                next_arm = Some(label);
+                                label
+                            }
+                        };
+                        self.emit_jump(self.opcode_set.pop_jump_if_false(), label);
                         self.stack_dec();
                     }
                 }
@@ -3247,7 +3108,7 @@ impl PyCodeGenerator {
             self.emit_pop_top();
             self.stack_inc();
         }
-        pop_jump_points
+        next_arm
     }
 
     // The WITH implementation is in codegen_v311.rs
@@ -3598,12 +3459,8 @@ impl PyCodeGenerator {
         self.write_op(Op::IS_OP);
         self.write_arg(1);
         self.stack_dec();
-        let idx_pop_jump_if_false = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
-        self.write_op(self.opcode_set.pop_jump_if_false());
-        self.write_arg(0);
-        let pjc = self.emit_pop_jump_cache();
+        let skip = self.new_label();
+        self.emit_jump(self.opcode_set.pop_jump_if_false(), skip);
         self.stack_dec();
         if self.cur_block().loop_host.is_some() {
             // a loop in a loop: the outer one has to stop too
@@ -3618,8 +3475,7 @@ impl PyCodeGenerator {
         }
         self.emit_early_return(false);
         self.stack_dec();
-        let skip = self.lasti() - idx_pop_jump_if_false - 4 - pjc;
-        self.fill_jump(idx_pop_jump_if_false + 1, skip);
+        self.bind(skip);
         self.emit_load_name_instr(tmp);
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
     }
@@ -3674,12 +3530,8 @@ impl PyCodeGenerator {
         let init_stack_len = self.stack_len();
         self.emit_expr(args.remove(0));
         self.emit_to_bool();
-        let pop_jump_point = self.lasti();
-        self.write_op(Op::EXTENDED_ARG);
-        self.write_arg(0);
-        self.write_op(self.opcode_set.pop_jump_if_true());
-        self.write_arg(0);
-        let pjc = self.emit_pop_jump_cache();
+        let passed = self.new_label();
+        self.emit_jump(self.opcode_set.pop_jump_if_true(), passed);
         self.stack_dec();
         if !self.opcode_set.features().load_assertion_error {
             // 3.14: LOAD_ASSERTION_ERROR removed; use LOAD_COMMON_CONSTANT 0
@@ -3698,8 +3550,7 @@ impl PyCodeGenerator {
         self.write_op(Op::RAISE_VARARGS);
         self.write_arg(1);
         self.stack_dec();
-        let idx = self.lasti() - pop_jump_point - 4 - pjc;
-        self.fill_jump(pop_jump_point + 1, idx);
+        self.bind(passed);
         self.emit_load_const(ValueObj::None);
         debug_assert_eq!(self.stack_len(), init_stack_len + 1);
     }
@@ -4266,6 +4117,7 @@ impl PyCodeGenerator {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::NewLocals as u32;
         }
         self.remap_localsplus();
+        self.check_labels();
         self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();
@@ -4607,6 +4459,7 @@ impl PyCodeGenerator {
         }
         // end of flagging
         self.remap_localsplus();
+        self.check_labels();
         self.write_exception_table();
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {
@@ -4919,6 +4772,7 @@ impl PyCodeGenerator {
             self.edit_code(idx_copy_free_vars, nop as usize);
         }
         self.remap_localsplus();
+        self.check_labels();
         self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();
@@ -5301,6 +5155,7 @@ impl PyCodeGenerator {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::NewLocals as u32;
         }
         self.remap_localsplus();
+        self.check_labels();
         self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();

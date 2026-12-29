@@ -98,20 +98,16 @@ impl PyCodeGenerator {
         self.emit_precall_and_call(exit_argc);
         self.emit_pop_top();
         self.emit_load_name_instr(stash);
-        let idx_jump_forward = self.lasti();
-        self.write_op(Op::JUMP_FORWARD);
-        self.write_arg(0);
+        let end = self.new_label();
+        self.emit_short_jump(Op::JUMP_FORWARD, end);
         let handler = self.cur_block_codeobj().code.len();
         self.write_op(Op::PUSH_EXC_INFO);
         self.write_arg(0);
         self.write_op(Op::WITH_EXCEPT_START);
         self.write_arg(0);
         self.emit_to_bool();
-        self.write_op(self.opcode_set.pop_jump_if_true());
-        // skip the four instructions below; the jump counts from after the
-        // cache, which is why the argument does not change when there is one
-        self.write_arg(4);
-        self.emit_pop_jump_cache();
+        let swallow = self.new_label();
+        self.emit_short_jump(self.opcode_set.pop_jump_if_true(), swallow);
         self.write_op(Op::RERAISE);
         self.write_arg(2);
         // where to go if the handler itself raises
@@ -123,6 +119,7 @@ impl PyCodeGenerator {
         self.write_op(Op::RERAISE);
         self.write_arg(1);
         // `__exit__` returned true: the exception is swallowed
+        self.bind(swallow);
         let suppressed = self.cur_block_codeobj().code.len();
         self.write_op(Op::POP_TOP); // the exception
         self.write_arg(0);
@@ -140,7 +137,7 @@ impl PyCodeGenerator {
         }
         // the value of the block that did not finish
         self.emit_load_const(ValueObj::None);
-        self.calc_edit_jump(idx_jump_forward + 1, self.lasti() - idx_jump_forward - 2);
+        self.bind(end);
         let regions = [
             (body_start, body_end, with.holes, handler, false),
             (handler + 2, cleanup, vec![], cleanup, true),

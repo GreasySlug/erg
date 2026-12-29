@@ -518,6 +518,11 @@ fn exec_unary_precedence() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_cmp_narrowing_int() -> Result<(), ()> {
+    expect_success("tests/should_ok/cmp_narrowing_int.er", 0)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

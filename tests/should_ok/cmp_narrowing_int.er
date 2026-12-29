@@ -1,0 +1,24 @@
+# what is less than a `Nat` is not a `Nat`
+f(x: Int) =
+    assert x < 2
+    x + 1
+assert f(-5) == -4
+g(x: Int) =
+    if x >= 2, do: 0, do: x + 1
+assert g(-5) == -4
+g2(x: Int) =
+    if x <= 2, do: x + 1, do: 0
+assert g2(-5) == -4
+g5(x: Int, n: Nat) =
+    if x < n, do: x - 1, do: 0
+assert g5(-5, 3) == -6
+# a `Nat` stays one
+h(x: Nat) =
+    assert x < 2
+    y: Nat = x
+    y
+assert h(1) == 1
+a = 1
+b = 2
+assert -a < b
+assert -a == -1

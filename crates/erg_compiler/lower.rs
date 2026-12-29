@@ -1721,6 +1721,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
+    /// The base for `x < n` and `x <= n`. What is less than a `Nat` need not be one
+    /// (`-5 < 2`): with `Nat` for the base, an `Int` was taken for a `Nat` below
+    /// `assert x < 2`, and `Nat(-5)` is an error at run time.
+    fn cmp_guard_upper_base(&self, rhs: &TyParam) -> Type {
+        let base = self.cmp_guard_base(rhs);
+        if self.module.context.subtype_of(&base, &Type::Nat) {
+            Type::Int
+        } else {
+            base
+        }
+    }
+
     /// Convert an ordering-comparison operand to a type parameter for narrowing,
     /// but refuse to narrow against a *constructed* value such as `Float(2.0)`
     /// (the desugaring of `2.0f64`): a call is not a compile-time constant, and
@@ -1810,7 +1822,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             TokenKind::Less => {
                 let rhs = self.cmp_guard_operand(rhs)?;
-                let t = self.cmp_guard_base(&rhs);
+                let t = self.cmp_guard_upper_base(&rhs);
                 let varname = self.fresh_gen.fresh_varname();
                 let pred = Predicate::lt(varname.clone(), rhs);
                 let refine = refinement(varname, t, pred);
@@ -1818,7 +1830,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             TokenKind::LessEq => {
                 let rhs = self.cmp_guard_operand(rhs)?;
-                let t = self.cmp_guard_base(&rhs);
+                let t = self.cmp_guard_upper_base(&rhs);
                 let varname = self.fresh_gen.fresh_varname();
                 let pred = Predicate::le(varname.clone(), rhs);
                 let refine = refinement(varname, t, pred);

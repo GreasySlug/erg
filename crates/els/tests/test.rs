@@ -1605,6 +1605,31 @@ fn test_did_change_configuration() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The hints of the linter quote the source.
+#[cfg(feature = "lint")]
+#[test]
+#[exec_new_thread]
+fn test_lint_hint_quotes_the_source() -> Result<(), Box<dyn std::error::Error>> {
+    let (path, uri) = scratch_file("lint_hint.er", "l = [1, 2]\nprint! l[0] * 1\n")?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify::<DidChangeConfiguration>(DidChangeConfigurationParams {
+        settings: json!({ "els": { "enable": ["lint"] } }),
+    })?;
+    client.notify_open(&path.to_string_lossy())?;
+    loop {
+        let diags = wait_nonempty_diagnostics_for(&mut client, &uri)?;
+        if diags
+            .diagnostics
+            .iter()
+            .any(|diag| diag.message.contains("write more succinctly: l[0]"))
+        {
+            return Ok(());
+        }
+    }
+}
+
 /// Pull diagnostics return the same stored errors as publishDiagnostics, and a
 /// matching `previousResultId` comes back as Unchanged.
 #[test]
@@ -1987,8 +2012,11 @@ fn test_string_ids() -> Result<(), Box<dyn std::error::Error>> {
             "params": { "id": id },
         }))?;
     }
+    // the answer has the id as it was sent, not a number read out of it
     for (id, method) in [
         ("77", "textDocument/prepareRename"),
+        ("abc", "textDocument/hover"),
+        ("def", "textDocument/unknownMethod"),
         ("78", "textDocument/rename"),
     ] {
         client.server.dispatch(json!({
@@ -2001,6 +2029,12 @@ fn test_string_ids() -> Result<(), Box<dyn std::error::Error>> {
                 "newName": "y",
             },
         }))?;
+    }
+    for id in ["77", "abc", "def", "78"] {
+        let answered = |msg: &serde_json::Value| msg.get("id") == Some(&json!(id));
+        while !client.responses.iter().any(answered) {
+            client.wait_messages(1)?;
+        }
     }
     Ok(())
 }

@@ -161,7 +161,11 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             "exec"
         };
         let mut checker = self.get_checker(path.clone());
-        let (artifact, status) = match checker.build(code.into(), mode) {
+        let code: String = code.into();
+        // for the linter to quote
+        #[cfg(feature = "lint")]
+        let src = code.clone();
+        let (artifact, status) = match checker.build(code, mode) {
             Ok(artifact) => {
                 #[cfg(feature = "lint")]
                 let mut artifact = artifact;
@@ -173,6 +177,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 {
                     use erg_common::traits::Stream;
                     let mut linter = erg_linter::Linter::new(self.cfg.inherit(path.clone()));
+                    linter.set_source(src);
                     let warns = linter.lint(&artifact.object);
                     artifact.warns.extend(warns);
                 }

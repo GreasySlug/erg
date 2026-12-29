@@ -129,6 +129,13 @@ impl Linter {
         New::new(cfg)
     }
 
+    /// The text of the module to be linted, which hints quote.
+    /// [`Linter::lint`] is given only the HIR; without this the hints show
+    /// the HIR notation.
+    pub fn set_source(&mut self, src: impl Into<String>) {
+        self.src = src.into();
+    }
+
     pub(crate) fn caused_by(&self) -> String {
         self.builder.get_context().unwrap().context.caused_by()
     }
@@ -179,7 +186,7 @@ impl Linter {
             text.push(closer);
         }
         let text = text.trim();
-        (complete && !text.is_empty()).then(|| text.to_string())
+        (!text.is_empty()).then(|| text.to_string())
     }
 
     /// Whether `name` resolves to a built-in in the module scope.
@@ -199,7 +206,7 @@ impl Linter {
     }
 
     pub fn lint_from_string(&mut self, src: String) -> Result<CompileWarnings, ErrorArtifact> {
-        self.src.clone_from(&src);
+        self.set_source(src.clone());
         let art = self.builder.build(src, "exec")?;
         self.warns.extend(art.warns);
         let warns = self.lint(&art.object);

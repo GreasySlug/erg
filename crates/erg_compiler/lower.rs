@@ -1847,12 +1847,27 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             TokenKind::OrOp => self.version_condition(&lhs.expr) != Some(true),
             _ => true,
         };
+        let narrowed = match bin.op.kind {
+            TokenKind::AndOp => self.narrow_operand(lhs.expr.ref_t(), false),
+            TokenKind::OrOp => self.narrow_operand(lhs.expr.ref_t(), true),
+            _ => vec![],
+        };
         let rhs = self
             .lower_branch(rhs, None, is_run)
             .unwrap_or_else(|(expr, errs)| {
                 errors.extend(errs);
                 expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::new(vec![])))
             });
+        for (name, vi) in narrowed.into_iter().rev() {
+            match vi {
+                Some(vi) => {
+                    self.module.context.locals.insert(name, vi);
+                }
+                None => {
+                    self.module.context.locals.remove(&name);
+                }
+            }
+        }
         let rhs = hir::PosArg::new(rhs);
         let mut args = [lhs, rhs];
         let mut vi = self
@@ -1913,6 +1928,53 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         } else {
             Err((bin, errors))
         }
+    }
+
+    /// Narrow by what the left operand of `and` (`or`, if `negated`) says while the right
+    /// one, which is evaluated only if it holds (does not hold), is lowered.
+    /// Returns what the narrowed variables were in this scope, to put back.
+    fn narrow_operand(&mut self, cond_t: &Type, negated: bool) -> Vec<(VarName, Option<VarInfo>)> {
+        let mut guards = vec![];
+        if negated {
+            // as for an `else` block
+            if let Some(guard) = Self::negatable_guard(cond_t) {
+                guards.push(GuardType::new(
+                    guard.namespace.clone(),
+                    *guard.target.clone(),
+                    self.module.context.complement(&guard.to),
+                ));
+            }
+        } else {
+            let mut types = vec![cond_t];
+            while let Some(t) = types.pop() {
+                match t {
+                    Type::Guard(guard) => guards.push(guard.clone()),
+                    Type::And(tys, _) => types.extend(tys),
+                    _ => {}
+                }
+            }
+        }
+        let mut narrowed = vec![];
+        for guard in guards {
+            let name = match guard.target.as_ref() {
+                CastTarget::Var { name, .. } | CastTarget::Arg { name, .. } => name.clone(),
+                CastTarget::Expr(_) => continue,
+            };
+            let ctx = &self.module.context;
+            let castable = ctx
+                .get_var_kv(&name)
+                .is_some_and(|(_, vi)| ctx.recover_typarams(&vi.t, &guard).is_ok());
+            if !castable {
+                continue;
+            }
+            let name = VarName::from_str(name);
+            let before = self.module.context.locals.get(&name).cloned();
+            // cannot fail, as it was just seen to be castable
+            if self.module.context.cast(guard, None, &mut vec![]).is_ok() {
+                narrowed.push((name, before));
+            }
+        }
+        narrowed
     }
 
     /// The lower bound of an as-yet unresolved alternative, so that the union

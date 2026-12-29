@@ -1,0 +1,38 @@
+f x: Int or NoneType =
+    if x != None and x > 0:
+        do: 1
+        do: 0
+g x: Int or NoneType =
+    if x == None or x > 0:
+        do: 1
+        do: 0
+assert f(1) == 1
+assert f(-1) == 0
+assert f(None) == 0
+assert g(None) == 1
+assert g(1) == 1
+assert g(-1) == 0
+h x: Int or Str =
+    isinstance(x, Int) and x + 1 > 0
+assert h(1)
+assert not h("a")
+i x: Int or NoneType, y: Int or NoneType =
+    x != None and y != None and x + y > 0
+assert i(1, 2)
+assert not i(None, 2)
+assert not i(1, None)
+k(x: Int or NoneType) =
+    b = x == None or x >= 0
+    c = x != None and x >= 0
+    b and c
+assert k(1)
+assert not k(None)
+o as Int or NoneType = 1
+p = o != None and o > 0
+q as Int or NoneType = o
+assert p
+print! q
+w x: Int or NoneType =
+    ok = [o | _ <- [1]]
+    x != None and [y + x | y <- [1]] != [] and ok != []
+assert w(1)

@@ -458,6 +458,11 @@ fn exec_sum_sorted() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_and_or_narrowing() -> Result<(), ()> {
+    expect_success("tests/should_ok/and_or_narrowing.er", 0)
+}
+
+#[test]
 fn exec_closure_over_params_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/closure_over_params.er", 0, 1)
 }
@@ -480,6 +485,11 @@ fn exec_sum_sorted_err() -> Result<(), ()> {
 #[test]
 fn exec_trait_methods_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/trait_methods.er", 1, 1)
+}
+
+#[test]
+fn exec_and_or_narrowing_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/and_or_narrowing.er", 0, 2)
 }
 
 #[test]

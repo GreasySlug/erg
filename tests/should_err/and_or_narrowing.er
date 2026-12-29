@@ -1,0 +1,7 @@
+f x: Int or NoneType =
+    a = x != None and x > 0
+    b = x + 1 # ERR
+    a, b
+g x: Int or NoneType =
+    x == None and x > 0 # ERR
+print! f, g

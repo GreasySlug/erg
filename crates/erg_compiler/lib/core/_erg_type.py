@@ -41,6 +41,11 @@ class StructuralType:
         return hash(("Structural", self.base))
 
 
+def set_type__(elem, length):
+    """`{elem; length}` as a type. `None` accepts anything."""
+    return GenericAlias(set, (elem, length))
+
+
 def is_type(x) -> bool:
     return isinstance(x, (type, GenericAlias, UnionType, StructuralType))
 

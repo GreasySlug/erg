@@ -15,7 +15,7 @@ The checks may fail on the first run even if there are no bugs, in which case yo
 * Python3 interpreter (3.11~3.15)
 
 If you want to check the behavior of Erg in various versions, it is recommended to install such as [pyenv](https://github.com/pyenv/pyenv) or [uv](https://github.com/astral-sh/uv).
-The CI matrix runs all of them; `tests/bytecode312` to `tests/bytecode315` hold bytecode test suites for the individual versions.
+The CI matrix runs all of them; `tests/bytecode/run_tests.sh` runs the bytecode tests with every version installed (or with one: `run_tests.sh 3.14`).
 
 ## Recommendation
 

@@ -194,7 +194,8 @@ self.write_instr(self.opcode_set.call());  // u8, already correct for target ver
 5. Check for new/removed/changed cache entries and update `cache_entries_*()` methods
 6. Check for semantic changes (stack layout, instruction format, calling convention)
 7. Widen `PythonVersion::SUPPORTED_MINORS` and add the magic number range to `opt_ver_from_magic_num()`
-8. Add `tests/bytecodeNNN/` with `.er` test files, `python_ref/*.py`, `run_tests.sh`, `compare_bytecode.sh`
+8. Add the version to `SUPPORTED` in `tests/bytecode/find_python.sh`, and tests of what changed to
+   `tests/bytecode/` (every version runs all of them)
 
 **Common pitfalls when adding versions:**
 
@@ -394,14 +395,11 @@ glue patches need no name.
 ### Bytecode Test Suites
 
 ```bash
-# Run version-specific tests
-bash tests/bytecode312/run_tests.sh [python_path]
-bash tests/bytecode313/run_tests.sh [python_path]
-bash tests/bytecode314/run_tests.sh [python_path]
-bash tests/bytecode315/run_tests.sh [python_path]
+# Run the same programs with every supported Python installed, or with those given
+bash tests/bytecode/run_tests.sh [version or python_path]...
 
 # Compare Erg vs CPython bytecode
-bash tests/bytecode314/compare_bytecode.sh [python_path] [test_name]
+bash tests/bytecode/compare_bytecode.sh <version or python_path> [test_name]
 ```
 
 ## ELS (Erg Language Server) Architecture

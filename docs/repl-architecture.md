@@ -545,7 +545,7 @@ pub struct DummyVM {
 
 ## 8. テストインフラ
 
-### DummyREPL (テスト用) - `tests/common.rs`
+### DummyREPL (テスト用) - `tests/common/mod.rs`
 
 ユーザー入力をシミュレートするテストヘルパー:
 

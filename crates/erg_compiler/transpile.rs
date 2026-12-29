@@ -755,7 +755,7 @@ impl PyScriptGenerator {
                 self.load_builtin_types_if_not();
                 self.load_module_if_not("_erg_patch");
             }
-            "convert_mut__" | "cell_as__" | "func_as__" => {
+            "convert_mut__" | "cell_as__" | "func_as__" | "set_type__" => {
                 self.load_builtin_types_if_not();
             }
             "CodeType" => self.import_name_if_not("types", name),

@@ -60,6 +60,17 @@ fn check_files(
     code: &'static str,
     minor: u8,
 ) -> Checked {
+    check_all(name, files, vec![code], minor).remove(0)
+}
+
+/// Checks each of `codes` as a program of its own. The builtins and the imported modules are
+/// set up only once: in a debug build that takes far longer than the check itself.
+fn check_all(
+    name: &'static str,
+    files: &[(&'static str, &'static str)],
+    codes: Vec<&'static str>,
+    minor: u8,
+) -> Vec<Checked> {
     let files = files.to_vec();
     let run = move || {
         let dir: PathBuf = temp_dir().join(format!("erg_avail_{}_{name}_{minor}", process::id()));
@@ -68,29 +79,37 @@ fn check_files(
             fs::write(dir.join(file), content).unwrap();
         }
         fs::write(dir.join("decls.py"), "").unwrap();
-        let main = dir.join("main.er");
-        fs::write(&main, code).unwrap();
-        let mut cfg = ErgConfig::with_main_path(main);
-        cfg.target_version = Some(PythonVersion::new(3, Some(minor), Some(0)));
-        let shared = SharedCompilerResource::new(cfg.copy());
-        let mut builder = PackageBuilder::inherit(cfg, shared);
-        let (warns, errs) = match builder.build(code.to_string(), "exec") {
-            Ok(art) => (art.warns, vec![]),
-            Err(art) => (
-                art.warns,
-                art.errors
-                    .iter()
-                    .map(|err| remove_style(&err.core.main_message))
-                    .collect(),
-            ),
+        let config = |main: PathBuf| {
+            let mut cfg = ErgConfig::with_main_path(main);
+            cfg.target_version = Some(PythonVersion::new(3, Some(minor), Some(0)));
+            cfg
         };
+        let shared = SharedCompilerResource::new(config(dir.join("main.er")));
+        let mut checked = vec![];
+        for (i, code) in codes.into_iter().enumerate() {
+            let main = dir.join(format!("main{i}.er"));
+            fs::write(&main, code).unwrap();
+            let shared = shared.inherit(main.clone());
+            let mut builder = PackageBuilder::inherit(config(main), shared);
+            let (warns, errs) = match builder.build(code.to_string(), "exec") {
+                Ok(art) => (art.warns, vec![]),
+                Err(art) => (
+                    art.warns,
+                    art.errors
+                        .iter()
+                        .map(|err| remove_style(&err.core.main_message))
+                        .collect(),
+                ),
+            };
+            let warns = warns
+                .iter()
+                .filter(|warn| warn.core.kind == ErrorKind::AttributeWarning)
+                .map(|warn| remove_style(&warn.core.main_message))
+                .collect();
+            checked.push(Checked { warns, errs });
+        }
         fs::remove_dir_all(&dir).unwrap();
-        let warns = warns
-            .iter()
-            .filter(|warn| warn.core.kind == ErrorKind::AttributeWarning)
-            .map(|warn| remove_style(&warn.core.main_message))
-            .collect();
-        Checked { warns, errs }
+        checked
     };
     exec_new_thread(run, name)
 }
@@ -299,7 +318,7 @@ else:
 fn guarded() {
     const IMPORTS: &str = "sys = pyimport \"sys\"\nd = pyimport \"./decls\"\n";
     // (the code, the warnings for 3.12, those for 3.13)
-    for (code, old, new) in [
+    let cases = [
         (
             "if! sys.version_info.minor >= 13, do!:\n    print! d.New\n",
             0,
@@ -511,10 +530,16 @@ fn guarded() {
             1,
             0,
         ),
-    ] {
-        let code: &'static str = Box::leak(format!("{IMPORTS}{code}").into_boxed_str());
-        for (minor, expected) in [(12, old), (13, new)] {
-            let checked = check("guarded", DECLS, code, minor);
+    ];
+    let codes = cases
+        .iter()
+        .map(|(code, ..)| &*Box::leak(format!("{IMPORTS}{code}").into_boxed_str()))
+        .collect::<Vec<&'static str>>();
+    for minor in [12, 13] {
+        let results = check_all("guarded", &[("decls.d.er", DECLS)], codes.clone(), minor);
+        assert_eq!(results.len(), cases.len());
+        for ((code, old, new), checked) in cases.iter().zip(results) {
+            let expected = if minor == 12 { *old } else { *new };
             assert!(
                 checked.errs.is_empty(),
                 "3.{minor}\n{code}{:?}",

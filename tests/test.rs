@@ -623,6 +623,11 @@ fn exec_mut_conversion() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_match_collection() -> Result<(), ()> {
+    expect_success("tests/should_ok/match_collection.er", 0)
+}
+
+#[test]
 fn exec_mut_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_pattern.er", 0)
 }
@@ -912,22 +917,22 @@ fn exec_advanced_type_spec_err() -> Result<(), ()> {
 
 #[test]
 fn exec_either_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/either.er", 0, 5)
+    expect_compile_failure("tests/should_err/either.er", 5, 5)
 }
 
 #[test]
 fn exec_option_mut_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/option_mut.er", 0, 3)
+    expect_compile_failure("tests/should_err/option_mut.er", 1, 3)
 }
 
 #[test]
 fn exec_option_result_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/option_result.er", 0, 4)
+    expect_compile_failure("tests/should_err/option_result.er", 4, 4)
 }
 
 #[test]
 fn exec_panic_type_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/panic_type.er", 0, 3)
+    expect_compile_failure("tests/should_err/panic_type.er", 3, 3)
 }
 
 #[test]
@@ -982,7 +987,7 @@ fn exec_coercion_err() -> Result<(), ()> {
 
 #[test]
 fn exec_collection_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/collection.er", 0, 5)
+    expect_compile_failure("tests/should_err/collection.er", 1, 5)
 }
 
 #[test]
@@ -1012,7 +1017,7 @@ fn exec_dict_err() -> Result<(), ()> {
 
 #[test]
 fn exec_err_import() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/err_import.er", 0, 9)
+    expect_compile_failure("tests/should_err/err_import.er", 3, 9)
 }
 
 #[test]
@@ -1032,7 +1037,7 @@ fn exec_overloaded_operator() -> Result<(), ()> {
 
 #[test]
 fn exec_impl_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/impl.er", 2, 2)
+    expect_compile_failure("tests/should_err/impl.er", 0, 2)
 }
 
 #[test]
@@ -1108,7 +1113,7 @@ fn exec_invalid_param() -> Result<(), ()> {
 
 #[test]
 fn exec_move_check() -> Result<(), ()> {
-    expect_compile_failure("examples/move_check.er", 1, 1)
+    expect_compile_failure("examples/move_check.er", 0, 1)
 }
 
 #[test]
@@ -1157,12 +1162,12 @@ fn exec_recursive_const_err() -> Result<(), ()> {
 
 #[test]
 fn exec_const_nonconst_call_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/const_nonconst_call.er", 0, 1)
+    expect_compile_failure("tests/should_err/const_nonconst_call.er", 1, 1)
 }
 
 #[test]
 fn exec_const_op_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/const_op.er", 0, 5)
+    expect_compile_failure("tests/should_err/const_op.er", 5, 5)
 }
 
 #[test]
@@ -1336,7 +1341,7 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
 
 #[test]
 fn exec_if_union_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/if_union.er", 0, 5)
+    expect_compile_failure("tests/should_err/if_union.er", 5, 5)
 }
 
 #[test]
@@ -1351,7 +1356,7 @@ fn exec_mut_conversion_move_err() -> Result<(), ()> {
 
 #[test]
 fn exec_mut_variance_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/mut_variance.er", 0, 15)
+    expect_compile_failure("tests/should_err/mut_variance.er", 5, 15)
 }
 
 #[test]
@@ -1361,12 +1366,12 @@ fn exec_mut_set_method_err() -> Result<(), ()> {
 
 #[test]
 fn exec_patch_base_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/patch_base.er", 1, 1)
+    expect_compile_failure("tests/should_err/patch_base.er", 0, 1)
 }
 
 #[test]
 fn exec_mut_enum_type_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/mut_enum_type.er", 0, 2)
+    expect_compile_failure("tests/should_err/mut_enum_type.er", 1, 2)
 }
 
 #[test]
@@ -1411,12 +1416,12 @@ fn exec_chained_comparison_err() -> Result<(), ()> {
 
 #[test]
 fn exec_unfoldable_const_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/unfoldable_const.er", 0, 8)
+    expect_compile_failure("tests/should_err/unfoldable_const.er", 7, 8)
 }
 
 #[test]
 fn exec_stateful_const_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/stateful_const.er", 0, 7)
+    expect_compile_failure("tests/should_err/stateful_const.er", 9, 7)
 }
 
 #[test]
@@ -1436,7 +1441,7 @@ fn exec_side_effect() -> Result<(), ()> {
 
 #[test]
 fn exec_side_effect_test() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/side_effect.er", 6, 6)
+    expect_compile_failure("tests/should_err/side_effect.er", 7, 6)
 }
 
 #[test]
@@ -1446,7 +1451,7 @@ fn exec_structural_err() -> Result<(), ()> {
 
 #[test]
 fn exec_structural_ambiguity_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/structural_ambiguity.er", 0, 2)
+    expect_compile_failure("tests/should_err/structural_ambiguity.er", 2, 2)
 }
 
 #[test]
@@ -1482,7 +1487,7 @@ fn exec_list_in_list_err() -> Result<(), ()> {
 
 #[test]
 fn exec_tuple_ord_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/tuple_ord.er", 0, 9)?;
+    expect_compile_failure("tests/should_err/tuple_ord.er", 1, 9)?;
     let cannot = "elements of the tuples cannot be compared:";
     expect_error_msgs(
         "tests/should_err/tuple_ord.er",
@@ -1501,17 +1506,17 @@ fn exec_tuple_ord_err() -> Result<(), ()> {
 
 #[test]
 fn exec_trait_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/trait.er", 1, 1)
+    expect_compile_failure("tests/should_err/trait.er", 2, 1)
 }
 
 #[test]
 fn exec_try_op_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/try_op.er", 0, 4)
+    expect_compile_failure("tests/should_err/try_op.er", 4, 4)
 }
 
 #[test]
 fn exec_unwrap_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/unwrap.er", 0, 5)
+    expect_compile_failure("tests/should_err/unwrap.er", 5, 5)
 }
 
 #[test]
@@ -1546,12 +1551,12 @@ fn exec_mut_err() -> Result<(), ()> {
 
 #[test]
 fn exec_narrowing_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/narrowing.er", 0, 2)
+    expect_compile_failure("tests/should_err/narrowing.er", 2, 2)
 }
 
 #[test]
 fn exec_mut_type_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/mut_type.er", 0, 3)
+    expect_compile_failure("tests/should_err/mut_type.er", 1, 3)
 }
 
 #[test]
@@ -1586,12 +1591,12 @@ fn exec_quantified_err() -> Result<(), ()> {
 
 #[test]
 fn exec_type_app_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/type_app.er", 0, 7)
+    expect_compile_failure("tests/should_err/type_app.er", 5, 7)
 }
 
 #[test]
 fn exec_reassign_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/reassign.er", 0, 4)
+    expect_compile_failure("tests/should_err/reassign.er", 4, 4)
 }
 
 #[test]

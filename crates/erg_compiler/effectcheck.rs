@@ -616,13 +616,11 @@ impl<'c> SideEffectChecker<'c> {
                 Set::Normal(set) => any_arg(&set.elems),
                 Set::WithLength(set) => Self::is_impure(&set.elem) || Self::is_impure(&set.len),
             },
-            Expr::Dict(dict) => match dict {
-                Dict::Normal(dict) => dict
-                    .kvs
-                    .iter()
-                    .any(|kv| Self::is_impure(&kv.key) || Self::is_impure(&kv.value)),
-                _ => true,
-            },
+            Expr::Dict(Dict::Normal(dict)) => dict
+                .kvs
+                .iter()
+                .any(|kv| Self::is_impure(&kv.key) || Self::is_impure(&kv.value)),
+            Expr::Dict(_) => true,
             Expr::Record(rec) => rec.attrs.iter().any(|attr| {
                 attr.sig.is_procedural() || attr.body.block.iter().any(Self::is_impure)
             }),

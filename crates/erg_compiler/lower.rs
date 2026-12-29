@@ -4412,7 +4412,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             // the name as written (`T`), not the typed dump of the expression
             let class = sup_class
                 .local_name()
-                .map_or_else(|| sup_class.to_string_notype(), |name| name.to_string());
+                .map_or_else(|| gen_type.typ().to_string(), |name| name.to_string());
             let sub = sub_sig.ident().inspect();
             let hint = if matches!(gen_type, GenTypeObj::Trait(_) | GenTypeObj::Subtrait(_)) {
                 // a trait is not inherited but implemented
@@ -4449,6 +4449,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 .get_nominal_type_ctx(t)
                 .is_some_and(|ctx| ctx.kind.is_trait());
             if is_trait {
+                // `Iterable(Int)` is no name: the type then, not the dump of the expression
                 let class = sup_class
                     .local_name()
                     .map_or_else(|| sup_class.to_string_notype(), |name| name.to_string());

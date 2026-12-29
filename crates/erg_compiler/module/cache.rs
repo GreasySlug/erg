@@ -1,6 +1,9 @@
 use std::borrow::Borrow;
 use std::fmt;
 use std::hash::Hash;
+use std::path::Path;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use erg_common::Str;
 use erg_common::config::ErgConfig;
@@ -17,6 +20,8 @@ use crate::build_package::CheckStatus;
 use crate::context::ModuleContext;
 use crate::hir::HIR;
 use crate::ty::ValueObj;
+
+const BUILTINS: &str = "<builtins>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ModId(usize);
@@ -116,9 +121,16 @@ impl IRs {
 /// Caches checked modules.
 /// In addition to being queried here when re-imported, it is also used when linking
 /// (Erg links all scripts defined in erg and outputs them to a single pyc file).
+///
+/// The entries are boxed because references to them are held without the lock (`raw_*`)
+/// while other threads register modules. Not boxed, they would be moved when the
+/// dictionary grows, and the references would dangle.
 #[derive(Debug, Default)]
 pub struct ModuleCache {
-    cache: Dict<NormalizedPathBuf, ModuleEntry>,
+    cache: Dict<NormalizedPathBuf, Box<ModuleEntry>>,
+    /// The context of `<builtins>` in `cache`, or null if there is none. It is looked up
+    /// without the lock, and `cache` cannot be while it may be written to.
+    builtins: AtomicPtr<ModuleContext>,
     last_id: usize,
 }
 
@@ -134,10 +146,14 @@ impl fmt::Display for ModuleCache {
 
 impl IntoIterator for ModuleCache {
     type Item = (NormalizedPathBuf, ModuleEntry);
-    type IntoIter = <Dict<NormalizedPathBuf, ModuleEntry> as IntoIterator>::IntoIter;
+    type IntoIter = std::vec::IntoIter<Self::Item>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.cache.into_iter()
+        self.cache
+            .into_iter()
+            .map(|(path, entry)| (path, *entry))
+            .collect::<Vec<_>>()
+            .into_iter()
     }
 }
 
@@ -145,22 +161,49 @@ impl ModuleCache {
     pub fn new() -> Self {
         Self {
             cache: Dict::new(),
+            builtins: AtomicPtr::new(null_mut()),
             last_id: 0,
         }
+    }
+
+    /// Every entry has to be added by this.
+    fn insert(&mut self, path: NormalizedPathBuf, entry: ModuleEntry) {
+        self.insert_boxed(path, Box::new(entry));
+    }
+
+    fn insert_boxed(&mut self, path: NormalizedPathBuf, entry: Box<ModuleEntry>) {
+        let is_builtins = &*path == Path::new(BUILTINS);
+        self.cache.insert(path, entry);
+        if is_builtins {
+            let entry = self.cache.get_mut(Path::new(BUILTINS)).unwrap();
+            self.builtins.store(&mut entry.module, Ordering::Release);
+        }
+    }
+
+    /// Every entry has to be removed by this.
+    fn remove_boxed<Q: Eq + Hash + ?Sized>(&mut self, path: &Q) -> Option<Box<ModuleEntry>>
+    where
+        NormalizedPathBuf: Borrow<Q>,
+    {
+        let entry = self.cache.remove(path)?;
+        if std::ptr::eq(self.builtins.load(Ordering::Acquire), &entry.module) {
+            self.builtins.store(null_mut(), Ordering::Release);
+        }
+        Some(entry)
     }
 
     pub fn get<P: Eq + Hash + ?Sized>(&self, path: &P) -> Option<&ModuleEntry>
     where
         NormalizedPathBuf: Borrow<P>,
     {
-        self.cache.get(path)
+        self.cache.get(path).map(|entry| &**entry)
     }
 
     pub fn get_mut<Q: Eq + Hash + ?Sized>(&mut self, path: &Q) -> Option<&mut ModuleEntry>
     where
         NormalizedPathBuf: Borrow<Q>,
     {
-        self.cache.get_mut(path)
+        self.cache.get_mut(path).map(|entry| &mut **entry)
     }
 
     pub fn register(
@@ -174,14 +217,14 @@ impl ModuleCache {
         self.last_id += 1;
         let id = ModId::new(self.last_id);
         let entry = ModuleEntry::new(id, ast, hir, ctx, status);
-        self.cache.insert(path, entry);
+        self.insert(path, entry);
     }
 
     pub fn remove<Q: Eq + Hash + ?Sized>(&mut self, path: &Q) -> Option<ModuleEntry>
     where
         NormalizedPathBuf: Borrow<Q>,
     {
-        self.cache.remove(path)
+        self.remove_boxed(path).map(|entry| *entry)
     }
 
     pub fn remove_by_id(&mut self, id: ModId) -> Option<ModuleEntry> {
@@ -209,26 +252,28 @@ impl ModuleCache {
     }
 
     pub fn rename_path(&mut self, old: &NormalizedPathBuf, new: NormalizedPathBuf) {
-        if let Some(entry) = self.cache.remove(old) {
-            self.cache.insert(new, entry);
+        if let Some(entry) = self.remove_boxed(old) {
+            self.insert_boxed(new, entry);
         }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&NormalizedPathBuf, &ModuleEntry)> {
-        self.cache.iter()
+        self.cache.iter().map(|(path, entry)| (path, &**entry))
     }
 
     pub fn values(&self) -> impl Iterator<Item = &ModuleEntry> {
-        self.cache.values()
+        self.cache.values().map(|entry| &**entry)
     }
 
     pub fn clear(&mut self) {
+        self.builtins.store(null_mut(), Ordering::Release);
         self.cache.clear();
     }
 
     pub fn take(&mut self) -> Self {
         Self {
             cache: std::mem::take(&mut self.cache),
+            builtins: AtomicPtr::new(self.builtins.swap(null_mut(), Ordering::AcqRel)),
             last_id: self.last_id,
         }
     }
@@ -315,11 +360,14 @@ impl SharedModuleCache {
     }
 
     // HACK: <builtins> is referenced very frequently and mutable references are not taken,
-    // so it can be take without lock.
+    // so it can be taken without lock.
     pub fn raw_ref_builtins_ctx(&self) -> Option<&ModuleContext> {
-        let ref_ = unsafe { self.0.as_ptr().as_ref().unwrap() };
-        ref_.get(std::path::Path::new("<builtins>"))
-            .map(|entry| &entry.module)
+        // Only this field is looked at: another thread may be writing to the others.
+        // The context is boxed and stays where it is when modules are registered.
+        unsafe {
+            let builtins = &(*self.0.as_ptr()).builtins;
+            builtins.load(Ordering::Acquire).as_ref()
+        }
     }
 
     pub fn register<P: Into<NormalizedPathBuf>>(
@@ -336,7 +384,7 @@ impl SharedModuleCache {
     }
 
     pub fn insert(&self, path: NormalizedPathBuf, entry: ModuleEntry) {
-        self.0.borrow_mut().cache.insert(path, entry);
+        self.0.borrow_mut().insert(path, entry);
     }
 
     pub fn remove<Q: Eq + Hash + ?Sized>(&self, path: &Q) -> Option<ModuleEntry>
@@ -373,7 +421,7 @@ impl SharedModuleCache {
     }
 
     pub fn initialize(&self) {
-        let builtin_path = NormalizedPathBuf::from("<builtins>");
+        let builtin_path = NormalizedPathBuf::from(BUILTINS);
         let Some(builtin) = self.remove(&builtin_path) else {
             return;
         };
@@ -391,20 +439,23 @@ impl SharedModuleCache {
         self.0.borrow_mut().rename_path(path, new.into());
     }
 
-    pub fn ref_inner(&self) -> MappedRwLockReadGuard<'_, Dict<NormalizedPathBuf, ModuleEntry>> {
+    pub fn ref_inner(
+        &self,
+    ) -> MappedRwLockReadGuard<'_, Dict<NormalizedPathBuf, Box<ModuleEntry>>> {
         RwLockReadGuard::map(self.0.borrow(), |mc| &mc.cache)
     }
 
     pub fn raw_values(&self) -> impl Iterator<Item = &ModuleEntry> {
         let _ref = self.0.borrow();
         let ref_ = unsafe { self.0.as_ptr().as_ref().unwrap() };
-        ref_.values()
+        // collected under the lock: the dictionary may change while it is iterated over
+        ref_.values().collect::<Vec<_>>().into_iter()
     }
 
     pub fn raw_iter(&self) -> impl Iterator<Item = (&NormalizedPathBuf, &ModuleEntry)> {
         let _ref = self.0.borrow();
         let ref_ = unsafe { self.0.as_ptr().as_ref().unwrap() };
-        ref_.iter()
+        ref_.iter().collect::<Vec<_>>().into_iter()
     }
 
     pub fn take(&self) -> ModuleCache {

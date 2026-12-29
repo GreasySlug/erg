@@ -2898,9 +2898,16 @@ impl Parser {
                             "english" => "expect: decorator",
                         ))
                     })?;
-                let Expr::Def(mut def) = expr else {
-                    // self.restore(other);
-                    return self.skip_and_throw_syntax_err();
+                let mut def = match expr {
+                    Expr::Def(def) => def,
+                    // `@since("3.13")` of a declaration (`.d.er` only: checked in lowering)
+                    Expr::TypeAscription(tasc) => {
+                        return Ok(Expr::TypeAscription(tasc.with_decorators(decos)));
+                    }
+                    _ => {
+                        // self.restore(other);
+                        return self.skip_and_throw_syntax_err();
+                    }
                 };
                 match def.sig {
                     Signature::Subr(mut subr) => {

@@ -6537,6 +6537,9 @@ impl AscriptionKind {
 pub struct TypeAscription {
     pub expr: Box<Expr>,
     pub t_spec: TypeSpecWithOp,
+    /// `@since("3.13")` / `@until("3.12")` of a declaration in a `.d.er` file.
+    /// Whoever rebuilds an ascription has to hand them on ([`Self::with_decorators`])
+    pub decorators: HashSet<Decorator>,
 }
 
 impl NestedDisplay for TypeAscription {
@@ -6562,11 +6565,17 @@ impl TypeAscription {
         Self {
             expr: Box::new(expr),
             t_spec,
+            decorators: HashSet::new(),
         }
     }
 }
 
 impl TypeAscription {
+    pub fn with_decorators(mut self, decorators: HashSet<Decorator>) -> Self {
+        self.decorators = decorators;
+        self
+    }
+
     pub fn kind(&self) -> AscriptionKind {
         self.t_spec.ascription_kind()
     }

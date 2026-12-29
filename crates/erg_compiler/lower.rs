@@ -1353,6 +1353,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 ) {
                     Triple::Ok(vi) => {
                         self.inc_ref(attr.ident.inspect(), &vi, &attr.ident.name);
+                        self.check_availability(&attr.ident, &vi);
                         vi
                     }
                     Triple::Err(errs) => {
@@ -1463,6 +1464,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             )
         };
         self.inc_ref(ident.inspect(), &vi, &ident.name);
+        self.check_availability(&ident, &vi);
         if let Some(expect) = expect
             && let Err(_errs) = self
                 .module
@@ -2253,6 +2255,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
         let attr_name = if let Some(attr_name) = call.attr_name {
             self.inc_ref(attr_name.inspect(), &vi, &attr_name.name);
+            self.check_availability(&attr_name, &vi);
             Some(hir::Identifier::new(attr_name, None, vi))
         } else {
             if let hir::Expr::Call(call) = &obj {
@@ -4716,6 +4719,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         expect: Option<&Type>,
     ) -> Failable<hir::TypeAscription> {
         log!(info "entered {}({tasc})", fn_name!());
+        self.deny_decorated_ascription(&tasc);
         let mut errors = LowerErrors::empty();
         let kind = tasc.kind();
         let spec_t = match self
@@ -4803,6 +4807,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
 
     fn lower_decl(&mut self, tasc: ast::TypeAscription) -> LowerResult<hir::TypeAscription> {
         log!(info "entered {}({tasc})", fn_name!());
+        self.deny_decorated_ascription(&tasc);
         let mut errors = LowerErrors::empty();
         let kind = tasc.kind();
         let spec_t = match self

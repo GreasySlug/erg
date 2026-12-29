@@ -2,7 +2,8 @@
 .Empty <: Exception
 .Full: ClassType
 .Full <: Exception
-.ShutDown: ClassType # 3.13+
+@since("3.13")
+.ShutDown: ClassType
 .ShutDown <: Exception
 
 .Queue!: ClassType
@@ -17,6 +18,7 @@
     get_nowait!: (self: RefMut Queue!) => Obj
     task_done!: (self: RefMut Queue!) => NoneType
     join!: (self: RefMut Queue!) => NoneType
+    @since("3.13")
     shutdown!: (self: RefMut Queue!, immediate := Bool) => NoneType
 
 .LifoQueue!: ClassType

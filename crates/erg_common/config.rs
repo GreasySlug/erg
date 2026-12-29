@@ -7,8 +7,10 @@ use std::io::{IsTerminal, Read, stdin};
 use std::path::PathBuf;
 use std::process;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use crate::ArcArray;
+use crate::env::opt_which_python;
 use crate::help_messages::{OPTIONS, command_message, mode_message};
 use crate::io::{Input, Output};
 use crate::levenshtein::get_similar_name;
@@ -330,6 +332,15 @@ impl ErgConfig {
         } else {
             dump_filename + ".pyc"
         }
+    }
+
+    /// The version of Python compiled for: `target_version`, or that of the
+    /// interpreter found. `None` if there is no interpreter.
+    pub fn python_version(&self) -> Option<PythonVersion> {
+        // asking the interpreter starts a process
+        static FOUND: OnceLock<Option<PythonVersion>> = OnceLock::new();
+        self.target_version
+            .or_else(|| *FOUND.get_or_init(|| get_python_version(opt_which_python().ok()?)))
     }
 
     pub fn inherit(&self, path: PathBuf) -> Self {

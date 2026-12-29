@@ -1,14 +1,26 @@
 # Typeof, classof
 
-`Typeof` is a function that can peek into Erg's type inference system, and its behavior is complex.
+`classof` returns the class of an object.
 
 ```python
+assert classof(1) == Nat
+assert classof("a") == Str
+
+C = Class {i = Int}
+assert classof(C.new {i = 1}) == C
+```
+
+On the other hand, `Typeof` is a function that can peek into Erg's type inference system, and its behavior is complex.
+
+> __Note__: `Typeof` and `Structure` are not implemented yet. The rest of this section describes their design.
+
+```python,checker_ignore
 assert Typeof(1) == {I: Int | I == 1}
 i: 1..3 or 5..10 = ...
 assert Typeof(i) == {I: Int | (I >= 1 and I <= 3) or (I >= 5 and I <= 10)}
 
 C = Class {i = Int}
-I = C. new {i = 1}
+I = C.new {i = 1}
 assert Typeof(I) == {X: C | X == I}
 J: C = ...
 assert Typeof(J) == {i = Int}
@@ -16,12 +28,20 @@ assert Typeof(J) == {i = Int}
 assert {X: C | X == I} < C and C <= {i = Int}
 ```
 
+The types themselves are already treated by the compiler like that.
+
+```python
+_: {I: Int | I == 1} = 1
+
+f(i: 1..3 or 5..10): {I: Int | (I >= 1 and I <= 3) or (I >= 5 and I <= 10)} = i
+```
+
 The `Typeof` function returns the derived type, not the class of the object.
 So for instance `I: C` of class `C = Class T`, `Typeof(I) == T`.
 A value class does not have a corresponding record type. To solve this problem, value classes are supposed to be record types that have a `__valueclass_tag__` attribute.
 Note that you cannot access this attribute, nor can you define a `__valueclass_tag__` attribute on a user-defined type.
 
-```python
+```python,checker_ignore
 i: Int = ...
 assert Typeof(i) == {__valueclass_tag__ = Phantom Int}
 s: Str = ...
@@ -38,7 +58,7 @@ Erg infers object types as refinement types as much as possible, and when that i
 All classes can be converted to derived types. This is called __structuring__. The structured type of a class can be obtained with the `Structure` function.
 If a class is defined with `C = Class T` (all classes are defined in this form) then `Structure(C) == T`.
 
-```python
+```python,checker_ignore
 C = Class {i = Int}
 assert Structure(C) == {i = Int}
 D = Inherit C

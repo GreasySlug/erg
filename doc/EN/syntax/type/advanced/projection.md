@@ -1,24 +1,44 @@
 # Projection Type
 
-A projection type represents a type such as ``Self.AddO`` in the following code.
+A projection type represents a type such as `Self.Item` in the following code.
 
 ```python
-Add R = Trait {
-    . `_+_` = Self, R -> Self.AddO
-    .AddO = Type
+HasFirst = Trait {
+    .Item = Type
+    .first = (self: Self) -> .Item
 }
 
-AddForInt = Patch(Int, Impl := Add Int)
-AddForInt.
-    AddO = Int
+Ints = Class {.elems = List(Int)}
+Ints|<: HasFirst|.
+    Item = Int
+    first self = self.elems[0]
 ```
 
-The type ``Add(R)`` can be said to be a type that defines addition with some object. Since the method should be a type attribute, the `+` type declaration should be written below the indentation.
-The mise-en-scène of the `Add` type is the declaration `.AddO = Type`, and the entity of the `.AddO` type, which is a projective type, is held by a type that is a subtype of `Add`. For example, `Int.AddO = Int`, `Odd.AddO = Even`.
+`HasFirst` is the trait of the types from which the first element can be taken. The declaration `.Item = Type` says that a type that implements the trait has an associated type `.Item`, and the entity of the `.Item` type, which is a projection type, is held by the type that implements `HasFirst`. Here, `Ints.Item` is `Int`.
+
+A projection type can be used in type specifications. In the following example, the type of the return value depends on the type of the argument.
 
 ```python
-assert Int < Add
-assert Int.AddO == Int
-assert Odd < Add
-assert Odd.AddO == Even
+HasFirst = Trait {
+    .Item = Type
+    .first = (self: Self) -> .Item
+}
+
+Ints = Class {.elems = List(Int)}
+Ints|<: HasFirst|.
+    Item = Int
+    first self = self.elems[0]
+
+first|C <: HasFirst|(c: C): C.Item = c.first()
+assert first(Ints.new {.elems = [1, 2]}) + 1 == 2
+```
+
+The type ``Add(R)`` is a type that defines addition with some object of the type `R`. The type of the result is its associated type `.Output`.
+
+```python
+double|T <: Add(T)|(x: T): T.Output = x + x
+assert double(2) == 4
+
+_: Int.Output = 1
+_: Str.Output = "a"
 ```

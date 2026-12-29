@@ -6,25 +6,36 @@ First, consider the inclusion relation of ordinary polymorphic types. In general
 For example, `Option Int < Option Object`. Therefore, methods defined in `Option Object` can also be used in `Option Int`.
 
 Consider the typical polymorphic type `List!(T)`.
-Note that this time it's not `List!(T, N)` because we don't care about the number of elements.
+Note that this time we don't care about the number of elements, so the length is omitted.
 Now, the `List!(T)` type has methods called `.push!` and `.pop!`, which mean adding and removing elements, respectively. Here is the type:
 
-List.push!: Self(T).(T) => NoneType
-List.pop!: Self(T).() => T
+* `List!(T).push!: (self, T) => NoneType`
+* `List!(T).pop!: (self) => T`
 
 As can be intuitively understood,
 
 * `List!(Object).push!(s)` is OK when `s: Str` (just upcast `Str` to `Object`)
 * When `o: Object`, `List!(Str).push!(o)` is NG
-* `List!(Object).pop!().into(Str)` is NG
-* `List!(Str).pop!().into(Object)` is OK
+* `List!(Object).pop!()` cannot be used as `Str`
+* `List!(Str).pop!()` can be used as `Object`
 
 is. In terms of the type system, this is
 
-* (Self(Object).(Object) => NoneType) < (Self(Str).(Str) => NoneType)
-* (Self(Str).() => Str) < (Self(Object).() => Object)
+* `((self, Object) => NoneType) < ((self, Str) => NoneType)`
+* `(() => Str) < (() => Object)`
 
-means
+```python
+objs as List!(Obj, _) = ![]
+objs.push! "a"
+
+strs as List!(Str, _) = !["a"]
+o: Obj = strs[0]
+```
+
+```python,compile_fail
+objs as List!(Obj, _) = !["a"]
+s: Str = objs[0] # TypeError
+```
 
 The former may seem strange. Even though `Str < Object`, the inclusion relation is reversed in the function that takes it as an argument.
 In type theory, such a relation (the type relation of `.push!`) is called contravariant, and vice versa, the type relation of `.pop!` is called covariant.
@@ -43,103 +54,107 @@ As a result, the above policy is equivalent to saying "minimize the type of the 
 
 Erg has another modification. It is non-variance.
 This is a modification that built-in types such as `SharedCell! T!` have.
-This means that for two types `T! = U!`, even if there is an inclusion relation, it means that you cannot cast between `SharedCell! T!` and `SharedCell! U!`.
+This means that for two types `T!`, `U!`, even if there is an inclusion relation, you cannot cast between `SharedCell! T!` and `SharedCell! U!`.
 
 This is because `SharedCell! T!` is a shared reference. See [shared references](shared.md) for details.
 
-## Mutated generic type
+## Variance specification of type variables
 
 A universal type variable can specify its upper and lower bounds.
 
 ```python
-|A <: T| K(A)
-|B :> T| K(B)
+f|A <: Int|(x: A): A = x
+g|B :> Int|(x: B): B = x
+
+assert f(1) == 1
+assert g(1) == 1
 ```
 
-In the type variable list, the __variant specification__ of the type variable is performed. In the above variant specification, the type variable `A` is declared to be any subclass of type `T` and the type variable `B` is declared to be any superclass of type `T`.
-In this case, `T` is also called the upper type for `A` and the lower type for `B`.
+In the type variable list, the __variance specification__ of the type variable is performed. In the above specification, the type variable `A` is declared to be any subclass of type `Int` and the type variable `B` is declared to be any superclass of type `Int`.
+In this case, `Int` is also called the upper type for `A` and the lower type for `B`.
 
-Mutation specifications can also overlap.
+The specifications can also overlap.
 
 ```python
-# U<A<T
-|A<: T, A :> U| ...
+# Nat <: A <: Int
+f|A :> Nat, A <: Int|(x: A): A = x
 ```
 
-Here is an example of code that uses a variable specification.
+Here is an example of code that uses a variance specification.
 
 ```python
 show|S <: Show| s: S = log s
 
-Nil T = Class(Impl = Phantom T)
-Cons T = Class(Nil T or List T)
-List T = Class {head = T; rest = Cons T}
-List(T).
-    push|U <: T|(self, x: U): List T = Self. new {head = x; rest = self}
-    upcast(self, U :> T): List U = self
+Stack|T: Type| = Class {.elems = List(T)}
+Stack(T).
+    push|U <: T|(self, x: U): Stack(T) = Stack.new {.elems = [x] + self.elems}
+    # the type to which the stack is upcast is passed as `u`
+    upcast|U :> T|(self, u: {U}): Stack(U) = Stack.new {.elems = self.elems}
+
+ints = Stack.new {.elems = [1, 2]}
+objs: Stack(Obj) = ints.upcast Obj
+assert len(objs.push("a").elems) == 3
 ```
 
-## Change specification
+## Variance in detail
 
-The `List T` example is tricky, so let's go into a little more detail.
-To understand the code above, you need to know about polymorphic type degeneration. Variance is discussed in detail in [this section](./variance.md), but for now we need three facts:
+The `Stack T` example is tricky, so let's go into a little more detail.
+To understand the code above, you need to know about variance of polymorphic types. We need three facts:
 
-* Ordinary polymorphic types, such as `List T`, are covariant with `T` (`List U > List T` when `U > T`)
+* Immutable containers, such as `List T`, are covariant with `T` (`List U > List T` when `U > T`)
 * The function `T -> U` is contravariant with respect to the argument type `T` (`(S -> U) < (T -> U)` when `S > T`)
 * Function `T -> U` is covariant with return type `U` (`(T -> U) > (T -> S)` when `U > S`)
 
 For example, `List Int` can be upcast to `List Object` and `Obj -> Obj` can be upcast to `Int -> Obj`.
 
-Now let's consider what happens if we omit the variable specification of the method.
-
 ```python
-...
-List T = Class {head = T; rest = Cons T}
-List(T).
-    # List T can be pushed U if T > U
-    push|U|(self, x: U): List T = Self. new {head = x; rest = self}
-    # List T can be List U if T < U
-    upcast(self, U): List U = self
+f(l: List(Int)): List(Obj) = l
+g(h: Obj -> Obj): (Int -> Obj) = h
 ```
 
-Even in this case, the Erg compiler does a good job of inferring the upper and lower types of `U`.
-Note, however, that the Erg compiler doesn't understand the semantics of methods. The compiler simply infers and derives type relationships mechanically according to how variables and type variables are used.
-
-As written in the comments, the type `U` put in the `head` of `List T` is a subclass of `T` (`T: Int`, such as `Nat`). That is, it is inferred as `U <: T`. This constraint changes the argument type of `.push{U}` upcast `(List(T), U) -> List(T) to (List(T), T) -> List(T)`( e.g. disallow `List(Int).push{Object}`). Note, however, that the `U <: T` constraint does not alter the type containment of the function. The fact that `(List(Int), Object) -> List(Int) to (List(Int), Int) -> List(Int)` does not change, just in `.push` method It means that the cast cannot be performed.
-Similarly, a cast from `List T` to `List U` is possible subject to the constraint `U :> T`, so the variation specification is inferred. This constraint changes the return type of `.upcast(U)` to upcast `List(T) -> List(T) to List(T) -> List(T)` (e.g. `List(Object) .upcast(Int)`) is prohibited.
-
-Now let's see what happens if we allow this upcast.
-Let's invert the denaturation designation.
-
-```python
-...
-List T = Class {head = T; rest = Cons T}
-List(T).
-    push|U :> T|(self, x: U): List T = Self. new {head = x; rest = self}
-    upcast(self, U :> T): List U = self
-# TypeWarning: `U` in the `.push` cannot take anything other than `U == T`. Replace `U` with `T`.
-# TypeWarning: `U` in the `.upcast` cannot take anything other than `U == T`. Replace `U` with `T`.
+```python,compile_fail
+g(h: Int -> Obj): (Obj -> Obj) = h # TypeError
 ```
 
-Both the constraint `U <: T` and the modification specification `U :> T` are satisfied only when `U == T`. So this designation doesn't make much sense.
-Only "upcasts such that `U == T`" = "upcasts that do not change where `U`" are actually allowed.
+The element `x` that is pushed is put in the `List(T)` of the new `Stack T`, so its type `U` has to be a subclass of `T` (when `T` is `Int`, such as `Nat`). That is why `U <: T` is specified for `.push`. An object that does not satisfy the constraint cannot be pushed.
 
-## Appendix: Modification of user-defined types
+```python,compile_fail
+Stack|T: Type| = Class {.elems = List(T)}
+Stack(T).
+    push|U <: T|(self, x: U): Stack(T) = Stack.new {.elems = [x] + self.elems}
 
-Mutations of user-defined types are immutable by default. However, you can also specify mutability with the `Inputs/Outputs` marker trait.
-If you specify `Inputs(T)`, the type is contravariant with respect to `T`.
-If you specify `Outputs(T)`, the type is covariant with respect to `T`.
+ints = Stack.new {.elems = [1, 2]}
+ints.push "a" # TypeError
+```
 
-```python
-K T = Class(...)
-assert not K(Str) <= K(Object)
-assert not K(Str) >= K(Object)
+Similarly, the elements of `Stack T` can be used as those of `Stack U` if `U` is a superclass of `T`, so `U :> T` is specified for `.upcast`. The upcast in the opposite direction, e.g. from `Stack Object` to `Stack Int`, is prohibited.
 
-InputStream T = Class ..., Impl := Inputs(T)
+If the specifications were the other way round, i.e. `U :> T` for `.push` and `U <: T` for `.upcast`, the values would fit only when `U == T`. So such a designation doesn't make much sense.
+
+Note that the Erg compiler doesn't understand the semantics of methods. The compiler simply infers and derives type relationships mechanically according to how variables and type variables are used.
+
+## Appendix: Variance of user-defined types
+
+User-defined types are non-variant by default.
+
+```python,compile_fail
+K|T: Type| = Class {.value = T}
+
+f(k: K(Str)): K(Obj) = k # TypeError
+```
+
+The variance can be specified with the `Input/Output` marker traits.
+If you specify `Input(T)`, the type is contravariant with respect to `T`.
+If you specify `Output(T)`, the type is covariant with respect to `T`.
+
+> __Note__: This is only possible in declaration files (`.d.er`) for now.
+
+```python,checker_ignore
+InputStream|T: Type| = Class ..., Impl := Input(T)
 # A stream that accepts Objects can also be considered to accept Strs
-assert InputStream(Str) > InputStream(Object)
+assert InputStream(Str) > InputStream(Obj)
 
-OutputStream T = Class ..., Impl := Outputs(T)
+OutputStream|T: Type| = Class ..., Impl := Output(T)
 # A stream that outputs a Str can also be considered to output an Object
-assert OutputStream(Str) < OutputStream(Object)
+assert OutputStream(Str) < OutputStream(Obj)
 ```

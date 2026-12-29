@@ -1,6 +1,6 @@
 # Type Widening
 
-For example, define the polycorrelation coefficient as follows.
+For example, define the polymorphic function `ids` as follows.
 
 ```python
 ids|T|(x: T, y: T) = x, y
@@ -11,29 +11,36 @@ When you assign an instance pair of another class that has a containment relatio
 Also, it is easy to understand that an error will occur if another class that is not in the containment relationship is assigned.
 
 ```python
+ids|T|(x: T, y: T) = x, y
+
 assert ids(1, 2) == (1, 2)
 assert ids(1, 2.0) == (1.0, 2.0)
+```
+
+```python,compile_fail
+ids|T|(x: T, y: T) = x, y
+
 ids(1, "a") # TypeError
 ```
 
 Now, what about types that have different derived types?
 
-```python
-i: Int or Str
-j: Int or NoneType
-ids(i, j) # ?
+```python,compile_fail
+ids|T|(x: T, y: T) = x, y
+
+f(i: Int or Str, j: Int or NoneType) = ids(i, j) # ?
 ```
 
-Before explaining this, we have to focus on the fact that Erg's type system doesn't actually look at (runtime) classes.
+Before explaining this, we have to focus on the fact that Erg's type system doesn't actually look at (runtime) classes. The following is not code, but shows how the types are seen by the compiler.
 
-```python
+```python,checker_ignore
 1: {__valueclass_tag__ = Phantom Int}
 2: {__valueclass_tag__ = Phantom Int}
 2.0: {__valueclass_tag__ = Phantom Ratio}
 "a": {__valueclass_tag__ = Phantom Str}
-ids(1, 2): {__valueclass_tag__ = Phantom Int} and {__valueclass_tag__ = Phantom Int} == {__valueclass_tag__ = Phantom Int}
-ids(1, 2.0): {__valueclass_tag__ = Phantom Int} and {__valueclass_tag__ = Phantom Ratio} == {__valueclass_tag__ = Phantom Ratio} # Int < Ratio
-ids(1, "a"): {__valueclass_tag__ = Phantom Int} and {__valueclass_tag__ = Phantom Str} == Never # TypeError
+ids(1, 2): {__valueclass_tag__ = Phantom Int} or {__valueclass_tag__ = Phantom Int} == {__valueclass_tag__ = Phantom Int}
+ids(1, 2.0): {__valueclass_tag__ = Phantom Int} or {__valueclass_tag__ = Phantom Ratio} == {__valueclass_tag__ = Phantom Ratio} # Int < Ratio
+ids(1, "a"): {__valueclass_tag__ = Phantom Int} or {__valueclass_tag__ = Phantom Str} # cannot be simplified: TypeError
 ```
 
 I don't see the class because it may not be seen exactly, because in Erg the class of an object belongs to runtime information.
@@ -44,11 +51,10 @@ Now let's go back to another structured type example. In conclusion, the above c
 However, if you do type expansion with type annotations, compilation will pass.
 
 ```python
-i: Int or Str
-j: Int or NoneType
-ids(i, j) # TypeError: types of i and j not matched
-# hint: try type widening (e.g. ids<Int or Str or NoneType>)
-ids<Int or Str or NoneType>(i, j) # OK
+ids|T|(x: T, y: T) = x, y
+
+f(i: Int or Str, j: Int or NoneType) =
+    ids|Int or Str or NoneType|(i, j) # OK
 ```
 
 `A and B` have the following possibilities.
@@ -65,27 +71,25 @@ ids<Int or Str or NoneType>(i, j) # OK
 
 ## Type widening in subroutine definitions
 
-Erg defaults to an error if return types do not match.
+Erg defaults to an error if the types of the values that a subroutine returns do not match.
 
-```python
-parse_to_int s: Str =
-    if not s.is_numeric():
-        do parse_to_int::return error("not numeric")
-    ... # return Int object
-# TypeError: mismatched types of return values
-# 3 | do parse_to_int::return error("not numeric")
-# └─ Error
-# 4 | ...
-# └ Int
+```python,compile_fail
+parse_to_int(s: Str) =
+    if not(s.isnumeric()), do:
+        parse_to_int::return Error "not numeric"
+    int s # TypeError: the return type of parse_to_int is mismatched
 ```
 
 In order to solve this, it is necessary to explicitly specify the return type as Or type.
 
 ```python
 parse_to_int(s: Str): Int or Error =
-    if not s.is_numeric():
-        do parse_to_int::return error("not numeric")
-    ... # return Int object
+    if not(s.isnumeric()), do:
+        parse_to_int::return Error "not numeric"
+    int s
+
+assert parse_to_int("1") in Int
+assert parse_to_int("a") in Error
 ```
 
 This is by design so that you don't unintentionally mix a subroutine's return type with another type.

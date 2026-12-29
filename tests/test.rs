@@ -1777,3 +1777,8 @@ fn test_semver() -> Result<(), ()> {
 fn exec_mut_reflected_ops() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_reflected_ops.er", 0)
 }
+
+#[test]
+fn exec_range_len() -> Result<(), ()> {
+    expect_success("tests/should_ok/range_len.er", 0)
+}

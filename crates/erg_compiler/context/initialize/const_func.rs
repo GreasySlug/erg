@@ -2085,6 +2085,9 @@ pub(crate) fn round_func(mut args: ValueArgs, _ctx: &Context) -> EvalValueResult
     let number = args
         .remove_left_or_key("number")
         .ok_or_else(|| not_passed("number"))?;
+    if args.remove_left_or_key("ndigits").is_some() {
+        return Err(not_foldable("round", "`ndigits` is given"));
+    }
     // A `Ratio` is a `Fraction` at run time, which rounds exactly -- going
     // through `f64` would round the wrong way for a fraction that is only just
     // off the halfway point.

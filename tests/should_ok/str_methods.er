@@ -1,0 +1,20 @@
+s = " aBc "
+assert s.lstrip() == "aBc "
+assert s.rstrip() == " aBc"
+assert s.rsplit("B") == [" a", "c "]
+assert s.partition("B") == (" a", "B", "c ")
+assert s.rpartition("B") == (" a", "B", "c ")
+assert "a".ljust(3) == "a  "
+assert "a".rjust(3, "*") == "**a"
+assert "7".zfill(3) == "007"
+assert "ab cd".title() == "Ab Cd"
+assert "aB".swapcase() == "Ab"
+assert "ab".expandtabs(4) == "ab"
+# any value can be counted
+assert [1, 2, 3].count(4) == 0
+assert [1, 2, 3].index(3) == 2
+# with `ndigits` the result is not an `Int`
+assert round(2.567, 2) == 2.57
+assert round(2.5) == 2
+f = float "2.567"
+assert str(round(f, 1)) == "2.6"

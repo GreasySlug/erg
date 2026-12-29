@@ -401,7 +401,11 @@ impl Context {
         // CPython's `round` takes any `__round__`, and a decimal literal is a
         // `Ratio` (a `Fraction`), not a `Float` -- so `round(1.5)` has to be
         // accepted. `Int`/`Nat` come along as subclasses of `Ratio`.
-        let t_round = nd_func(vec![kw(KW_NUMBER, Float | Ratio)], None, Int);
+        // with `ndigits` the result is of the type of the number
+        let t_round = (nd_func(vec![kw(KW_NUMBER, Float | Ratio)], None, Int)
+            & nd_func(vec![kw(KW_NUMBER, Ratio), kw("ndigits", Int)], None, Ratio)
+            & nd_func(vec![kw(KW_NUMBER, Float), kw("ndigits", Int)], None, Float))
+        .with_default_intersec_index(0);
         let t_set = no_var_func(
             vec![],
             vec![kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(T.clone())]))],

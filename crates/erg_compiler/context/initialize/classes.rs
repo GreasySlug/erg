@@ -1645,6 +1645,89 @@ impl Context {
             Visibility::BUILTIN_PUBLIC,
             Some(FUNC_STRIP),
         );
+        // `"abc".partition("b")` used to be `List.partition`, which is all that had the name
+        for name in ["lstrip", "rstrip"] {
+            let t = fn_met(
+                Str,
+                vec![],
+                None,
+                vec![kw(KW_CHARS, Str | NoneType)],
+                None,
+                Str,
+            );
+            str_.register_builtin_py_impl(
+                name,
+                t,
+                Immutable,
+                Visibility::BUILTIN_PUBLIC,
+                Some(name),
+            );
+        }
+        for name in ["ljust", "rjust"] {
+            let t = fn_met(
+                Str,
+                vec![kw(KW_WIDTH, Nat)],
+                None,
+                vec![kw(KW_FILLCHAR, Str)],
+                None,
+                Str,
+            );
+            str_.register_builtin_py_impl(
+                name,
+                t,
+                Immutable,
+                Visibility::BUILTIN_PUBLIC,
+                Some(name),
+            );
+        }
+        for name in [FUNC_PARTITION, "rpartition"] {
+            let t = fn1_met(Str, Str, tuple_t(vec![Str, Str, Str]));
+            str_.register_builtin_py_impl(
+                name,
+                t,
+                Immutable,
+                Visibility::BUILTIN_PUBLIC,
+                Some(name),
+            );
+        }
+        for name in ["title", "swapcase"] {
+            let t = fn0_met(Str, Str);
+            str_.register_builtin_py_impl(
+                name,
+                t,
+                Immutable,
+                Visibility::BUILTIN_PUBLIC,
+                Some(name),
+            );
+        }
+        str_.register_builtin_py_impl(
+            "zfill",
+            fn1_met(Str, Nat, Str),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some("zfill"),
+        );
+        str_.register_builtin_py_impl(
+            "expandtabs",
+            fn_met(Str, vec![], None, vec![kw("tabsize", Nat)], None, Str),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some("expandtabs"),
+        );
+        str_.register_builtin_py_impl(
+            "rsplit",
+            fn_met(
+                Str,
+                vec![],
+                None,
+                vec![kw(KW_SEP, Str), kw(KW_MAXSPLIT, Nat)],
+                None,
+                out_unknown_len_list_t(Str),
+            ),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some("rsplit"),
+        );
         str_.register_builtin_py_impl(
             FUNC_REMOVEPREFIX,
             fn1_met(Str, Str, Str),
@@ -2278,8 +2361,8 @@ impl Context {
         )
         .quantify();
         list_.register_py_builtin(FUNC_CONCAT, t.clone(), Some(OP_ADD), 9);
-        let t_count =
-            no_var_fn_met(lis_t.clone(), vec![kw(KW_X, T.clone())], vec![], Nat).quantify();
+        // any value can be counted: `[1, 2].count(3)` is 0, and `T` is `{1, 2}` there
+        let t_count = no_var_fn_met(lis_t.clone(), vec![kw(KW_X, Obj)], vec![], Nat).quantify();
         list_.register_py_builtin(FUNC_COUNT, t_count, Some(FUNC_COUNT), 17);
         let t_get = no_var_fn_met(
             lis_t.clone(),

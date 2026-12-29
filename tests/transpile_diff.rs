@@ -338,6 +338,7 @@ f(1, 2, a := 4)
         "match_collection",
         include_str!("should_ok/match_collection.er"),
     ),
+    ("method_value", include_str!("should_ok/method_value.er")),
     ("mut_pattern", include_str!("should_ok/mut_pattern.er")),
     ("poly_subsume", include_str!("should_ok/poly_subsume.er")),
     (
@@ -2033,6 +2034,10 @@ Own.
     dbl(self: Int): Int = self * 2
 Own2 = Own
 print! Own2.dbl(3), 3.dbl()
+twice = lib.Rev.twice
+bound = \"b\".twice
+cat = \"c\".cat
+print! twice(\"a\"), bound(), cat(\"d\"), list(map(\"e\".cat, [\"f\"]))
 ";
     let expected = "\
 abab abab xx yy uu
@@ -2045,6 +2050,7 @@ mmkk
 22
 (1, 'zz', 'zz')
 6 6
+aa bb cd ['ef']
 ";
     let (bytecode, transpiled) =
         package_outputs("patch_alias", &[("main.er", main), ("lib.er", lib)]);

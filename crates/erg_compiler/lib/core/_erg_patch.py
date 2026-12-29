@@ -58,6 +58,11 @@ class _CollectionOf:
         self.elem = elem
 
 
+def bound__(func, obj):
+    """`"ab".twice` of a patch as a value: `func` is a function, not a method of `obj`."""
+    return partial(func, obj)
+
+
 def collection_of__(cls, elem):
     """The base of a patch for `[Int; _]`, which is not for `[Str; _]`."""
     return _CollectionOf(cls, elem)

@@ -1,0 +1,9 @@
+C = Class {.x = Int}
+C.
+    add self, n: Int = self.x + n
+c = C.new {.x = 4}
+f = C.add
+print! f(c) # ERR
+g = c.add
+print! g(c, 1) # ERR
+print! g("a") # ERR

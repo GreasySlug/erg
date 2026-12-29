@@ -32,8 +32,8 @@ use crate::artifact::{BuildRunnable, Buildable, CompleteArtifact, IncompleteArti
 use crate::build_package::CheckStatus;
 use crate::module::SharedCompilerResource;
 use crate::ty::constructors::{
-    free_var, from_str, func, func1, guard, list_t, mono, poly, proc, refinement, set_t, singleton,
-    ty_tp, unsized_list_t, v_enum,
+    free_var, from_str, func, func1, func2, guard, list_t, mono, poly, proc, refinement, set_t,
+    singleton, ty_tp, unsized_list_t, v_enum,
 };
 use crate::ty::free::{Constraint, HasLevel};
 use crate::ty::typaram::TyParam;
@@ -1353,7 +1353,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                         expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::empty()))
                     }
                 };
-                let vi = match self.module.context.get_attr_info(
+                let mut vi = match self.module.context.get_attr_info(
                     &obj,
                     &attr.ident,
                     &self.cfg.input,
@@ -1391,6 +1391,15 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                         VarInfo::ILLEGAL
                     }
                 };
+                let is_bound =
+                    vi.t.self_t().is_some() && !obj.ref_t().is_namespace_of(attr.ident.inspect());
+                if is_bound {
+                    // `|L <: Str|(self: L) -> L`: the receiver says what `L` is
+                    match self.module.context.instantiate(vi.t.clone(), &obj) {
+                        Ok(t) => vi.t = t.bind_self(),
+                        Err(errs) => errors.extend(errs),
+                    }
+                }
                 if let Some(expect) = expect
                     && let Err(_errs) =
                         self.module
@@ -1400,7 +1409,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     // self.errs.extend(errs);
                 }
                 let ident = hir::Identifier::new(attr.ident, None, vi);
-                let obj = self.imported_patch(&obj, &ident).unwrap_or(obj);
+                // a bound one still needs the receiver (`bind_patch_method`)
+                let obj = if is_bound {
+                    obj
+                } else {
+                    self.imported_patch(&obj, &ident).unwrap_or(obj)
+                };
                 let acc = hir::Accessor::Attr(hir::Attribute::new(obj, ident));
                 // debug_assert!(acc.ref_t().has_no_qvar(), "{acc} has qvar");
                 if errors.is_empty() {
@@ -1417,6 +1431,36 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 )
             }),
         }
+    }
+
+    /// `"ab".twice` as a value: a method of a patch is a function, which Python does not bind
+    /// to the receiver. It becomes `bound__(Rev.twice, "ab")`.
+    fn bind_patch_method(&mut self, acc: hir::Accessor) -> hir::Expr {
+        let hir::Accessor::Attr(attr) = acc else {
+            return hir::Expr::Accessor(acc);
+        };
+        let is_function = attr
+            .ident
+            .vi
+            .py_name
+            .as_ref()
+            .is_some_and(|name| name.contains("::") || name.contains('.'));
+        if !is_function
+            || !attr.ident.ref_t().is_subr()
+            || attr.obj.ref_t().is_namespace_of(attr.ident.inspect())
+        {
+            return hir::Expr::Accessor(hir::Accessor::Attr(attr));
+        }
+        let t = attr.ident.t();
+        let obj = *attr.obj;
+        let patch = self
+            .imported_patch(&obj, &attr.ident)
+            .unwrap_or_else(|| obj.clone());
+        let func = hir::Expr::Accessor(hir::Accessor::Attr(hir::Attribute::new(patch, attr.ident)));
+        let mut bind = hir::Identifier::public("bound__");
+        bind.vi.t = func2(Type::Obj, Type::Obj, t);
+        let args = vec![hir::PosArg::new(func), hir::PosArg::new(obj)];
+        hir::Expr::Accessor(hir::Accessor::Ident(bind)).call_expr(hir::Args::pos_only(args, None))
     }
 
     /// The patch that gives `obj` the attribute, if it is of another module: `Rev` for
@@ -2366,7 +2410,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 vi.unwrap_or(VarInfo::ILLEGAL)
             }
         };
-        if let Err(es) = self.module.context.propagate(&mut vi.t, &obj) {
+        if (call.attr_name.is_some() || !obj.ref_t().is_subr())
+            && let Err(es) = self.module.context.propagate(&mut vi.t, &obj)
+        {
             errs.extend(es);
         }
         if let Some((guard, ret)) = guard.zip(vi.t.return_t()) {
@@ -2381,7 +2427,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
         }
         if errs.is_empty() {
-            Self::convert_moved_args(&obj, call.attr_name.is_some(), &vi.t, &mut hir_args);
+            let attr = call.attr_name.as_ref().map(|attr| &attr.inspect()[..]);
+            Self::convert_moved_args(&obj, attr, &vi.t, &mut hir_args);
         }
         let attr_name = if let Some(attr_name) = call.attr_name {
             self.inc_ref(attr_name.inspect(), &vi, &attr_name.name);
@@ -2431,19 +2478,22 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     }
 
     /// See `hir::convert_moved_mutable`.
-    fn convert_moved_args(obj: &hir::Expr, is_attr: bool, subr_t: &Type, args: &mut hir::Args) {
+    fn convert_moved_args(
+        obj: &hir::Expr,
+        attr: Option<&str>,
+        subr_t: &Type,
+        args: &mut hir::Args,
+    ) {
         let Ok(subr) = <&SubrType>::try_from(subr_t) else {
             return;
         };
-        let is_control = !is_attr
+        let is_control = attr.is_none()
             && obj
                 .show_acc()
                 .is_some_and(|acc| ControlKind::try_from(&acc[..]).is_ok());
         // the same judgement as `Context::substitute_subr_call`
-        let is_method_call = is_attr
-            && subr.self_t().is_some()
-            && !obj.ref_t().is_singleton_refinement_type()
-            && !obj.ref_t().is_patch();
+        let is_method_call =
+            subr.self_t().is_some() && attr.is_some_and(|attr| !obj.ref_t().is_namespace_of(attr));
         let params = subr
             .non_default_params
             .iter()
@@ -2637,7 +2687,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         };
         let mut args = hir::Args::pos_only(args, None);
         if errors.is_empty() {
-            Self::convert_moved_args(&class, true, &vi.t, &mut args);
+            Self::convert_moved_args(&class, None, &vi.t, &mut args);
         }
         let attr_name = hir::Identifier::new(attr_name, None, vi);
         let call = hir::Call::new(class, Some(attr_name), args);
@@ -5133,10 +5183,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             ast::Expr::Accessor(ast::Accessor::TypeApp(t_app)) => {
                 self.lower_type_app(t_app, expect)?
             }
-            ast::Expr::Accessor(acc) => hir::Expr::Accessor(
-                self.lower_acc(acc, expect)
-                    .map_err(|(acc, errs)| (Some(hir::Expr::Accessor(acc)), errs))?,
-            ),
+            ast::Expr::Accessor(acc) => {
+                let acc = self
+                    .lower_acc(acc, expect)
+                    .map_err(|(acc, errs)| (Some(hir::Expr::Accessor(acc)), errs))?;
+                self.bind_patch_method(acc)
+            }
             ast::Expr::BinOp(bin) => hir::Expr::BinOp(
                 self.lower_bin(bin, expect)
                     .map_err(|(bin, es)| (Some(hir::Expr::BinOp(bin)), es))?,

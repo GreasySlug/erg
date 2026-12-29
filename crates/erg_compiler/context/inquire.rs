@@ -1031,7 +1031,9 @@ impl Context {
             Triple::Ok(vi) => {
                 // `P.foo` of a patch is the method itself, `self` still to be
                 // passed (`P.foo(1)`), as `Int.abs` is of the class
-                let is_namespace = obj.ref_t().is_patch();
+                let is_namespace = obj.ref_t().is_patch()
+                    || !obj.ref_t().is_singleton_refinement_type()
+                        && obj.ref_t().is_namespace_of(ident.inspect());
                 if let Some(self_t) = vi.t.self_t().filter(|_| !is_namespace) {
                     let list = UndoableLinkedList::new();
                     if let Err(errs) = self
@@ -2828,9 +2830,13 @@ impl Context {
         // FIXME: staticmethod
         // `P.foo(1)`: a patch, like a class (`Int.abs(-1)`), is the namespace
         // the method is taken from, not the receiver
+        // `f(1)` after `f = P.foo`: `obj` is the function, not a receiver. It is one if it is
+        // called by its `__call__`.
         let is_method_call = subr.self_t().is_some()
-            && !obj.ref_t().is_singleton_refinement_type()
-            && !obj.ref_t().is_patch();
+            && match attr_name {
+                Some(attr) => !obj.ref_t().is_namespace_of(attr.inspect()),
+                None => !obj.ref_t().is_subr(),
+            };
         let callee = if let Some(ident) = attr_name {
             if is_method_call {
                 obj.clone()

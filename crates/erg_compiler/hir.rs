@@ -1659,7 +1659,7 @@ impl Call {
     }
 
     pub fn is_method_call(&self) -> bool {
-        self.call_signature_t().self_t().is_some()
+        self.attr_name.is_some() && self.call_signature_t().self_t().is_some()
     }
 
     pub fn control_kind(&self) -> Option<ControlKind> {

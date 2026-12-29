@@ -1934,6 +1934,11 @@ fn exec_pystd_arithmetic() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_pystd_signatures() -> Result<(), ()> {
+    expect_success("tests/should_ok/pystd_signatures.er", 0)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

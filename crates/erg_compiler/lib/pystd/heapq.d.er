@@ -2,3 +2,5 @@
 .heappop!: |T: Type|(heap: Iterable(T)) => T # TODO: Pop!
 .heappushpop!: |T: Type|(heap: Iterable(T), item: T) => T # TODO: Push! and Pop!
 .heapify!: (heap: List(Obj, _)) => NoneType
+.nlargest: |T: Type|(n: Int, iterable: Iterable(T)) -> [T; _]
+.nsmallest: |T: Type|(n: Int, iterable: Iterable(T)) -> [T; _]

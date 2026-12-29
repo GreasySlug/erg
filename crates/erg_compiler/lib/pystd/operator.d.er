@@ -17,6 +17,7 @@
 .is_not: (Obj, Obj) -> Bool
 .abs: Num -> Nat
 .__abs__: Num -> Nat
+.add: |T: Type, A <: Add(T)| (A, T) -> A.Output
 .__add__: |T: Type, A <: Add(T)| (A, T) -> A.Output
 .and_: |T <: Int|(T, T) -> T
 .__and__: |T <: Int|(T, T) -> T

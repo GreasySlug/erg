@@ -77,7 +77,7 @@ Read/Edit; if you only use shell commands, read the rule yourself before changin
 | Area | Must not be broken | Rule |
 | ---- | ------------------ | ---- |
 | Builtin classes, parser recursion | One builder or method per group: large functions overflow a 2 MiB stack. Do not reorder registrations | `stack-size.md` |
-| Opcodes | An instruction is an `Op` (a name) until `write_op` writes it: never keep or type in its number. Branch on `Features`, not on the version | `bytecode.md` |
+| Opcodes | An instruction is an `Op` (a name) until `emit_op`/`emit_jump` writes it: never type in its number, its cache or a jump distance. Branch on `Features`, not on the version | `bytecode.md` |
 | Closures, operators, glue patches | Codegen, its capture pre-scan and the transpiler must apply the same predicates | `codegen-hir.md` |
 | Modules | Never derive a module's name from the text of an `import` | `modules.md` |
 | Transpiler, local Python modules | Never depend on the working directory | `transpiler.md` |

@@ -105,6 +105,6 @@ ls ~/.local/share/uv/python/
 Use the `bytecode-codegen` agent for in-depth debugging. Quick checks:
 
 1. **Segfault (139)**: Wrong opcode values or missing CACHE entries
-2. **NameError on preamble vars**: a wrong instruction: a number written without `write_op`
+2. **NameError on preamble vars**: a wrong instruction: a number written without `emit_op`
 3. **dis works but exec fails**: CACHE entries or stack layout mismatch
 4. **Compare bytecode**: `bash tests/bytecodeNNN/compare_bytecode.sh [test_name]`

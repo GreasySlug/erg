@@ -24,27 +24,42 @@ The codegen targets multiple Python bytecode versions (3.11–3.15). Version-spe
 | `crates/erg_common/opcode.rs` | `CompareOp`, `BinOpCode`: arguments of instructions |
 | `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — the target: `code(op)`, `cache_entries(op)`, and the few instructions that go by another name in some versions (`pop_jump_if_false()`) |
 | `crates/erg_common/opcode_set.rs` | `Features` — what each version changed in the meaning of the instructions, one constant per version; written by hand |
-| `crates/erg_compiler/codegen.rs` | Main codegen — names instructions by `Op::*`; `write_op` is the one place a number is written |
+| `crates/erg_compiler/codegen.rs` | Main codegen — says which instruction (`Op::*`), with which argument, jumping to which label |
+| `crates/erg_compiler/codegen_asm.rs` | The assembler under it: `emit_op`, `emit_jump`/`bind`. The only place that writes bytes: numbers, EXTENDED_ARG, inline caches, jump distances |
 | `crates/erg_common/serialize.rs` | Magic number, .pyc header format |
 
-## One way to write an instruction
+## How an instruction is written
 
-Every version numbers its instructions differently (3.13 renumbered all of them), so the
-codegen never holds a number. An instruction is an `Op`, a name, until it is written:
+Every version numbers its instructions differently (3.13 renumbered all of them) and gives
+them different inline caches, so the codegen holds neither. It says which instruction, with
+which argument, and for a jump, to which label; `codegen_asm.rs` writes the bytes.
 
 ```rust
-self.write_op(Op::LOAD_CONST);                        // looks the number up, then writes
-self.write_op(self.opcode_set.pop_jump_if_false());   // an `Op` too: the name differs in 3.11
+self.emit_op(Op::LOAD_CONST, idx);          // number, argument (EXTENDED_ARG if large), cache
+
+let end = self.new_label();                 // a jump goes to a label, never a distance
+self.emit_jump(self.opcode_set.pop_jump_if_false(), end);
+/* ... */
+self.bind(end);
+
+let top = self.label_here();                // for a jump back
+/* ... */
+self.emit_jump(Op::JUMP_BACKWARD, top);
+
 let instr: Op = self.select_load_instr(kind, acc);    // kept and compared as an `Op`
 if instr == Op::LOAD_ATTR { ... }
 ```
 
-- `write_op` crashes on an instruction the target does not have. That is a bug of the caller:
-  it has to branch on a field of `Features` first.
+- `emit_op` and `emit_jump` crash on an instruction the target does not have. That is a bug
+  of the caller: it has to branch on a field of `Features` first.
+- Never write a cache (`[0; n]`) or work out a distance from `lasti()`: both depend on the
+  version, and `codegen_asm.rs` takes them from the generated table. A new cache entry on an
+  instruction, or a new instruction between a jump and its target, needs no change.
+- `emit_jump` always writes an `EXTENDED_ARG` before the jump, for a 16-bit argument;
+  `emit_short_jump` does not, for a jump over code known to be short.
 - To read the code back (patching, peepholes), compare bytes with `self.byte(Op::X)`, or turn
   a byte into its `Op` with `opcode_set.table().op(byte)`. Never with a literal.
-- The argument and the inline cache are still the caller's to write:
-  `self.opcode_set.cache_entries(Op::X) * 2` zero bytes.
+- The stack depth is still the caller's to count (`stack_inc`/`stack_dec`).
 
 ## Never branch on the version in the codegen
 

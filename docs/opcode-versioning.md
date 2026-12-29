@@ -61,7 +61,9 @@ if self.opcode_set.features().null_after_callable { ... }
 
 ## 注意点
 
-- **命令は書き込むまで名前（`Op`）のまま扱う**: codegen は番号を持たない。`self.write_op(Op::LOAD_CONST)` が、書き込むときにターゲットの番号を引く。保持や比較も `Op` で行う（`instr == Op::LOAD_ATTR`）。書き込み済みのコードを読み返すときは `self.byte(Op::X)` と比べるか、`opcode_set.table().op(byte)` で `Op` に戻す。
-- **ターゲットにない命令を `write_op` に渡すとクラッシュする**: 呼び出し側のバグ。先に `Features` のフィールドで分岐する。
+- **命令は書き込むまで名前（`Op`）のまま扱う**: codegen は番号を持たない。保持や比較も `Op` で行う（`instr == Op::LOAD_ATTR`）。書き込み済みのコードを読み返すときは `self.byte(Op::X)` と比べるか、`opcode_set.table().op(byte)` で `Op` に戻す。
+- **バイトを書くのは `codegen_asm.rs` だけ**: codegen は `self.emit_op(Op::LOAD_CONST, idx)` で「どの命令を、どの引数で」と言うだけで、番号、大きな引数のための `EXTENDED_ARG`、命令の後ろのインラインキャッシュはアセンブラ層が表から書く。
+- **ジャンプ先はラベルで指定する**: `let end = self.new_label(); self.emit_jump(op, end); ...; self.bind(end);`。距離は、ジャンプ命令の終わり（キャッシュを含む）からラベルまでとして1か所で計算する。`lasti()` から距離を手で計算しない。キャッシュ数が変わっても、ジャンプと飛び先の間に命令が増えても、codegen の変更は要らない。
+- **ターゲットにない命令を書こうとするとクラッシュする**: 呼び出し側のバグ。先に `Features` のフィールドで分岐する。
 - **番号やキャッシュ数を手で書かない**: 間違っているなら `3.NN.txt` が古い。その Python で `generate.py` を実行する。
 - **codegen でバージョンを比較しない**: 違いには `Features` のフィールドとして名前を付ける。

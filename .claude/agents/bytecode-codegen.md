@@ -16,7 +16,7 @@ HIR → codegen.rs → CodeObj → serialize.rs → .pyc
          ↓
    Op (an instruction's name, no number)
          ↓
-   write_op() → OpcodeTable of the target → version-specific byte
+   emit_op() / emit_jump() (codegen_asm.rs) → OpcodeTable of the target → byte, EXTENDED_ARG, inline cache, jump distance
 ```
 
 ## Key Source Files
@@ -33,12 +33,16 @@ HIR → codegen.rs → CodeObj → serialize.rs → .pyc
 
 ### Code Generation
 - `crates/erg_compiler/codegen.rs` — Main codegen (`PyCodeGenerator`)
-  - `write_op(Op)` — the only way an instruction is written; crashes if the target does not have it
-  - `byte(Op) -> u8` — the number in the target, for reading the code back
   - `select_load_instr()` / `select_store_instr()` — version-aware instruction selection
   - `emit_call_instr()` — PRECALL/CALL/KW_NAMES version handling
   - `emit_for_instr()` — FOR_ITER + CACHE + END_FOR (3.12+)
   - `extend_arg()` — EXTENDED_ARG insertion
+
+### Assembler
+- `crates/erg_compiler/codegen_asm.rs` — the only place that writes bytes
+  - `emit_op(Op, arg)` — the instruction, its argument (EXTENDED_ARG if large) and its inline cache; crashes if the target does not have it
+  - `new_label()` / `label_here()` / `emit_jump(Op, Label)` / `bind(Label)` — a jump goes to a label; the distance is worked out here
+  - `byte(Op) -> u8` — the number in the target, for reading the code back
 
 ### Serialization
 - `crates/erg_common/serialize.rs` — .pyc file format (magic number, header, marshal)
@@ -46,7 +50,7 @@ HIR → codegen.rs → CodeObj → serialize.rs → .pyc
 ## Critical: an instruction is a name until it is written
 
 The codegen holds, compares and passes `Op`, never a number: every version numbers its
-instructions differently. `write_op(Op)` looks the number up as it writes. A literal number, or
+instructions differently. `emit_op` looks the number up as it writes. A literal number, or
 a byte kept from one place and written in another, is the bug to look for first.
 
 ## Version-Specific Pitfalls
@@ -142,7 +146,7 @@ bash tests/bytecodeNNN/run_tests.sh [python_path]
 | Symptom | Likely Cause |
 | ------- | ------------ |
 | Segfault (exit 139) | Wrong opcode values, missing CACHE entries, stack layout mismatch |
-| `NameError: '::#path'` | A wrong instruction in the preamble (STORE_NAME, LOAD_GLOBAL): a number written without `write_op` |
+| `NameError: '::#path'` | A wrong instruction in the preamble (STORE_NAME, LOAD_GLOBAL): a number written without `emit_op` |
 | `dis.dis()` works but execution fails | Opcodes correct but CACHE/stack layout wrong |
 | `TypeError: NoneType not callable` | Missing PUSH_NULL, wrong CALL argument count, CACHE misalignment |
 | `SystemError: unknown opcode` | Opcode value not recognized by target Python version |

@@ -17,7 +17,7 @@ differences between the versions. Add a column for the new version to that table
    `table()` and `features()`; add it to `ALL` in the tests there
 3. An instruction that was renamed (as `POP_JUMP_FORWARD_IF_FALSE` to `POP_JUMP_IF_FALSE`) gets
    a method of `OpcodeSetVersion` that returns the `Op` of the target. Any other is written by
-   its name, `self.write_op(Op::X)`, with nothing to add
+   its name, `self.emit_op(Op::X, arg)`, with nothing to add
 4. Check for semantic changes (stack layout, instruction format, calling convention). Add
    `Features::VNNN` in `opcode_set.rs` as `Self { <what changed>, ..Self::V<previous> }` and
    return it from `features()`. For a change no field describes, add a field named after the
@@ -30,5 +30,5 @@ differences between the versions. Add a column for the new version to that table
 **Common pitfalls when adding versions:**
 
 - `edit_code()` takes bytes: to overwrite an instruction, pass `self.byte(Op::X)`, never a literal
-- New opcodes before conditional jumps (e.g., `TO_BOOL` in 3.13+) affect ALL jump offset calculations
+- A changed cache size or an instruction added between a jump and its target needs no change: `codegen_asm.rs` writes caches and jump distances from the table. Do not write either by hand
 - FOR_ITER jump target must account for new post-loop opcodes (e.g., `POP_ITER` in 3.14)

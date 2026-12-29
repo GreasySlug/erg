@@ -75,6 +75,7 @@ pub enum DataTypePrefix {
     False = b'F',      // 0x46
     None = b'N',       // 0x4E
     StopIter = b'S',   // 0x53
+    Ellipsis = b'.',   // 0x2E
     Ref = b'r',
     /* unsized objects (ref counted) */
     Long = b'l', // 0x6C + len:  u32 + payload: 2*len+3byte (~ -2^31-1 && 2^31 ~)
@@ -107,6 +108,7 @@ impl From<u8> for DataTypePrefix {
             'F' => Self::False,
             'N' => Self::None,
             'S' => Self::StopIter,
+            '.' => Self::Ellipsis,
             's' | '\u{00F3}' => Self::Str,
             'Z' | '\u{00DA}' => Self::ShortAsciiInterned,
             'z' | '\u{00FA}' => Self::ShortAscii,

@@ -523,6 +523,11 @@ fn exec_cmp_narrowing_int() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_ellipsis_value() -> Result<(), ()> {
+    expect_success("tests/should_ok/ellipsis_value.er", 0)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

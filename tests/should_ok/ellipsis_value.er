@@ -1,0 +1,5 @@
+# `...` is a value like any other
+x = ...
+print! x
+id y = y
+print! id(...)

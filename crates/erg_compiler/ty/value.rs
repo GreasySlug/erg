@@ -1830,6 +1830,7 @@ impl ValueObj {
                 vec![DataTypePrefix::None as u8]
             }
             Self::Code(c) => c.into_bytes(python_ver),
+            Self::Ellipsis => vec![DataTypePrefix::Ellipsis as u8],
             // Dict
             other => {
                 panic!(

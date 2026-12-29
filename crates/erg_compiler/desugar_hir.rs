@@ -279,6 +279,19 @@ fn if_else(cond: Expr, then: Expr, else_: Expr) -> Expr {
     if_.call_expr(Args::pos_only(args, None))
 }
 
+/// `/` is `__div__` in Erg and `__truediv__` in Python.
+fn rename_div(ident: &mut Identifier) {
+    if &ident.inspect()[..] == "__div__"
+        && ident
+            .vi
+            .py_name
+            .as_ref()
+            .is_none_or(|name| &name[..] == "__div__")
+    {
+        ident.vi.py_name = Some(Str::ever("__truediv__"));
+    }
+}
+
 /// Gives each parameter of a control block a Python name of its own.
 ///
 /// The body of a `for!` or a `with!` and the arms of a `match` are written into the
@@ -384,6 +397,9 @@ impl BlockParamRenamer {
 
     fn call(&mut self, call: &mut Call) {
         pass_builtin_args_by_position(call);
+        if let Some(attr_name) = &mut call.attr_name {
+            rename_div(attr_name);
+        }
         self.expr(&mut call.obj);
         let is_control = call.attr_name.is_none()
             && matches!(
@@ -407,7 +423,10 @@ impl BlockParamRenamer {
                 let name = ident.inspect().clone();
                 self.rename(&name, &mut ident.vi);
             }
-            Accessor::Attr(attr) => self.expr(&mut attr.obj),
+            Accessor::Attr(attr) => {
+                rename_div(&mut attr.ident);
+                self.expr(&mut attr.obj);
+            }
         }
     }
 
@@ -461,6 +480,11 @@ impl BlockParamRenamer {
             Expr::Def(def) => self.def(def),
             Expr::ClassDef(class) => {
                 define_overloaded_operators(class);
+                for def in class.all_methods_mut() {
+                    if let Expr::Def(def) = def {
+                        rename_div(def.sig.ident_mut());
+                    }
+                }
                 if let Some(sup) = class.require_or_sup.as_deref_mut() {
                     self.expr(sup);
                 }

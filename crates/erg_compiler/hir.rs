@@ -1475,6 +1475,23 @@ impl BinOp {
             overload: None,
         }
     }
+
+    /// Is it a division that has to look at its operands at run time (`true_div`)?
+    ///
+    /// Python divides integers to a `float`, so an `int` is made a `Ratio` first. It is not
+    /// known to be one if the types are not (`f x = x / 2`), or if the left operand is of a
+    /// class that implements `Div` with a `Ratio` as its `Output`.
+    pub fn is_dynamic_div(&self) -> bool {
+        self.op.is(TokenKind::Slash)
+            && match self.ref_t().derefine() {
+                Type::Proj { .. } => true,
+                Type::Ratio => !matches!(
+                    self.lhs.ref_t().derefine(),
+                    Type::Bool | Type::Nat | Type::Int | Type::Ratio
+                ),
+                _ => false,
+            }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -3,6 +3,8 @@
 # module's own.
 # ruff: noqa: F401
 
+from numbers import Rational
+
 from _erg_bool import Bool
 from _erg_bytes import Bytes
 from _erg_contains_operator import contains_operator
@@ -154,7 +156,12 @@ def pow__(base, exp):
 def true_div(a, b):
     # Exact division for Erg's `Ratio`. Used when the operand types are not known
     # at compile time (e.g. a generic `f x = x / 2`): integers divide to an exact
-    # `Ratio` (`1 / 3` stays `1/3`), while `Float`/`Complex` keep Python's `/`.
-    if isinstance(a, (float, complex)) or isinstance(b, (float, complex)):
-        return a / b
-    return Ratio(a) / b
+    # `Ratio` (`1 / 3` stays `1/3`), while `Float`/`Complex` and a class that
+    # implements `Div` keep their own `/`.
+    from _erg_type import MutType
+
+    if isinstance(a, MutType):
+        a = a.value
+    if isinstance(a, Rational) and not isinstance(b, (float, complex)):
+        return Ratio(a) / b
+    return a / b

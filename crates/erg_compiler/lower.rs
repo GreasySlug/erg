@@ -89,6 +89,9 @@ pub struct GenericASTLowerer<ASTBuilder: ASTBuildable = DefaultASTBuilder> {
     /// One frame per subroutine body currently being lowered, innermost last.
     /// Tracks where the error propagation operator (`x?`) returns to.
     subr_frames: Vec<SubrFrame>,
+    /// How many of the expressions being lowered are not run in the target version of
+    /// Python, e.g. the block of `if! sys.version_info.minor >= 13`.
+    pub(crate) unreachable_depth: usize,
     _parser: PhantomData<fn() -> ASTBuilder>,
 }
 
@@ -253,6 +256,7 @@ impl<ASTBuilder: ASTBuildable> GenericASTLowerer<ASTBuilder> {
             warns: LowerWarnings::empty(),
             fresh_gen: FreshNameGenerator::new("lower"),
             subr_frames: vec![],
+            unreachable_depth: 0,
             _parser: PhantomData,
         }
     }
@@ -265,6 +269,7 @@ impl<ASTBuilder: ASTBuildable> GenericASTLowerer<ASTBuilder> {
             warns: LowerWarnings::empty(),
             fresh_gen: FreshNameGenerator::new("lower"),
             subr_frames: vec![],
+            unreachable_depth: 0,
             _parser: PhantomData,
         }
     }
@@ -1704,10 +1709,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::new(vec![])))
         });
         let lhs = hir::PosArg::new(lhs);
-        let rhs = self.lower_expr(rhs, None).unwrap_or_else(|(expr, errs)| {
-            errors.extend(errs);
-            expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::new(vec![])))
-        });
+        // `and` and `or` do not evaluate the right operand if the left one decides
+        let is_run = match bin.op.kind {
+            TokenKind::AndOp => self.version_condition(&lhs.expr) != Some(false),
+            TokenKind::OrOp => self.version_condition(&lhs.expr) != Some(true),
+            _ => true,
+        };
+        let rhs = self
+            .lower_branch(rhs, None, is_run)
+            .unwrap_or_else(|(expr, errs)| {
+                errors.extend(errs);
+                expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::new(vec![])))
+            });
         let rhs = hir::PosArg::new(rhs);
         let mut args = [lhs, rhs];
         let mut vi = self
@@ -1958,6 +1971,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         &mut self,
         args: ast::Args,
         expect: Option<&SubrType>,
+        // whether it is this call that `current_control_flow` tells about: a method is not
+        is_current: bool,
         errs: &mut LowerErrors,
     ) -> hir::Args {
         let (pos_args, var_args, kw_args, kw_var, paren) = args.deconstruct();
@@ -1996,9 +2011,25 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         // the condition's type, kept so that the `else` block can be narrowed on
         // its negation
         let mut cond_t = None;
+        let is_if = is_current
+            && self
+                .module
+                .context
+                .current_control_flow()
+                .is_some_and(|kind| kind.is_if());
+        // whether the condition of `if` holds, if the version of Python decides it
+        let mut version_cond = None;
         for (nth, (arg, param)) in pos_args {
-            match self.lower_expr(arg.expr, param) {
+            let is_run = match nth {
+                1 => version_cond != Some(false),
+                2 => version_cond != Some(true),
+                _ => true,
+            };
+            match self.lower_branch(arg.expr, param, is_run) {
                 Ok(expr) => {
+                    if is_if && nth == 0 {
+                        version_cond = self.version_condition(&expr);
+                    }
                     // e.g. `if not isinstance(x, Int)`
                     // push {x in not Int}, not {x in Int}
                     match self.module.context.current_control_flow() {
@@ -2046,7 +2077,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     .find(|pt| pt.name().is_some_and(|n| n == &arg.keyword.content))
                     .map(|pt| pt.typ())
             });
-            match self.lower_expr(arg.expr, kw_param) {
+            let is_run = match &arg.keyword.content[..] {
+                "then" => version_cond != Some(false),
+                "else" => version_cond != Some(true),
+                _ => true,
+            };
+            match self.lower_branch(arg.expr, kw_param, is_run) {
                 Ok(expr) => hir_args.push_kw(hir::KwArg::new(arg.keyword, expr)),
                 Err((expr, es)) => {
                     errs.extend(es);
@@ -2214,7 +2250,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         {
             // self.errs.extend(errs);
         }
-        let mut hir_args = self.lower_args(call.args, expect_subr, &mut errs);
+        let mut hir_args = self.lower_args(call.args, expect_subr, pushed, &mut errs);
         let mut vi = match self.module.context.get_call_t(
             &obj,
             &call.attr_name,
@@ -4919,7 +4955,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
 
     // Call.obj == Accessor cannot be type inferred by itself (it can only be inferred with arguments)
     // so turn off type checking (check=false)
-    fn lower_expr(&mut self, expr: ast::Expr, expect: Option<&Type>) -> FailableOption<hir::Expr> {
+    pub(crate) fn lower_expr(
+        &mut self,
+        expr: ast::Expr,
+        expect: Option<&Type>,
+    ) -> FailableOption<hir::Expr> {
         log!(info "entered {}", fn_name!());
         let casted = self.module.context.get_casted_type(&expr);
         let mut expr = match expr {

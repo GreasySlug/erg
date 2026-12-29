@@ -11,9 +11,12 @@ use erg_parser::build_ast::ASTBuildable;
 use erg_parser::token::TokenKind;
 
 use crate::context::Context;
-use crate::error::{LowerError, LowerErrors, LowerWarning};
+use crate::error::{FailableOption, LowerError, LowerErrors, LowerWarning};
+use crate::hir;
 use crate::lower::GenericASTLowerer;
-use crate::varinfo::VarInfo;
+use crate::ty::Type;
+use crate::ty::value::ValueObj;
+use crate::varinfo::{AbsLocation, VarInfo};
 
 /// What a chunk declares: a variable of the module, or an attribute of `receiver`.
 pub(crate) struct Declared {
@@ -190,6 +193,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let Some(range) = vi.availability else {
             return;
         };
+        if self.unreachable_depth > 0 {
+            return;
+        }
         // a declaration may well mention another of the same versions
         if self.cfg.input.path().to_string_lossy().ends_with(".d.er") {
             return;
@@ -212,12 +218,149 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         self.warns.push(warn);
     }
 
+    /// Lowers what is run only under a condition. `is_run` is false if the condition
+    /// cannot hold in the target version: what is missing there is not used then.
+    pub(crate) fn lower_branch(
+        &mut self,
+        expr: ast::Expr,
+        expect: Option<&Type>,
+        is_run: bool,
+    ) -> FailableOption<hir::Expr> {
+        self.unreachable_depth += usize::from(!is_run);
+        let res = self.lower_expr(expr, expect);
+        self.unreachable_depth -= usize::from(!is_run);
+        res
+    }
+
+    /// Whether `cond` holds in the target version. `None` if the version does not decide it.
+    pub(crate) fn version_condition(&self, cond: &hir::Expr) -> Option<bool> {
+        match cond {
+            hir::Expr::BinOp(bin) => {
+                let decided = match bin.op.kind {
+                    TokenKind::AndOp => false,
+                    TokenKind::OrOp => true,
+                    _ => return self.version_comparison(bin),
+                };
+                let lhs = self.version_condition(&bin.lhs);
+                let rhs = self.version_condition(&bin.rhs);
+                if lhs == Some(decided) || rhs == Some(decided) {
+                    Some(decided)
+                } else {
+                    lhs.and(rhs)
+                }
+            }
+            hir::Expr::Call(call)
+                if call.attr_name.is_none()
+                    && call.args.len() == 1
+                    && call.obj.var_info().is_some_and(|vi| vi.kind.is_builtin())
+                    && call
+                        .obj
+                        .last_name()
+                        .is_some_and(|name| &name.inspect()[..] == "not") =>
+            {
+                Some(!self.version_condition(&call.args.pos_args.first()?.expr)?)
+            }
+            _ => None,
+        }
+    }
+
+    fn version_comparison(&self, bin: &hir::BinOp) -> Option<bool> {
+        let (part, number, flipped) = match (VersionPart::of(&bin.lhs), VersionPart::of(&bin.rhs)) {
+            (Some(part), None) => (part, literal_number(&bin.rhs)?, false),
+            (None, Some(part)) => (part, literal_number(&bin.lhs)?, true),
+            _ => return None,
+        };
+        let target = self.cfg.python_version()?;
+        let version = match part {
+            VersionPart::Major => target.major,
+            VersionPart::Minor => target.minor?,
+        };
+        let ord = u64::from(version).cmp(&number);
+        let ord = if flipped { ord.reverse() } else { ord };
+        match bin.op.kind {
+            TokenKind::DblEq => Some(ord.is_eq()),
+            TokenKind::NotEq => Some(ord.is_ne()),
+            TokenKind::Less => Some(ord.is_lt()),
+            TokenKind::LessEq => Some(ord.is_le()),
+            TokenKind::Gre => Some(ord.is_gt()),
+            TokenKind::GreEq => Some(ord.is_ge()),
+            _ => None,
+        }
+    }
+
     /// `@since` and the like are for declarations: `x: Int` of an `.er` file takes no decorator.
     pub(crate) fn deny_decorated_ascription(&mut self, tasc: &ast::TypeAscription) {
         if let Some(deco) = tasc.decorators.iter().next() {
             let err = self.annotation_error(deco.expr().loc(), only_in_d_er());
             self.errs.push(err);
         }
+    }
+}
+
+/// What a condition can ask about the version. (Not the micro version: programs run on
+/// others than the one compiled with.)
+enum VersionPart {
+    Major,
+    Minor,
+}
+
+impl VersionPart {
+    /// `sys.version_info.minor` or `sys.version_info[1]`
+    fn of(expr: &hir::Expr) -> Option<Self> {
+        match expr {
+            hir::Expr::Accessor(hir::Accessor::Attr(attr)) if is_version_info(&attr.obj) => {
+                match &attr.ident.inspect()[..] {
+                    "major" => Some(Self::Major),
+                    "minor" => Some(Self::Minor),
+                    _ => None,
+                }
+            }
+            hir::Expr::Call(call)
+                if call
+                    .attr_name
+                    .as_ref()
+                    .is_some_and(|attr| &attr.inspect()[..] == "__getitem__")
+                    && is_version_info(&call.obj) =>
+            {
+                match literal_number(&call.args.pos_args.first()?.expr)? {
+                    0 => Some(Self::Major),
+                    1 => Some(Self::Minor),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `sys.version_info`, or a variable that is it (`{version_info;} = pyimport "sys"`)
+fn is_version_info(expr: &hir::Expr) -> bool {
+    let in_sys = |name: &str, loc: &AbsLocation| {
+        name == "version_info"
+            && loc
+                .module
+                .as_ref()
+                .is_some_and(|module| module.ends_with("pystd/sys.d.er"))
+    };
+    let hir::Expr::Accessor(acc) = expr else {
+        return false;
+    };
+    let vi = acc.var_info();
+    in_sys(acc.last_name().inspect(), &vi.def_loc)
+        || vi
+            .alias_of
+            .as_ref()
+            .is_some_and(|alias| in_sys(&alias.name, &alias.loc))
+}
+
+fn literal_number(expr: &hir::Expr) -> Option<u64> {
+    let hir::Expr::Literal(lit) = expr else {
+        return None;
+    };
+    match lit.value {
+        ValueObj::Nat(n) => Some(n),
+        ValueObj::Int(n) => u64::try_from(n).ok(),
+        _ => None,
     }
 }
 

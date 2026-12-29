@@ -1,7 +1,7 @@
 # `.d.er` のバージョン注釈 `@since` / `@until` 設計書
 
 状態: 段階 1 は実装済み(`crates/erg_compiler/availability.rs`、テストは `tests/version_availability.rs`)。
-段階 2 も実装済み(`crates/erg_pydecl/src/version.rs`)。段階 3 以降は未着手
+段階 2 も実装済み(`crates/erg_pydecl/src/version.rs`)。段階 3 も実装済み(`availability.rs` の `version_condition`)。段階 4 は未着手
 
 ## ゴール
 
@@ -58,8 +58,7 @@ AttributeWarning: `ShutDown` は Python 3.13 以降で使えます(対象は 3.1
 AttributeWarning: `makeSuite` は Python 3.12 までで使えます(対象は 3.13)
 ```
 
-最初は**警告**にする。`if! sys.version_info.minor >= 13` で正しく守られたコードも、
-段階 3 までは区別できないため。
+**警告**にする。正しく守られたコードをすべて見分けられるわけではないため(段階 3)。
 
 ## 実装
 
@@ -164,12 +163,25 @@ ELS は `warns` を診断として出すので、追加の対応は要らない�
 
 ### 段階 3
 
-型の絞り込みは使わない。`if` / `if!` の条件が `sys.version_info.minor >= 13` の形なら、
-その枝を lowering する間だけ範囲をスタックに積む。対象バージョンが範囲の外なら
-その枝は実行されないので、中の警告を出さない。`else` には逆の範囲を積む。
+型の絞り込みは使わない。対象バージョンは 1 つに決まっているので、条件を lowering した後に
+「真・偽・不明」で評価し、実行されない式を lowering する間だけ警告を止める
+(`unreachable_depth`)。
 
-`sys.version_info >= (3, 13)` は現在型エラーになる(`NamedTuple` とタプルを比較できない)。
-この書き方も認めるなら、先に比較を型付けする必要がある。
+- 条件として読むのは `sys.version_info.major` / `.minor`(`[0]` / `[1]`)と整数リテラルの比較と、
+  その `and` / `or` / `not`。`{version_info;} = pyimport "sys"` のような別名でもよい。
+- 実行されない式になりうるのは、`if` / `if!` の両方の枝と、`and` / `or` の右辺(短絡評価される)。
+- 型検査は実行されない枝でも行う。止めるのはバージョンの警告だけ。
+
+次のものは理解しない。守られたコードにも警告が出る。
+
+- 条件を変数に入れた場合(`new = sys.version_info.minor >= 13`)
+- `assert` や、関数を途中で抜ける形
+- `match sys.version_info.minor:`
+
+`sys.version_info >= (3, 13)` は書けない(型エラー)。Erg ではタプルどうしの大小比較自体が
+型付けされていないため、`version_info` に限らない別の課題として扱う。
+
+これらが残っているので、警告はエラーに上げない。
 
 ### モジュール全体の注釈は見送る
 

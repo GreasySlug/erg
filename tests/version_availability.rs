@@ -293,3 +293,131 @@ else:
         assert!(!check(code, 25 - minor).errs.is_empty(), "{code}");
     }
 }
+
+/// What is guarded by the version is not reported, and what is guarded wrongly is.
+#[test]
+fn guarded() {
+    const IMPORTS: &str = "sys = pyimport \"sys\"\nd = pyimport \"./decls\"\n";
+    // (the code, the warnings for 3.12, those for 3.13)
+    for (code, old, new) in [
+        (
+            "if! sys.version_info.minor >= 13, do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info[1] >= 13, do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! 13 <= sys.version_info.minor, do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! not(sys.version_info.minor < 13), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info.major == 3 and sys.version_info.minor >= 13, do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "{version_info;} = sys\nif! version_info.minor >= 13, do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        // both branches, each with what only its versions have
+        (
+            "if! sys.version_info.minor >= 13:\n    do!: print! d.New\n    do!: print! d.removed(1)\n",
+            0,
+            0,
+        ),
+        (
+            "x = if sys.version_info.minor >= 13:\n    do: d.New\n    do: d.C\nprint! x\n",
+            0,
+            0,
+        ),
+        // the wrong way round
+        (
+            "if! sys.version_info.minor < 13:\n    do!: print! d.New\n    do!: print! d.removed(1)\n",
+            1,
+            1,
+        ),
+        // too weak
+        (
+            "if! sys.version_info.minor >= 12, do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+        (
+            "if! sys.version_info.major >= 3, do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+        // the version does not decide it
+        (
+            "if! sys.version_info.minor >= 13 or sys.maxsize > 1, do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+        // nested, and after the block
+        (
+            "if! sys.version_info.minor >= 13, do!:\n    if! sys.maxsize > 1, do!:\n        print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info.minor >= 13, do!:\n    print! d.C\nprint! d.New\n",
+            1,
+            0,
+        ),
+        // the right operand is not evaluated
+        (
+            "print!(sys.version_info.minor >= 13 and d.New == d.New)\n",
+            0,
+            0,
+        ),
+        (
+            "print!(sys.version_info.minor < 13 or d.New == d.New)\n",
+            0,
+            0,
+        ),
+        (
+            "print!(sys.version_info.minor >= 13 or d.New == d.New)\n",
+            2,
+            0,
+        ),
+        // arguments of a method are not the branches of the `if!` it is in the condition of
+        (
+            "if! \"\".format(sys.version_info.minor >= 13, d.New) == \"\", do!:\n    print! 1\n",
+            1,
+            0,
+        ),
+        // not that `version_info`
+        (
+            "v = {.version_info = {.minor = 1}}\nif! v.version_info.minor >= 13, do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+    ] {
+        let code: &'static str = Box::leak(format!("{IMPORTS}{code}").into_boxed_str());
+        for (minor, expected) in [(12, old), (13, new)] {
+            let checked = check("guarded", DECLS, code, minor);
+            assert!(
+                checked.errs.is_empty(),
+                "3.{minor}\n{code}{:?}",
+                checked.errs
+            );
+            assert_eq!(
+                checked.warns.len(),
+                expected,
+                "3.{minor}\n{code}{:?}",
+                checked.warns
+            );
+        }
+    }
+}

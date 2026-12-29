@@ -45,8 +45,7 @@ impl PyCodeGenerator {
         let lambda_line = lambda.body.last().unwrap().ln_begin().unwrap_or(0);
         self.emit_expr(expr);
         let mgr = Identifier::private_with_line(self.fresh_gen.fresh_varname(), lambda_line);
-        self.write_op(Op::COPY);
-        self.write_arg(1);
+        self.emit_op(Op::COPY, 1);
         self.stack_inc();
         self.emit_store_tmp(mgr.clone());
         if !self.opcode_set.features().before_with {
@@ -54,24 +53,18 @@ impl PyCodeGenerator {
             // `LOAD_SPECIAL` pushes a dunder together with its receiver, so the
             // two SWAPs bury the manager under `__exit__` before `__enter__` is
             // called on it.
-            self.write_op(Op::COPY);
-            self.write_arg(1);
-            self.write_op(Op::LOAD_SPECIAL);
-            self.write_arg(1); // __exit__
-            self.write_op(Op::SWAP);
-            self.write_arg(2);
-            self.write_op(Op::SWAP);
-            self.write_arg(3);
-            self.write_op(Op::LOAD_SPECIAL);
-            self.write_arg(0); // __enter__
+            self.emit_op(Op::COPY, 1);
+            self.emit_op(Op::LOAD_SPECIAL, 1); // __exit__
+            self.emit_op(Op::SWAP, 2);
+            self.emit_op(Op::SWAP, 3);
+            self.emit_op(Op::LOAD_SPECIAL, 0); // __enter__
             // three above the manager at the peak, back to one net -- the two
             // `stack_inc_n(2)` below covers, as it does for `BEFORE_WITH`
             self.stack_inc_n(3);
             self.emit_precall_and_call(0);
             self.stack_dec_n(2);
         } else {
-            self.write_op(Op::BEFORE_WITH);
-            self.write_arg(0);
+            self.emit_op(Op::BEFORE_WITH, 0);
         }
         // push __exit__, __enter__() to the stack
         self.stack_inc_n(2);
@@ -101,30 +94,22 @@ impl PyCodeGenerator {
         let end = self.new_label();
         self.emit_short_jump(Op::JUMP_FORWARD, end);
         let handler = self.cur_block_codeobj().code.len();
-        self.write_op(Op::PUSH_EXC_INFO);
-        self.write_arg(0);
-        self.write_op(Op::WITH_EXCEPT_START);
-        self.write_arg(0);
+        self.emit_op(Op::PUSH_EXC_INFO, 0);
+        self.emit_op(Op::WITH_EXCEPT_START, 0);
         self.emit_to_bool();
         let swallow = self.new_label();
         self.emit_short_jump(self.opcode_set.pop_jump_if_true(), swallow);
-        self.write_op(Op::RERAISE);
-        self.write_arg(2);
+        self.emit_op(Op::RERAISE, 2);
         // where to go if the handler itself raises
         let cleanup = self.cur_block_codeobj().code.len();
-        self.write_op(Op::COPY);
-        self.write_arg(3);
-        self.write_op(Op::POP_EXCEPT);
-        self.write_arg(0);
-        self.write_op(Op::RERAISE);
-        self.write_arg(1);
+        self.emit_op(Op::COPY, 3);
+        self.emit_op(Op::POP_EXCEPT, 0);
+        self.emit_op(Op::RERAISE, 1);
         // `__exit__` returned true: the exception is swallowed
         self.bind(swallow);
         let suppressed = self.cur_block_codeobj().code.len();
-        self.write_op(Op::POP_TOP); // the exception
-        self.write_arg(0);
-        self.write_op(Op::POP_EXCEPT);
-        self.write_arg(0);
+        self.emit_op(Op::POP_TOP, 0); // the exception
+        self.emit_op(Op::POP_EXCEPT, 0);
         // `lasti`, `__exit__` (and its receiver)
         let rest = if self.opcode_set.features().before_with {
             2
@@ -132,8 +117,7 @@ impl PyCodeGenerator {
             3
         };
         for _ in 0..rest {
-            self.write_op(Op::POP_TOP);
-            self.write_arg(0);
+            self.emit_op(Op::POP_TOP, 0);
         }
         // the value of the block that did not finish
         self.emit_load_const(ValueObj::None);
@@ -287,10 +271,7 @@ impl PyCodeGenerator {
             | TokenKind::Open
             | TokenKind::ContainsOp => {
                 if self.opcode_set.features().precall {
-                    self.write_op(Op::PRECALL);
-                    self.write_arg(2);
-                    self.write_arg(0);
-                    self.write_arg(0);
+                    self.emit_op(Op::PRECALL, 2);
                 }
                 InstrKind::Call
             }
@@ -342,23 +323,7 @@ impl PyCodeGenerator {
             | TokenKind::ContainsOp => 2,
             _ => type_pair as usize,
         };
-        self.write_op(instr);
-        self.write_arg(arg);
-        match kind {
-            InstrKind::Call => {
-                let cache = self.opcode_set.cache_entries(Op::CALL) * 2;
-                self.write_bytes(&vec![0; cache]);
-            }
-            InstrKind::BinaryOp => {
-                let cache = self.opcode_set.cache_entries(Op::BINARY_OP) * 2;
-                self.write_bytes(&vec![0; cache]);
-            }
-            InstrKind::CompareOp => {
-                let cache = self.opcode_set.cache_entries(Op::COMPARE_OP) * 2;
-                self.write_bytes(&vec![0; cache]);
-            }
-            _ => {}
-        }
+        self.emit_op(instr, arg);
         self.stack_dec();
         match &binop.kind {
             TokenKind::LeftOpen
@@ -376,20 +341,16 @@ impl PyCodeGenerator {
     /// Var args (BUILD_LIST + LIST_EXTEND + LIST_TO_TUPLE).
     pub(crate) fn emit_var_args_311(&mut self, pos_len: usize, var_args: &PosArg) {
         if pos_len > 0 {
-            self.write_op(Op::BUILD_LIST);
-            self.write_arg(pos_len);
+            self.emit_op(Op::BUILD_LIST, pos_len);
         }
         self.emit_expr(var_args.expr.clone());
         if pos_len > 0 {
-            self.write_op(Op::LIST_EXTEND);
-            self.write_arg(1);
+            self.emit_op(Op::LIST_EXTEND, 1);
             if self.opcode_set.features().call_intrinsic {
                 // 3.12: LIST_TO_TUPLE removed; use CALL_INTRINSIC_1(ListToTuple=6)
-                self.write_op(Op::CALL_INTRINSIC_1);
-                self.write_arg(6);
+                self.emit_op(Op::CALL_INTRINSIC_1, 6);
             } else {
-                self.write_op(Op::LIST_TO_TUPLE);
-                self.write_arg(0);
+                self.emit_op(Op::LIST_TO_TUPLE, 0);
             }
         }
         self.stack_dec();
@@ -400,13 +361,11 @@ impl PyCodeGenerator {
     /// and `**kwargs` is merged into it.
     pub(crate) fn emit_kw_var_args_311(&mut self, has_kw_dict: bool, kw_var: &PosArg) {
         if !has_kw_dict {
-            self.write_op(Op::BUILD_MAP);
-            self.write_arg(0);
+            self.emit_op(Op::BUILD_MAP, 0);
             self.stack_inc();
         }
         self.emit_expr(kw_var.expr.clone());
-        self.write_op(Op::DICT_MERGE);
-        self.write_arg(1);
+        self.emit_op(Op::DICT_MERGE, 1);
         self.stack_dec();
     }
 }

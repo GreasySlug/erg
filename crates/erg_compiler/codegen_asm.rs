@@ -1,8 +1,14 @@
-//! The assembler under the code generator: where a jump lands.
+//! The assembler under the code generator: the bytes of an instruction, and
+//! where a jump lands.
 //!
-//! The code generator says where a jump goes with a [`Label`], and never with a
-//! distance: how far that is depends on the inline caches in between and after
-//! the jump itself, which differ from one version of Python to the next.
+//! The code generator says which instruction, with which argument
+//! ([`PyCodeGenerator::emit_op`]); its number, the `EXTENDED_ARG`s of a large
+//! argument and the inline cache after it are written here, from the table of
+//! the target version.
+//!
+//! It says where a jump goes with a [`Label`], and never with a distance: how
+//! far that is depends on the inline caches in between and after the jump
+//! itself, which differ from one version of Python to the next.
 //!
 //! ```ignore
 //! let end = self.new_label();
@@ -15,6 +21,7 @@
 //! jump to a label not bound yet is written with no argument, and filled in by
 //! [`PyCodeGenerator::bind`].
 
+use erg_common::log;
 use erg_common::opcode_table::Op;
 
 use crate::codegen::PyCodeGenerator;
@@ -62,6 +69,131 @@ const fn is_backward(op: Op) -> bool {
 }
 
 impl PyCodeGenerator {
+    /// Writes an instruction: `op`, its argument (with as many `EXTENDED_ARG`
+    /// before it as it takes) and the inline cache this version has after it.
+    ///
+    /// This and [`Self::emit_jump`] are the only ways an instruction gets into
+    /// the code. `op` has to be one the target has: [`Self::byte`].
+    pub(crate) fn emit_op(&mut self, op: Op, arg: usize) {
+        if self.opcode_set.table().jumps(op) {
+            self.crash(&format!("{op} is a jump: emit_jump"));
+        }
+        self.write_op(op);
+        self.write_arg(arg);
+        let cache = self.opcode_set.cache_entries(op) * 2;
+        self.write_bytes(&vec![0; cache]);
+    }
+
+    /// returns: shift bytes
+    #[inline]
+    pub(crate) fn edit_code(&mut self, idx: usize, arg: usize) -> usize {
+        log!(err "editing: {idx} {arg}");
+        match u8::try_from(arg) {
+            Ok(u8code) => {
+                *self.mut_cur_block_codeobj().code.get_mut(idx).unwrap() = u8code;
+                0
+            }
+            Err(_e) => {
+                // TODO: use u16 as long as possible
+                // see write_arg's comment
+                let bytes = u32::try_from(arg).unwrap().to_be_bytes();
+                let before_instr = idx.saturating_sub(1);
+                *self.mut_cur_block_codeobj().code.get_mut(idx).unwrap() = bytes[3];
+                self.extend_arg(before_instr, &bytes)
+            }
+        }
+    }
+
+    // e.g. JUMP_ABSOLUTE 264, lasti: 100
+    // 6 more instructions will be added after this, so 264 + 6 => 270
+    // this is greater than u8::MAX, so we need to extend the arg
+    // first, split `code + delta` into 4 u8s (as __Big__ endian)
+    // 270.to_be_bytes() == [0, 0, 1, 14]
+    // then, write the bytes in reverse order
+    // [..., EXTENDED_ARG 0, EXTENDED_ARG 0, EXTENDED_ARG 1, JUMP_ABSOLUTE 14]
+    /// returns: shift bytes
+    #[inline]
+    fn extend_arg(&mut self, before_instr: usize, bytes: &[u8]) -> usize {
+        let mut shift_bytes = 0;
+        let ext_arg = self.byte(Op::EXTENDED_ARG);
+        for byte in bytes.iter().rev().skip(1) {
+            self.mut_cur_block_codeobj()
+                .code
+                .insert(before_instr, *byte);
+            self.mut_cur_block_codeobj()
+                .code
+                .insert(before_instr, ext_arg);
+            self.mut_cur_block().lasti += 2;
+            shift_bytes += 2;
+        }
+        self.shift_exc_offsets(before_instr, shift_bytes);
+        self.shift_labels(before_instr, shift_bytes);
+        if let Some(lines) = self.mut_cur_block_codeobj().lines.as_mut() {
+            for (offset, _) in lines.iter_mut() {
+                if *offset > before_instr {
+                    *offset += shift_bytes;
+                }
+            }
+        }
+        shift_bytes
+    }
+
+    fn write_op(&mut self, op: Op) {
+        let byte = self.byte(op);
+        self.mut_cur_block_codeobj().code.push(byte);
+        self.mut_cur_block().lasti += 1;
+    }
+
+    /// The number of `op` in the target version, for reading the code back.
+    /// An instruction the target does not have is a bug of the code generator:
+    /// what a version has is a field of `Features` to branch on.
+    pub(crate) fn byte(&mut self, op: Op) -> u8 {
+        match self.opcode_set.code(op) {
+            Some(byte) => byte,
+            None => self.crash(&format!(
+                "{op} is not an instruction of Python {}",
+                self.py_version
+            )),
+        }
+    }
+
+    /// returns: shift bytes
+    fn write_arg(&mut self, code: usize) -> usize {
+        match u8::try_from(code) {
+            Ok(u8code) => {
+                self.mut_cur_block_codeobj().code.push(u8code);
+                self.mut_cur_block().lasti += 1;
+                1
+            }
+            Err(_) => {
+                // Never the argument of a jump, which `emit_jump` writes: the
+                // EXTENDED_ARGs inserted here would move it away from where
+                // its distance was measured.
+                match u16::try_from(code) {
+                    Ok(arg) => {
+                        let bytes = arg.to_be_bytes(); // [u8; 2]
+                        let before_instr = self.lasti().saturating_sub(1);
+                        self.mut_cur_block_codeobj().code.push(bytes[1]);
+                        self.mut_cur_block().lasti += 1;
+                        self.extend_arg(before_instr, &bytes) + 1
+                    }
+                    Err(_) => {
+                        let bytes = u32::try_from(code).unwrap().to_be_bytes(); // [u8; 4]
+                        let before_instr = self.lasti().saturating_sub(1);
+                        self.mut_cur_block_codeobj().code.push(bytes[3]);
+                        self.mut_cur_block().lasti += 1;
+                        self.extend_arg(before_instr, &bytes) + 1
+                    }
+                }
+            }
+        }
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        self.mut_cur_block_codeobj().code.extend_from_slice(bytes);
+        self.mut_cur_block().lasti += bytes.len();
+    }
+
     /// A label to jump to, to be placed with [`Self::bind`].
     pub(crate) fn new_label(&mut self) -> Label {
         let labels = &mut self.mut_cur_block().labels;

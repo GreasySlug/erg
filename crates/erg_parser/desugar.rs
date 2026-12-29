@@ -1282,7 +1282,7 @@ impl Desugarer {
         loc: &impl Locational,
     ) -> Vec<GuardClause> {
         let Some(rest) = rest else {
-            return vec![Self::len_guard(buf_name.clone(), n, loc)];
+            return Self::seq_guards("List", buf_name, n, loc);
         };
         let ln = loc.ln_begin().unwrap_or(1);
         let buf = || {
@@ -1296,7 +1296,8 @@ impl Desugarer {
         let ge = Token::from_str(TokenKind::GreEq, ">=");
         let at_least = Expr::from(Identifier::private("len".into()).call1(buf()))
             .bin_op(ge, Literal::nat(n, ln).into());
-        let mut guards = vec![GuardClause::Condition(at_least.into())];
+        let mut guards = Self::class_guard("List", buf_name, loc);
+        guards.push(GuardClause::Condition(at_least.into()));
         if let ParamPattern::VarName(name) = &rest.pat {
             let ident = Identifier::private_from_varname(name.clone());
             // as in `desugar_rest_values`
@@ -1339,6 +1340,32 @@ impl Desugarer {
             ));
             (ConstExpr::Lit(len.clone()), Expr::Literal(len))
         }
+    }
+
+    /// The value is a `class` (`List`, `Tuple`): what is matched may be anything, and
+    /// `len` of a number is an exception at run time, not a pattern that does not match.
+    fn class_guard(class: &'static str, buf_name: &Str, loc: &impl Locational) -> Vec<GuardClause> {
+        let class = Expr::local(
+            class,
+            loc.ln_begin().unwrap_or(1),
+            loc.col_begin().unwrap_or(0),
+            loc.col_end().unwrap_or(0),
+        );
+        Self::type_guard(buf_name.clone(), &class, loc)
+            .into_iter()
+            .collect()
+    }
+
+    /// A `class` of `n` elements
+    fn seq_guards(
+        class: &'static str,
+        buf_name: &Str,
+        n: usize,
+        loc: &impl Locational,
+    ) -> Vec<GuardClause> {
+        let mut guards = Self::class_guard(class, buf_name, loc);
+        guards.push(Self::len_guard(buf_name.clone(), n, loc));
+        guards
     }
 
     fn len_guard(param_name: Str, n: usize, loc: &impl Locational) -> GuardClause {
@@ -1488,7 +1515,7 @@ impl Desugarer {
                 let (buf_name, buf_param) = self.gen_buf_nd_param(tup.loc());
                 let mut ty_specs = vec![];
                 let mut ty_exprs = vec![];
-                guards.push(Self::len_guard(buf_name.clone(), tup.elems.len(), tup));
+                guards.extend(Self::seq_guards("Tuple", &buf_name, tup.elems.len(), tup));
                 for (n, elem) in tup.elems.non_defaults.iter_mut().enumerate() {
                     let gs = self.desugar_nested_param_pattern(elem, &buf_name, BufIndex::Tuple(n));
                     guards.extend(gs);
@@ -1699,7 +1726,7 @@ impl Desugarer {
                     body,
                 );
                 guards.push(GuardClause::Bind(def));
-                guards.push(Self::len_guard(buf_name.clone(), tup.elems.len(), tup));
+                guards.extend(Self::seq_guards("Tuple", &buf_name, tup.elems.len(), tup));
                 let mut ty_exprs = vec![];
                 let mut tys = vec![];
                 for (n, elem) in tup.elems.non_defaults.iter_mut().enumerate() {

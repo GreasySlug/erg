@@ -433,6 +433,11 @@ fn exec_unused_effect() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_pattern_class() -> Result<(), ()> {
+    expect_success("tests/should_ok/pattern_class.er", 0)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

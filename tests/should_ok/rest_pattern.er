@@ -1,0 +1,22 @@
+# `*rest` in a list pattern of a parameter
+y = match [1, 2, 3]:
+    [a, *rest] -> a + 10
+    _ -> -1
+assert y == 11
+z = match [1, 2, 3]:
+    [_, *rest] -> rest
+    _ -> []
+assert z == [2, 3]
+f [a, *rest] = a + len(rest)
+assert f([1, 2, 3]) == 3
+w = match [1]:
+    [a, b, *_] -> a + b
+    [a, *rest] -> a + len(rest)
+    _ -> -1
+assert w == 1
+[p, *q] = [1, 2, 3]
+assert p == 1 and q == [2, 3]
+v = match [1, 2]:
+    [a, b] -> a + b
+    _ -> 0
+assert v == 3

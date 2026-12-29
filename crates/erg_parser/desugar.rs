@@ -1149,7 +1149,10 @@ impl Desugarer {
         }
     }
 
-    /// `a, *b = aaa` -> `a = aaa[0]; b = aaa[1..MAX]`
+    /// `[a, *b] = aaa` -> `a = aaa[0]; b = aaa[1..MAX]`
+    ///
+    /// `(a, *b) = aaa` -> `a = aaa.0; b = list(aaa)[1..MAX]`: a tuple is not indexed
+    /// by a range, and the rest of one is a list, as in Python.
     fn desugar_rest_values(
         &mut self,
         new_module: &mut Vec<Expr>,
@@ -1246,26 +1249,11 @@ impl Desugarer {
         NormalRecord::new(record.l_brace, record.r_brace, attrs)
     }
 
-    fn dummy_list_expr(len: Literal) -> Expr {
-        let l_sqbr = Token {
-            content: "[".into(),
-            kind: TokenKind::LSqBr,
-            raw: None,
-            ..len.token
-        };
-        let r_sqbr = Token {
-            content: "]".into(),
-            kind: TokenKind::RSqBr,
-            raw: None,
-            ..len.token
-        };
+    fn dummy_list_expr(len: Expr, line: u32) -> Expr {
+        let l_sqbr = Token::new_fake(TokenKind::LSqBr, "[", line, 0, 0);
+        let r_sqbr = Token::new_fake(TokenKind::RSqBr, "]", line, 0, 0);
         let elem = Expr::local("Obj", l_sqbr.lineno, l_sqbr.col_begin, l_sqbr.col_end);
-        let list = List::WithLength(ListWithLength::new(
-            l_sqbr,
-            r_sqbr,
-            PosArg::new(elem),
-            Expr::Literal(len),
-        ));
+        let list = List::WithLength(ListWithLength::new(l_sqbr, r_sqbr, PosArg::new(elem), len));
         Expr::List(list)
     }
 
@@ -1545,32 +1533,27 @@ impl Desugarer {
                         _ => true,
                     }
                 }
+                let rest = lis.elems.var_params.as_deref().cloned();
                 let expr = Expr::try_from(&*lis).and_then(|expr| {
-                    if const_check(&expr) {
+                    if const_check(&expr) && rest.is_none() {
                         Ok(expr)
                     } else {
                         Err(())
                     }
                 });
                 let (buf_name, buf_param) = self.gen_buf_nd_param(lis.loc());
-                guards.push(Self::len_guard(buf_name.clone(), lis.elems.len(), lis));
+                let len = lis.elems.non_defaults.len();
+                guards.extend(Self::rest_guards(rest.as_ref(), &buf_name, len, lis));
                 for (n, elem) in lis.elems.non_defaults.iter_mut().enumerate() {
                     let gs = self.desugar_nested_param_pattern(elem, &buf_name, BufIndex::List(n));
                     guards.extend(gs);
                 }
                 if param.t_spec.is_none() {
-                    let len = lis.elems.non_defaults.len();
-                    let len = Literal::new(Token::new_fake(
-                        TokenKind::NatLit,
-                        len.to_string(),
-                        line,
-                        0,
-                        0,
-                    ));
+                    let (len, len_expr) = Self::list_pattern_len(len, rest.is_some(), line);
                     let infer = Token::new_fake(TokenKind::Try, "?", line, 0, 0);
                     let t_spec = ListTypeSpec::new(
                         TypeSpec::Infer(infer),
-                        ConstExpr::Lit(len.clone()),
+                        len,
                         Some((lis.l_sqbr.clone(), lis.r_sqbr.clone())),
                     );
                     // [1, 2] -> ...
@@ -1582,7 +1565,7 @@ impl Desugarer {
                             Args::single(PosArg::new(expr)),
                         )))
                     } else {
-                        Self::dummy_list_expr(len)
+                        Self::dummy_list_expr(len_expr, line)
                     };
                     param.t_spec = Some(TypeSpecWithOp::new(
                         Token::dummy(TokenKind::Colon, ":"),
@@ -1762,27 +1745,22 @@ impl Desugarer {
                     body,
                 );
                 guards.push(GuardClause::Bind(def));
-                guards.push(Self::len_guard(buf_name.clone(), lis.elems.len(), lis));
+                let rest = lis.elems.var_params.as_deref().cloned();
+                let len = lis.elems.non_defaults.len();
+                guards.extend(Self::rest_guards(rest.as_ref(), &buf_name, len, lis));
                 for (n, elem) in lis.elems.non_defaults.iter_mut().enumerate() {
                     let gs = self.desugar_nested_param_pattern(elem, &buf_name, BufIndex::List(n));
                     guards.extend(gs);
                 }
                 if sig.t_spec.is_none() {
-                    let len = lis.elems.non_defaults.len();
-                    let len = Literal::new(Token::new_fake(
-                        TokenKind::NatLit,
-                        len.to_string(),
-                        line,
-                        0,
-                        0,
-                    ));
+                    let (len, len_expr) = Self::list_pattern_len(len, rest.is_some(), line);
                     let infer = Token::new_fake(TokenKind::Try, "?", line, 0, 0);
                     let t_spec = ListTypeSpec::new(
                         TypeSpec::Infer(infer),
-                        ConstExpr::Lit(len.clone()),
+                        len,
                         Some((lis.l_sqbr.clone(), lis.r_sqbr.clone())),
                     );
-                    let t_spec_as_expr = Self::dummy_list_expr(len);
+                    let t_spec_as_expr = Self::dummy_list_expr(len_expr, line);
                     sig.t_spec = Some(TypeSpecWithOp::new(
                         COLON,
                         TypeSpec::List(t_spec),

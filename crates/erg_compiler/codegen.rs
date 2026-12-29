@@ -4791,10 +4791,18 @@ impl PyCodeGenerator {
     /// `Nat < Int`, `{=} > {x = Int}`, etc.: both operands are type objects.
     /// Record type literals have meta-type `Record` / `RecordMetaType`, not `Type`.
     pub(crate) fn is_type_inclusion_cmp(bin: &BinOp) -> bool {
-        let op_lhs = bin.lhs_t().derefine();
-        let op_rhs = bin.rhs_t().derefine();
-        if op_lhs == Type && op_rhs == Type {
-            return true;
+        // the operator of a guard of a pattern (`[a, *rest]` is `len(xs) >= 1`) has no type
+        if bin
+            .info
+            .t
+            .non_default_params()
+            .is_some_and(|ps| ps.len() == 2)
+        {
+            let op_lhs = bin.lhs_t().derefine();
+            let op_rhs = bin.rhs_t().derefine();
+            if op_lhs == Type && op_rhs == Type {
+                return true;
+            }
         }
         Self::is_type_object_t(bin.lhs.ref_t()) && Self::is_type_object_t(bin.rhs.ref_t())
     }

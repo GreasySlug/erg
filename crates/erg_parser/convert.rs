@@ -573,10 +573,16 @@ impl Parser {
         match list {
             List::Normal(lis) => {
                 let mut params = vec![];
-                for arg in lis.elems.into_iters().0 {
+                let var_args = lis.elems.var_args;
+                for arg in lis.elems.pos_args {
                     params.push(self.convert_pos_arg_to_non_default_param(arg, false)?);
                 }
-                let params = Params::new(params, None, vec![], None, None);
+                // `[a, *rest]`. It used to be dropped, and the pattern was `[a]`
+                let rest = match var_args {
+                    Some(arg) => Some(self.convert_pos_arg_to_non_default_param(*arg, false)?),
+                    None => None,
+                };
+                let params = Params::new(params, rest, vec![], None, None);
                 Ok(ParamListPattern::new(lis.l_sqbr, params, lis.r_sqbr))
             }
             other => self.fail(ParseError::feature_error(

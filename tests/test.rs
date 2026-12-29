@@ -71,6 +71,21 @@ fn exec_if_union() -> Result<(), ()> {
     expect_success("tests/should_ok/if_union.er", 2)
 }
 
+/// Whether a union was comparable used to depend on the ids of the type variables, which
+/// every compilation in the process moves on. Moved by a different number each time, so
+/// that many orders of the members are met.
+#[test]
+fn exec_union_eq() -> Result<(), ()> {
+    use erg_compiler::ty::free::{Constraint, FreeTyVar};
+    for i in 0..40 {
+        for _ in 0..i {
+            FreeTyVar::new_unbound(1, Constraint::Uninited);
+        }
+        expect_success("tests/should_ok/union_eq.er", 0)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn exec_class() -> Result<(), ()> {
     expect_success("examples/class.er", 0)

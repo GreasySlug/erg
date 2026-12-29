@@ -1,0 +1,5 @@
+s(x: Int or Str or NoneType): Int or Str or NoneType = x
+assert s(1) == 1
+assert s("a") == "a"
+assert s(None) == None
+assert s("b") != None

@@ -212,7 +212,10 @@ impl<'c> Substituter<'c> {
                     stps[s_index] = TyParam::Failure;
                 }
                 // REVIEW: correct condition?
-                if qt != st
+                let is_paired =
+                    st.is_union_type() && Self::pair_rest_of_union(ctx, &qtps, &mut stps);
+                if !is_paired
+                    && qt != st
                     && ctx.covariant_supertype_of_tp(&qtps[0], &stps[1])
                     && ctx.covariant_supertype_of_tp(&qtps[1], &stps[0])
                 {
@@ -265,6 +268,38 @@ impl<'c> Substituter<'c> {
         }
     }
 
+    /// `(E or NoneType, NoneType or Int or Str)` => `E` is paired with `Int or Str`
+    ///
+    /// The members both unions have are already `Failure`. If a single one is left on the
+    /// left side, it stands for all that is left on the right. Paired by position, it
+    /// would get one of them or none, depending on the order of the sets, which in turn
+    /// depends on the ids of the type variables.
+    fn pair_rest_of_union(ctx: &Context, qtps: &[TyParam], stps: &mut [TyParam]) -> bool {
+        let mut rest = qtps
+            .iter()
+            .enumerate()
+            .filter(|(_, tp)| !matches!(tp, TyParam::Failure));
+        let (Some((idx, _)), None) = (rest.next(), rest.next()) else {
+            return false;
+        };
+        if idx >= stps.len() {
+            return false;
+        }
+        let mut union = Type::Never;
+        for tp in stps.iter().filter(|tp| !matches!(tp, TyParam::Failure)) {
+            let Ok(t) = ctx.convert_tp_into_type(tp.clone()) else {
+                return false;
+            };
+            union = ctx.union(&union, &t);
+        }
+        if union == Type::Never {
+            return false;
+        }
+        stps.fill(TyParam::Failure);
+        stps[idx] = TyParam::t(union);
+        true
+    }
+
     pub(crate) fn overwrite_typarams(
         ctx: &'c Context,
         qt: &Type,
@@ -296,7 +331,10 @@ impl<'c> Substituter<'c> {
                     stps[s_index] = TyParam::Failure;
                 }
                 // REVIEW: correct condition?
-                if qt != st
+                let is_paired =
+                    st.is_union_type() && Self::pair_rest_of_union(ctx, &qtps, &mut stps);
+                if !is_paired
+                    && qt != st
                     && ctx.covariant_supertype_of_tp(&qtps[0], &stps[1])
                     && ctx.covariant_supertype_of_tp(&qtps[1], &stps[0])
                 {

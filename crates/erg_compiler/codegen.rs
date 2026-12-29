@@ -2734,10 +2734,7 @@ impl PyCodeGenerator {
         // `L.Output`, so the concrete operand types aren't known here. Defer to the
         // runtime `true_div` helper, which keeps integer division exact while
         // leaving `Float`/`Complex` untouched.
-        if !self.cfg.no_std
-            && bin.op.is(TokenKind::Slash)
-            && matches!(bin.ref_t(), Type::Proj { .. })
-        {
+        if !self.cfg.no_std && bin.is_dynamic_div() {
             if !self.true_div_loaded {
                 self.load_true_div();
             }

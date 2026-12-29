@@ -80,3 +80,27 @@ f = F.new()
 assert f + 1 == 2
 assert f + "f" == "f"
 assert add(f, 3) == 4
+
+# `/` has another name in Python
+@Inheritable
+G = Class()
+G|<: Div(Nat)|.
+    Output = Ratio
+    __div__ self, other: Nat =
+        _ = self
+        other / 4
+H = Inherit G
+H|<: Div(Str)|.
+    Output = Str
+    __div__ self, other: Str =
+        _ = self
+        other
+g = G.new()
+h = H.new()
+half|T <: Div(Nat)| x: T = x / 2
+div x, y = x / y
+assert g / 1 == 0.25 and g.__div__(1) == 0.25
+assert half(g) == 0.5 and div(g, 3) == 0.75
+assert h / 1 == 0.25 and h / "h" == "h"
+assert half(h) == 0.5 and div(h, "i") == "i"
+assert half(1) == 0.5 and div(1, 4) == 0.25 and div(1.5, 3) == 0.5

@@ -1131,7 +1131,7 @@ impl PyScriptGenerator {
                 self.write_helper_binop(helper, bin, out);
             }
             // the operand types are not known here (`f x = x / 2`)
-            TokenKind::Slash if matches!(bin.ref_t(), Type::Proj { .. }) => {
+            TokenKind::Slash if bin.is_dynamic_div() => {
                 self.load_std_prelude_if_not();
                 self.write_helper_binop("true_div", bin, out);
             }

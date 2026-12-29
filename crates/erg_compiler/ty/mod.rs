@@ -719,7 +719,12 @@ impl SubrType {
                     .flat_map(|pt| pt.default_typ().map(|t| t.qnames())),
             )
             .chain([self.return_t.qnames()]);
-        Set::multi_intersection(qnames_sets).extended(structural_qname)
+        // `|T, U| (T) -> (U) -> (T, U, U)`: those of the returned function too
+        let returned = <&SubrType>::try_from(self.return_t.as_ref())
+            .map_or_else(|_| set! {}, |subr| subr.essential_qnames());
+        Set::multi_intersection(qnames_sets)
+            .concat(returned)
+            .extended(structural_qname)
     }
 
     pub fn has_type_satisfies(&self, f: impl Fn(&Type) -> bool + Copy) -> bool {

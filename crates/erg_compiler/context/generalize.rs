@@ -30,6 +30,8 @@ pub struct Generalizer<'c> {
     ctx: &'c Context,
     variance: Variance,
     qnames: Set<Str>,
+    /// variables of the parameters of the functions around the type being generalized
+    param_qnames: Set<Str>,
     structural_inner: bool,
 }
 
@@ -39,6 +41,7 @@ impl<'c> Generalizer<'c> {
             ctx,
             variance: Covariant,
             qnames: set! {},
+            param_qnames: set! {},
             structural_inner: false,
         }
     }
@@ -221,6 +224,17 @@ impl<'c> Generalizer<'c> {
                 self.variance = Contravariant;
                 let qnames = subr.essential_qnames();
                 self.qnames.extend(qnames.clone());
+                let outer_param_qnames = self.param_qnames.clone();
+                for param_t in subr
+                    .non_default_params
+                    .iter()
+                    .chain(subr.var_params.iter().map(|pt| pt.as_ref()))
+                    .chain(subr.default_params.iter())
+                    .chain(subr.kw_var_params.iter().map(|pt| pt.as_ref()))
+                    .map(|pt| pt.typ())
+                {
+                    self.param_qnames.extend(param_t.qnames());
+                }
                 subr.non_default_params.iter_mut().for_each(|nd_param| {
                     *nd_param.typ_mut() = self.generalize_t(mem::take(nd_param.typ_mut()), uninit);
                 });
@@ -244,6 +258,7 @@ impl<'c> Generalizer<'c> {
                 self.variance = Covariant;
                 let return_t = self.generalize_t(*subr.return_t, uninit);
                 self.qnames = self.qnames.difference(&qnames);
+                self.param_qnames = outer_param_qnames;
                 subr_t(
                     subr.kind,
                     subr.non_default_params,
@@ -252,6 +267,16 @@ impl<'c> Generalizer<'c> {
                     subr.kw_var_params.map(|x| *x),
                     return_t,
                 )
+            }
+            // A lambda is quantified by itself. If it shares variables with the parameters
+            // of an enclosing function (`ap(f) = x -> f(x)`), they belong to that function.
+            Quantified(quant)
+                if quant
+                    .qnames()
+                    .iter()
+                    .any(|name| self.param_qnames.contains(name)) =>
+            {
+                self.generalize_t(*quant, uninit)
             }
             Quantified(quant) => {
                 log!(err "{quant}");
@@ -1341,7 +1366,8 @@ impl<'c, 'q, 'l, L: Locational> Dereferencer<'c, 'q, 'l, L> {
         let Ok(mut subr) = SubrType::try_from(subr) else {
             unreachable!()
         };
-        let essential_qnames = subr.essential_qnames();
+        // the variables of the enclosing function are not this function's to resolve
+        let essential_qnames = subr.essential_qnames().concat(self.qnames.clone());
         let mut _self = Dereferencer::new(
             self.ctx,
             self.current_variance(),
@@ -1862,7 +1888,7 @@ impl Context {
                     let Ok(subr) = <&SubrType>::try_from(quant.as_ref()) else {
                         unreachable!()
                     };
-                    subr.essential_qnames()
+                    subr.essential_qnames().concat(qnames.clone())
                 } else {
                     qnames.clone()
                 };
@@ -1925,7 +1951,7 @@ impl Context {
             let Ok(subr) = <&SubrType>::try_from(quant.as_ref()) else {
                 unreachable!()
             };
-            subr.essential_qnames()
+            subr.essential_qnames().concat(qnames.clone())
         } else {
             qnames.clone()
         };

@@ -443,6 +443,16 @@ fn exec_override_type() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_closure_over_params() -> Result<(), ()> {
+    expect_success("tests/should_ok/closure_over_params.er", 0)
+}
+
+#[test]
+fn exec_closure_over_params_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/closure_over_params.er", 0, 1)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

@@ -1784,6 +1784,11 @@ fn exec_interp_brace() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_tuple_index_expr() -> Result<(), ()> {
+    expect_success("tests/should_ok/tuple_index_expr.er", 0)
+}
+
+#[test]
 fn exec_mut_reflected_ops() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_reflected_ops.er", 0)
 }

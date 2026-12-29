@@ -2514,6 +2514,15 @@ impl Parser {
                     ControlFlow::Break(expr) => return Ok(expr),
                     ControlFlow::Continue(expr) => lhs = expr,
                 },
+                // `(t).0.1`: after the literal `0` the lexer reads `.1` as a ratio
+                Some(t)
+                    if t.is(RatioLit)
+                        && t.content.starts_with('.')
+                        && matches!(lhs, Expr::Accessor(Accessor::TupleAttr(_)))
+                        && Self::adjacent(&lhs, t) =>
+                {
+                    lhs = self.reduce_tuple_attr_of_ratio(lhs);
+                }
                 Some(t) if t.is(LSqBr) => {
                     lhs = self.try_reduce_subscr(lhs, ctx)?;
                 }
@@ -2728,8 +2737,15 @@ impl Parser {
         let token = self.lpop();
         match token.kind {
             Symbol => {
+                // `(r).a.b`, `(r).a.0`: an attribute of the attribute, and not the
+                // argument `.b` that it is in `(r).f .b`
+                let followed_by_dot = self
+                    .peek()
+                    .is_some_and(|next| next.is(Dot) && Self::adjacent(&token, next));
                 let ident = Identifier::public_from_token(dot, token);
-                if let Some(args) = self.opt_reduce_args(ctx.in_type_args).transpose()? {
+                if followed_by_dot {
+                    Ok(ControlFlow::Continue(lhs.attr_expr(ident)))
+                } else if let Some(args) = self.opt_reduce_args(ctx.in_type_args).transpose()? {
                     Ok(ControlFlow::Continue(Expr::Call(Call::new(
                         lhs,
                         Some(ident),
@@ -2739,6 +2755,10 @@ impl Parser {
                     Ok(ControlFlow::Continue(lhs.attr_expr(ident)))
                 }
             }
+            // `(1, 2).1`, `[t][0].1`
+            NatLit => Ok(ControlFlow::Continue(
+                lhs.tuple_attr_expr(Literal::from(token)),
+            )),
             Newline if ctx.chunk => {
                 if min_prec > 0 {
                     return self.extra_operator_err(dot.loc());
@@ -2752,6 +2772,15 @@ impl Parser {
                 self.skip_and_throw_syntax_err()
             }
         }
+    }
+
+    /// `lhs.1`, from a `.1` that was lexed as a ratio
+    fn reduce_tuple_attr_of_ratio(&mut self, lhs: Expr) -> Expr {
+        let mut token = self.lpop();
+        token.content = Str::rc(&token.content[1..]);
+        token.kind = NatLit;
+        token.col_begin += 1;
+        lhs.tuple_attr_expr(Literal::from(token))
     }
 
     /// `lhs[index]`, from `[`

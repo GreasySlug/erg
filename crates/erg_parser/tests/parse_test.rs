@@ -559,6 +559,30 @@ fn braces_in_interpolation() {
     assert!(!parses("print! \"\\{ {1 }\nprint! 2\n"));
 }
 
+#[test]
+fn tuple_index_of_any_expression() {
+    for src in [
+        "x = (1, 2).1\n",
+        "x = [t][0].1\n",
+        "x = (t).0\n",
+        "x = (t).0.1\n",
+        "x = (t).0.1.2\n",
+        "x = f(t).0.1 + t.0.1\n",
+        "x = {.a = t}.a.1\n",
+        "x = {.a = t}.a.1.0\n",
+        "x = (r).a.b\n",
+    ] {
+        assert!(parses(src), "{src}");
+    }
+    // `(r).a.b` is not `(r).a(.b)`
+    let ast = erg_parser::parse::SimpleParser::parse("x = (r).a.b.0\n".into())
+        .unwrap()
+        .ast;
+    assert!(!ast.to_string().contains("(.b"), "{ast}");
+    assert!(!parses("x = 1.0.1\n"));
+    assert!(!parses("x = (t).0 .1\n"));
+}
+
 /// The string goes on after an invalid escape: its closing quote does not open another.
 #[test]
 fn one_error_for_an_invalid_escape() {

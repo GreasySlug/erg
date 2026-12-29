@@ -4015,7 +4015,7 @@ impl Context {
         res
     }
 
-    fn inc_ref_expr(
+    pub(crate) fn inc_ref_expr(
         &self,
         expr: &ast::Expr,
         namespace: &Context,

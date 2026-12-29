@@ -3058,10 +3058,23 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     .map(hir::GuardClause::Bind)
                     .map_err(|(def, es)| (def.map(hir::GuardClause::Bind), es)),
                 // TODO: no fake
-                ast::GuardClause::Condition(cond) => self
-                    .fake_lower_expr(cond)
-                    .map(hir::GuardClause::Condition)
-                    .map_err(|es| (None, es)),
+                ast::GuardClause::Condition(cond) => {
+                    // The value or type that a parameter is tested with (`%p == N`,
+                    // `T contains p`) is used here, and a constant that is used nowhere else
+                    // would be removed. The parameter is not used by its own pattern.
+                    if let ast::Expr::BinOp(bin) = &cond {
+                        let tested_with = if bin.op.is(TokenKind::ContainsOp) {
+                            &bin.args[0]
+                        } else {
+                            &bin.args[1]
+                        };
+                        let ctx = &self.module.context;
+                        ctx.inc_ref_expr(tested_with, ctx, &tmp_tv_ctx);
+                    }
+                    self.fake_lower_expr(cond)
+                        .map(hir::GuardClause::Condition)
+                        .map_err(|es| (None, es))
+                }
             };
             match lowered {
                 Ok(guard) => {

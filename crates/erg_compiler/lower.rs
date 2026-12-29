@@ -54,6 +54,7 @@ use crate::error::{
     LowerResult, LowerWarning, LowerWarnings, SingleLowerResult,
 };
 use crate::error::{binop_to_dname, known_len, literal_type};
+use crate::forward_def::ForwardDefs;
 use crate::hir;
 use crate::hir::HIR;
 use crate::link_ast::ASTLinker;
@@ -86,6 +87,7 @@ pub struct GenericASTLowerer<ASTBuilder: ASTBuildable = DefaultASTBuilder> {
     pub(crate) errs: LowerErrors,
     pub(crate) warns: LowerWarnings,
     fresh_gen: FreshNameGenerator,
+    pub(crate) forward_defs: ForwardDefs,
     /// One frame per subroutine body currently being lowered, innermost last.
     /// Tracks where the error propagation operator (`x?`) returns to.
     subr_frames: Vec<SubrFrame>,
@@ -252,6 +254,7 @@ impl<ASTBuilder: ASTBuildable> GenericASTLowerer<ASTBuilder> {
             errs: LowerErrors::empty(),
             warns: LowerWarnings::empty(),
             fresh_gen: FreshNameGenerator::new("lower"),
+            forward_defs: ForwardDefs::default(),
             subr_frames: vec![],
             _parser: PhantomData,
         }
@@ -264,6 +267,7 @@ impl<ASTBuilder: ASTBuildable> GenericASTLowerer<ASTBuilder> {
             errs: LowerErrors::empty(),
             warns: LowerWarnings::empty(),
             fresh_gen: FreshNameGenerator::new("lower"),
+            forward_defs: ForwardDefs::default(),
             subr_frames: vec![],
             _parser: PhantomData,
         }
@@ -1353,6 +1357,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 ) {
                     Triple::Ok(vi) => {
                         self.inc_ref(attr.ident.inspect(), &vi, &attr.ident.name);
+                        errors.extend(self.check_forward_ref(&attr.ident, &vi));
                         vi
                     }
                     Triple::Err(errs) => {
@@ -1361,10 +1366,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     }
                     Triple::None => {
                         let self_t = obj.t();
-                        let hint = self
-                            .module
-                            .context
-                            .get_no_attr_hint(&self_t, attr.ident.inspect());
+                        let hint =
+                            self.forward_ref_hint(&obj, attr.ident.inspect())
+                                .or_else(|| {
+                                    self.module
+                                        .context
+                                        .get_no_attr_hint(&self_t, attr.ident.inspect())
+                                });
                         let err = LowerError::no_attr_error(
                             self.cfg.input.clone(),
                             line!() as usize,
@@ -2237,6 +2245,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         if let Err(es) = self.module.context.propagate(&mut vi.t, &obj) {
             errs.extend(es);
         }
+        if let Some(attr_name) = &call.attr_name {
+            errs.extend(self.check_forward_ref(attr_name, &vi));
+        }
         if let Some((guard, ret)) = guard.zip(vi.t.return_t()) {
             debug_assert!(
                 self.module.context.subtype_of(ret, &Type::Bool),
@@ -2913,7 +2924,11 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
-    fn lower_def(&mut self, def: ast::Def, expect_body: Option<&Type>) -> FailableOption<hir::Def> {
+    pub(crate) fn lower_def(
+        &mut self,
+        def: ast::Def,
+        expect_body: Option<&Type>,
+    ) -> FailableOption<hir::Def> {
         log!(info "entered {}({})", fn_name!(), def.sig);
         let mut errors = LowerErrors::empty();
         if def.def_kind().is_class_or_trait() && self.module.context.kind != ContextKind::Module {
@@ -5151,8 +5166,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         {
             return self.lower_call(inline.import, expect);
         }
-        let mut parent = self.get_mod_ctx().context.get_module().unwrap().clone();
-        parent.declare_patch_methods();
+        let parent = self.get_mod_ctx().context.get_module().unwrap().clone();
+        let parent = self.declare_forward_defs(parent);
         let mod_ctx = ModuleContext::new(parent, dict! {});
         let mod_name = mod_name(&path);
         let mut builder = GenericHIRBuilder::<A>::new_submodule(mod_ctx, &mod_name);
@@ -5224,6 +5239,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 return Err(self.return_incomplete_artifact(hir));
             }
         }
+        self.forward_defs = ForwardDefs::new(&ast);
         let mut module = hir::Module::with_capacity(ast.module.len());
         if let Err(errs) = self.module.context.preregister_consts(ast.module.block()) {
             self.errs.extend(errs);

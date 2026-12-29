@@ -417,6 +417,40 @@ impl LowerError {
         )
     }
 
+    /// The variable is read while the module that defines it is being imported
+    pub fn access_in_import_cycle_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        name: &str,
+    ) -> Self {
+        let name = readable_name(name);
+        let hint = switch_lang!(
+            "japanese" => format!("モジュールが互いにインポートし合っています。関数の中でなら、呼び出される時には定義済みなので{name}を参照できます"),
+            "simplified_chinese" => format!("模块之间相互导入。可以在函数中引用{name}，因为函数被调用时它已经定义"),
+            "traditional_chinese" => format!("模組之間相互導入。可以在函數中引用{name}，因為函數被呼叫時它已經定義"),
+            "english" => format!("the modules import each other. {name} can be used in a function, which is called when it is defined"),
+        );
+        let found = name.with_color_and_attr(ERR, ATTR);
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
+                switch_lang!(
+                    "japanese" => format!("{found}を定義するモジュールのインポートが終わる前に、{found}を参照することは出来ません"),
+                    "simplified_chinese" => format!("在定义{found}的模块导入完成之前，不能引用{found}"),
+                    "traditional_chinese" => format!("在定義{found}的模組導入完成之前，不能引用{found}"),
+                    "english" => format!("cannot access {found} before the module that defines it is imported"),
+                ),
+                errno,
+                NameError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
     pub fn access_deleted_var_error(
         input: Input,
         errno: usize,

@@ -1,0 +1,6 @@
+a = import "a"
+
+z = a.x # ERR: `a` has not defined it yet
+if! True, do!:
+    print! a.x # ERR
+.h() = a.x + z + a.y # ERR: the type of `y` is not known

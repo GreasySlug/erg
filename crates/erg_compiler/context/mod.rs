@@ -32,6 +32,7 @@ use erg_common::dict::Dict;
 use erg_common::error::Location;
 use erg_common::impl_display_from_debug;
 use erg_common::pathutil::NormalizedPathBuf;
+use erg_common::set::Set;
 use erg_common::traits::{Locational, Stream};
 use erg_common::{fmt_option, fn_name, get_hash, log};
 
@@ -717,6 +718,9 @@ pub struct Context {
     /// Only a module that is imported in a cycle sees them (`declare_patch_methods`): in
     /// this one, a patch is not in effect before its definition.
     pub(crate) undefined_patch_methods: Vec<(VarName, DefId, Context)>,
+    /// The variables among `locals` (of the module, its classes and patches) that are not
+    /// defined yet: this is the module as another one in an import cycle sees it.
+    pub(crate) undefined_vars: Set<AbsLocation>,
     pub(crate) shared: Option<SharedCompilerResource>,
     pub(crate) tv_cache: Option<TyVarCache>,
     pub(crate) higher_order_caller: Vec<Str>,
@@ -971,6 +975,7 @@ impl Context {
             tv_cache: None,
             patches: Dict::default(),
             undefined_patch_methods: vec![],
+            undefined_vars: Set::default(),
             higher_order_caller: vec![],
             guards: vec![],
             erg_to_py_names: Dict::default(),

@@ -1728,6 +1728,61 @@ a = import \"a\"
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }
 
+/// In a cycle, a module reads variables of the other one that are defined after the import
+#[test]
+fn variables_of_modules_in_a_cycle() {
+    let (bytecode, transpiled) = package_outputs(
+        "variable_cycle",
+        &[
+            ("main.er", "a = import \"a\"\nprint! a.g!()\n"),
+            (
+                "a.er",
+                "\
+b = import \"b\"
+k() = 3
+.x = 3
+.y = .x + 1
+.xs = [1, 2]
+.stated: Int = k()
+.C = Class {.n = Int}
+.C.
+    lim = 4
+.c = .C.new {.n = 8}
+.P = Patch Str
+.P.
+    lim = 5
+.Labeled = Trait {.label = Str}
+.IntLabeled = Patch Int, Impl := .Labeled
+.IntLabeled.
+    label = \"int\"
+.f = (x: Int) -> x + 1
+.count = !1
+.g!() =
+    b.inc!()
+    b.h(), .count
+",
+            ),
+            (
+                "b.er",
+                "\
+c = import \"c\"
+a = import \"a\"
+.z = 6
+.inc!() = a.count.inc!()
+.h() = [a.x, a.y, a.xs[1], a.stated, a.C.lim, a.c.n, a.P.lim, a.f(1), c.sum()], 1.label
+",
+            ),
+            (
+                "c.er",
+                "a = import \"a\"\nb = import \"b\"\n.sum() = a.x + b.z\n",
+            ),
+        ],
+    );
+    let expected = "(([3, 4, 2, 3, 4, 8, 5, 2, 9], 'int'), 2)\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
 /// A method of a patch is a function of the module that defines the patch, and is
 /// looked for there.
 #[test]

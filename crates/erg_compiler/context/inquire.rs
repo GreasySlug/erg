@@ -660,7 +660,13 @@ impl Context {
             .future_defined_locals
             .get_key_value(&ident.inspect()[..])
         {
-            if name.loc().is_real() && ident.loc() < name.loc() {
+            // the line says nothing if it is of another module
+            let is_in_this_module = vi
+                .def_loc
+                .module
+                .as_ref()
+                .is_none_or(|module| *module == NormalizedPathBuf::from(input.path()));
+            if is_in_this_module && name.loc().is_real() && ident.loc() < name.loc() {
                 return Triple::Err(TyCheckError::access_before_def_error(
                     input.clone(),
                     line!() as usize,

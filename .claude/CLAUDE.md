@@ -304,6 +304,16 @@ the trait is known (`y: T` with `T <: Reverse`) the value has to say which funct
 - Operators (`Impl := Eq`) are set on the class, where Python looks for them, unless the
   class has the operator already.
 
+### Import cycles
+
+If `a` imports `b` and `b` imports `a`, `b` is checked in the middle of `a`
+(`lower_inline_module`), against a copy of the context of `a`. Functions and classes are
+registered by then (`register_defs`). For the variables below the import,
+`declare_forward_defs` (forward_def.rs) determines the types ahead of time in that copy: as
+stated, or by checking the definition, unless it uses a function of the module (its type is
+not complete, and a call would add to it). `b` can use them in functions only
+(`check_forward_ref`): anything else is evaluated before `a` has defined them.
+
 ### The transpiler's scopes
 
 A multi-line `if` (a `match`, a lambda of several chunks, a multi-chunk definition) is

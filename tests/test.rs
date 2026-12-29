@@ -1011,6 +1011,11 @@ fn exec_import_cyclic_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_import_cyclic_var_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/cyclic_var/import.er", 0, 3)
+}
+
+#[test]
 fn exec_incomplete_typespec() -> Result<(), ()> {
     // TODO: errs: 2
     expect_compile_failure("tests/should_err/incomplete_typespec.er", 0, 3)

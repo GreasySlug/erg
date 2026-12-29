@@ -101,23 +101,25 @@ print! foo.f 1
 .g x = x
 ```
 
-しかし、手続き呼び出しによって作られた変数は、循環参照モジュールで定義することはできません。
-これは、Ergが依存関係に従って定義の順番を並べ替えるからです。
+相手のモジュールの変数は、関数の中で参照できます。関数の外では、評価される時点で相手のモジュールがまだ変数を定義していないため、参照できません。
+また、そのモジュールの関数を呼び出して定義する変数には、型を明示する必要があります。
 
-```python,compile_fail
+```python
 # foo.er
 bar = import "bar"
 
-print! bar.x
-.x = g!(1) # ModuleError: 手続き呼び出しで作られた変数は、循環参照モジュールで定義できない
+.x = 1
+f n: Int = n + 1
+.y: Int = f(2)
+print! bar.sum()
 ```
 
-```python
+```python,compile_fail
 # bar.er
 foo = import "foo"
 
-print! foo.x
-.x = 0
+.sum() = foo.x + foo.y # OK
+z = foo.x # NameError: foo.xを定義するモジュールのインポートが終わる前に参照することは出来ない
 ```
 
 また、エントリポイントであるErgモジュール（すなわち `__name__ == "__main__"` であるモジュール）は循環参照の対象になることはできません。

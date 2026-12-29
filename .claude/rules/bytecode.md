@@ -21,6 +21,7 @@ The codegen targets multiple Python bytecode versions (3.11–3.15). Version-spe
 | `crates/erg_common/opcodeNNN.rs` | Opcode enums with raw numeric values per Python version |
 | `crates/erg_common/opcode.rs` | `CommonOpcode` enum — shared opcode names with 3.11/3.12 numeric values |
 | `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — dispatch layer: method per opcode, returns correct `u8` for target version |
+| `crates/erg_common/opcode_set.rs` | `Features` — what each version changed in the meaning of the instructions, one constant per version |
 | `crates/erg_compiler/codegen.rs` | Main codegen — uses `CommonOpcode::*` and `self.opcode_set.*()` |
 | `crates/erg_common/serialize.rs` | Magic number, .pyc header format |
 
@@ -38,7 +39,23 @@ self.write_instr(self.opcode_set.call());  // u8, already correct for target ver
 
 **These cannot be merged**: 3.13 opcode values collide with CommonOpcode values (e.g. `END_FOR=11` vs `UNARY_NEGATIVE=11`).
 
+## Never branch on the version in the codegen
+
+The codegen asks what the target does, not which version it is:
+
+```rust
+if self.opcode_set.features().null_after_callable { ... }  // not `is_3_13_plus()`
+```
+
+`Features` (opcode_set.rs) has one field per difference and one constant per version, each
+written as the previous version plus its changes. A difference that no field describes gets a
+new field, named after what changed. The comparisons of versions (`is_3_NN_plus`) are private
+to opcode_set.rs, for its tables of numbers and cache sizes.
+
 ## Version-Specific Differences Summary
+
+The differences in meaning below are the fields of `Features`; the cache sizes are the
+`cache_entries_*()` methods.
 
 | Change | 3.11 | 3.12 | 3.13 | 3.14 | 3.15 |
 | ------ | ---- | ---- | ---- | ---- | ---- |

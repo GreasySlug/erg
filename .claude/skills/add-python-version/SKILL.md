@@ -14,7 +14,11 @@ differences between the versions. Add a column for the new version to that table
 3. Add `Self::VNNN =>` arms to every method in `opcode_set.rs` (~50 methods)
 4. If opcodes are renumbered (like 3.13): update `translate_common()` match table
 5. Check for new/removed/changed cache entries and update `cache_entries_*()` methods
-6. Check for semantic changes (stack layout, instruction format, calling convention)
+6. Check for semantic changes (stack layout, instruction format, calling convention). Add
+   `Features::VNNN` in `opcode_set.rs` as `Self { <what changed>, ..Self::V<previous> }` and
+   return it from `features()`. For a change no field describes, add a field named after the
+   change, set it in `V311`, and branch on it in the codegen and in `stack_depths`
+   (`codegen_v311.rs`). Do not compare versions in the codegen
 7. Widen `PythonVersion::SUPPORTED_MINORS` and add the magic number range to `opt_ver_from_magic_num()`
 8. Add the version to `SUPPORTED` in `tests/bytecode/find_python.sh`, and tests of what changed to
    `tests/bytecode/` (every version runs all of them)

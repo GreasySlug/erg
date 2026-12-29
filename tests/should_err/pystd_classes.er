@@ -1,0 +1,12 @@
+functools = pyimport "functools"
+time = pyimport "time"
+statistics = pyimport "statistics"
+bisect = pyimport "bisect"
+threading = pyimport "threading"
+
+discard functools.partial(1) # ERR
+time.sleep! 0.1 # ERR: a Ratio, which Python does not take
+discard statistics.mean(["a"]) # ERR
+l = ![1, 3]
+bisect.insort! l, "a" # ERR
+discard threading.Thread!(target := 1) # ERR

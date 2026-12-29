@@ -79,6 +79,12 @@ registration order), so do not move a registration. The type variables (`QVars`)
 made once and handed down; a named variable carries a fresh id, so do not remake them.
 `cargo test -p erg --test embed` runs on a plain 2 MiB thread and is the regression check.
 
+The same goes for the functions of the parser that recurse for each level of nesting
+(`Parser::try_reduce_expr_prec`, `try_reduce_bin_lhs`, `Desugarer::perform_desugar`): each kind of
+expression is handled in a method of its own. In one function they took 100 KiB per level, and
+`1 + 1 + ...` with 17 terms overflowed a 2 MiB thread. `deep_nesting` in
+`crates/erg_parser/tests/parse_test.rs` is the check.
+
 ## Where the standard library comes from
 
 `erg_common::env::erg_path()` answers with the root that holds `lib/`, trying, in order:

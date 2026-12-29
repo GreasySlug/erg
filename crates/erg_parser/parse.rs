@@ -4,6 +4,7 @@
 //!
 use std::cell::Cell;
 use std::mem;
+use std::ops::ControlFlow;
 
 use erg_common::config::ErgConfig;
 use erg_common::error::Location;
@@ -2440,70 +2441,10 @@ impl Parser {
                     lhs = lhs.call_expr(args);
                 }
                 Some(op) if ctx.chunk && op.category_is(TC::DefOp) => {
-                    let op = self.lpop();
-                    if self.at_eof() {
-                        return self.fail(ParseError::expect_next_line_error(
-                            line!() as usize,
-                            op.loc(),
-                            "Assignment",
-                        ));
-                    }
-                    if min_prec > 0 {
-                        // e.g. `a + b = ...`: the lhs of `=` must be a sole expression
-                        return self.extra_operator_err(op.loc());
-                    }
-                    let is_multiline_block = self.cur_is(Newline);
-                    let sig = self.convert_rhs_to_sig(lhs)?;
-                    self.counter.inc();
-                    let block = if is_multiline_block {
-                        self.try_reduce_block()?
-                    } else {
-                        // precedence: `=` < `,`
-                        let expr = self
-                            .try_reduce_expr(ExprCtx {
-                                winding: true,
-                                ..ExprCtx::EXPR
-                            })
-                            .map_err(|_| {
-                                self.hint(switch_lang!(
-                                    "japanese" => "予期: 式",
-                                    "simplified_chinese" => "期望: 表达",
-                                    "traditional_chinese" => "期望: 表達",
-                                    "english" => "expect: expression",
-                                ))
-                            })?;
-                        Block::new(vec![expr])
-                    };
-                    let body = DefBody::new(op, block, self.counter);
-                    return Ok(Expr::Def(Def::new(sig, body)));
+                    return self.try_reduce_def(lhs, min_prec);
                 }
                 Some(op) if op.category_is(TC::LambdaOp) => {
-                    let op = self.lpop();
-                    if self.at_eof() {
-                        return self.fail(ParseError::expect_next_line_error(
-                            line!() as usize,
-                            op.loc(),
-                            "Lambda",
-                        ));
-                    }
-                    let is_multiline_block = self.cur_is(Newline);
-                    let sig = self.convert_rhs_to_lambda_sig(lhs)?;
-                    self.counter.inc();
-                    let block = if is_multiline_block {
-                        self.try_reduce_block()?
-                    } else {
-                        // precedence: `->` > `,`
-                        let expr = self.try_reduce_expr(ExprCtx::EXPR).map_err(|_| {
-                            self.hint(switch_lang!(
-                                "japanese" => "予期: 式",
-                                "simplified_chinese" => "期望: 表达",
-                                "traditional_chinese" => "期望: 表達",
-                                "english" => "expect: expression",
-                            ))
-                        })?;
-                        Block::new(vec![expr])
-                    };
-                    lhs = Expr::Lambda(Lambda::new(sig, op, block, self.counter));
+                    lhs = self.try_reduce_lambda(lhs)?;
                 }
                 // type ascription
                 Some(op)
@@ -2514,45 +2455,7 @@ impl Parser {
                     if ctx.in_brace {
                         break;
                     }
-                    let op = self.lpop();
-                    if self.at_eof() {
-                        return self.fail(ParseError::expect_next_line_error(
-                            line!() as usize,
-                            op.loc(),
-                            "TypeAscription",
-                        ));
-                    }
-                    let (in_type_args, in_brace) = if ctx.chunk {
-                        (false, false)
-                    } else {
-                        (ctx.in_type_args, ctx.in_brace)
-                    };
-                    let t_spec_as_expr = self
-                        .try_reduce_expr(ExprCtx {
-                            in_type_args,
-                            in_brace,
-                            ..ExprCtx::EXPR
-                        })
-                        .map(Desugarer::desugar_simple_expr)?;
-                    // refinement pattern (e.g. `X: T | Pred` == `X: {X: T | Pred}`)
-                    let t_spec_as_expr = match &lhs {
-                        Expr::Accessor(Accessor::Ident(ident))
-                            if !ctx.in_type_args
-                                && self.cur_is(VBar)
-                                && !self.nth_is(2, Inclusion) =>
-                        {
-                            self.try_reduce_refinement_guard(ident.clone(), t_spec_as_expr)
-                                .map(Desugarer::desugar_simple_expr)?
-                        }
-                        _ => t_spec_as_expr,
-                    };
-                    let t_spec = Self::expr_to_type_spec(t_spec_as_expr.clone()).map_err(|e| {
-                        self.errs.push(e);
-                        // what follows (`= 1`) would only be reported once more
-                        self.next_expr();
-                    })?;
-                    let t_spec_op = TypeSpecWithOp::new(op, t_spec, t_spec_as_expr);
-                    lhs = lhs.type_asc_expr(t_spec_op);
+                    lhs = self.try_reduce_type_asc(lhs, ctx)?;
                 }
                 // `[Int; N]!`, `{Int; N}!`, `{Str: Int}!`: the mutable version of a
                 // composite type, as the documentation writes it (`Int!` and `List!`
@@ -2600,101 +2503,17 @@ impl Parser {
                     };
                 }
                 Some(t) if t.is(DblColon) && ctx.chunk => {
-                    let dcolon = self.lpop();
-                    let token = self.lpop();
-                    match token.kind {
-                        Symbol => {
-                            let ident = Identifier::private_from_token(token);
-                            if let Some(args) = self.opt_reduce_args(false).transpose()? {
-                                lhs = Expr::Call(Call::new(lhs, Some(ident), args));
-                            } else {
-                                lhs = lhs.attr_expr(ident);
-                            }
-                        }
-                        Newline => {
-                            if min_prec > 0 {
-                                return self.extra_operator_err(dcolon.loc());
-                            }
-                            let vis = VisModifierSpec::ExplicitPrivate(dcolon.loc());
-                            return Ok(Expr::Methods(self.try_reduce_class_attr_defs(lhs, vis)?));
-                        }
-                        LSqBr => {
-                            self.restore(token);
-                            let restriction = self.try_reduce_restriction()?;
-                            let vis = VisModifierSpec::Restricted(restriction);
-                            self.expect(Newline)?;
-                            if min_prec > 0 {
-                                return self.extra_operator_err(dcolon.loc());
-                            }
-                            return Ok(Expr::Methods(self.try_reduce_class_attr_defs(lhs, vis)?));
-                        }
-                        LBrace => {
-                            let vis = VisModifierSpec::ExplicitPrivate(dcolon.loc());
-                            self.restore(token);
-                            let container = self.try_reduce_brace_container()?;
-                            match container {
-                                BraceContainer::Record(args) => {
-                                    lhs = Expr::DataPack(DataPack::new(lhs, vis, args));
-                                }
-                                other => {
-                                    return self.fail(ParseError::invalid_data_pack_definition(
-                                        line!() as usize,
-                                        other.loc(),
-                                        other.kind(),
-                                    ));
-                                }
-                            }
-                        }
-                        _ => {
-                            self.restore(token);
-                            return self.skip_and_throw_syntax_err();
-                        }
+                    match self.try_reduce_after_dbl_colon(lhs, min_prec)? {
+                        ControlFlow::Break(expr) => return Ok(expr),
+                        ControlFlow::Continue(expr) => lhs = expr,
                     }
                 }
-                Some(t) if t.is(Dot) => {
-                    let dot = self.lpop();
-                    let token = self.lpop();
-                    match token.kind {
-                        Symbol => {
-                            let ident = Identifier::public_from_token(dot, token);
-                            if let Some(args) =
-                                self.opt_reduce_args(ctx.in_type_args).transpose()?
-                            {
-                                lhs = Expr::Call(Call::new(lhs, Some(ident), args));
-                            } else {
-                                lhs = lhs.attr_expr(ident);
-                            }
-                        }
-                        Newline if ctx.chunk => {
-                            if min_prec > 0 {
-                                return self.extra_operator_err(dot.loc());
-                            }
-                            let vis = VisModifierSpec::Public(dot.loc());
-                            return Ok(Expr::Methods(self.try_reduce_class_attr_defs(lhs, vis)?));
-                        }
-                        _ => {
-                            self.restore(token);
-                            return self.skip_and_throw_syntax_err();
-                        }
-                    }
-                }
+                Some(t) if t.is(Dot) => match self.try_reduce_after_dot(lhs, min_prec, ctx)? {
+                    ControlFlow::Break(expr) => return Ok(expr),
+                    ControlFlow::Continue(expr) => lhs = expr,
+                },
                 Some(t) if t.is(LSqBr) => {
-                    self.skip(); // l_sqbr
-                    let index = self
-                        .try_reduce_expr(ExprCtx {
-                            in_brace: ctx.in_brace,
-                            ..ExprCtx::EXPR
-                        })
-                        .map_err(|_| {
-                            self.hint(switch_lang!(
-                                "japanese" => "予期: Nat型",
-                                "simplified_chinese" => "期望: Nat类型",
-                                "traditional_chinese" => "期望: Nat類型",
-                                "english" => "expect: Nat type",
-                            ))
-                        })?;
-                    let r_sqbr = self.expect_or_skip_line(RSqBr)?;
-                    lhs = Expr::Accessor(Accessor::subscr(lhs, index, r_sqbr));
+                    lhs = self.try_reduce_subscr(lhs, ctx)?;
                 }
                 // `,` and `:=` bind looser than any operator: `1 + 2, 3` is `(1 + 2), 3`
                 Some(t) if (t.is(Comma) || t.is(Walrus)) && min_prec > 0 => break,
@@ -2721,6 +2540,236 @@ impl Parser {
             }
         }
         Ok(lhs)
+    }
+
+    /// `sig = block`, from `=`
+    fn try_reduce_def(&mut self, lhs: Expr, min_prec: usize) -> ParseResult<Expr> {
+        let op = self.lpop();
+        if self.at_eof() {
+            return self.fail(ParseError::expect_next_line_error(
+                line!() as usize,
+                op.loc(),
+                "Assignment",
+            ));
+        }
+        if min_prec > 0 {
+            // e.g. `a + b = ...`: the lhs of `=` must be a sole expression
+            return self.extra_operator_err(op.loc());
+        }
+        let is_multiline_block = self.cur_is(Newline);
+        let sig = self.convert_rhs_to_sig(lhs)?;
+        self.counter.inc();
+        let block = if is_multiline_block {
+            self.try_reduce_block()?
+        } else {
+            // precedence: `=` < `,`
+            let expr = self
+                .try_reduce_expr(ExprCtx {
+                    winding: true,
+                    ..ExprCtx::EXPR
+                })
+                .map_err(|_| {
+                    self.hint(switch_lang!(
+                        "japanese" => "予期: 式",
+                        "simplified_chinese" => "期望: 表达",
+                        "traditional_chinese" => "期望: 表達",
+                        "english" => "expect: expression",
+                    ))
+                })?;
+            Block::new(vec![expr])
+        };
+        let body = DefBody::new(op, block, self.counter);
+        Ok(Expr::Def(Def::new(sig, body)))
+    }
+
+    /// `sig -> block`, from `->`
+    fn try_reduce_lambda(&mut self, lhs: Expr) -> ParseResult<Expr> {
+        let op = self.lpop();
+        if self.at_eof() {
+            return self.fail(ParseError::expect_next_line_error(
+                line!() as usize,
+                op.loc(),
+                "Lambda",
+            ));
+        }
+        let is_multiline_block = self.cur_is(Newline);
+        let sig = self.convert_rhs_to_lambda_sig(lhs)?;
+        self.counter.inc();
+        let block = if is_multiline_block {
+            self.try_reduce_block()?
+        } else {
+            // precedence: `->` > `,`
+            let expr = self.try_reduce_expr(ExprCtx::EXPR).map_err(|_| {
+                self.hint(switch_lang!(
+                    "japanese" => "予期: 式",
+                    "simplified_chinese" => "期望: 表达",
+                    "traditional_chinese" => "期望: 表達",
+                    "english" => "expect: expression",
+                ))
+            })?;
+            Block::new(vec![expr])
+        };
+        Ok(Expr::Lambda(Lambda::new(sig, op, block, self.counter)))
+    }
+
+    /// `lhs: T`, from `:`
+    fn try_reduce_type_asc(&mut self, lhs: Expr, ctx: ExprCtx) -> ParseResult<Expr> {
+        let op = self.lpop();
+        if self.at_eof() {
+            return self.fail(ParseError::expect_next_line_error(
+                line!() as usize,
+                op.loc(),
+                "TypeAscription",
+            ));
+        }
+        let (in_type_args, in_brace) = if ctx.chunk {
+            (false, false)
+        } else {
+            (ctx.in_type_args, ctx.in_brace)
+        };
+        let t_spec_as_expr = self
+            .try_reduce_expr(ExprCtx {
+                in_type_args,
+                in_brace,
+                ..ExprCtx::EXPR
+            })
+            .map(Desugarer::desugar_simple_expr)?;
+        // refinement pattern (e.g. `X: T | Pred` == `X: {X: T | Pred}`)
+        let t_spec_as_expr = match &lhs {
+            Expr::Accessor(Accessor::Ident(ident))
+                if !ctx.in_type_args && self.cur_is(VBar) && !self.nth_is(2, Inclusion) =>
+            {
+                self.try_reduce_refinement_guard(ident.clone(), t_spec_as_expr)
+                    .map(Desugarer::desugar_simple_expr)?
+            }
+            _ => t_spec_as_expr,
+        };
+        let t_spec = Self::expr_to_type_spec(t_spec_as_expr.clone()).map_err(|e| {
+            self.errs.push(e);
+            // what follows (`= 1`) would only be reported once more
+            self.next_expr();
+        })?;
+        let t_spec_op = TypeSpecWithOp::new(op, t_spec, t_spec_as_expr);
+        Ok(lhs.type_asc_expr(t_spec_op))
+    }
+
+    /// `lhs::attr`, `lhs::{..}` or the methods below `lhs::` (`Break`: nothing can follow)
+    fn try_reduce_after_dbl_colon(
+        &mut self,
+        lhs: Expr,
+        min_prec: usize,
+    ) -> ParseResult<ControlFlow<Expr, Expr>> {
+        let dcolon = self.lpop();
+        let token = self.lpop();
+        match token.kind {
+            Symbol => {
+                let ident = Identifier::private_from_token(token);
+                if let Some(args) = self.opt_reduce_args(false).transpose()? {
+                    Ok(ControlFlow::Continue(Expr::Call(Call::new(
+                        lhs,
+                        Some(ident),
+                        args,
+                    ))))
+                } else {
+                    Ok(ControlFlow::Continue(lhs.attr_expr(ident)))
+                }
+            }
+            Newline => {
+                if min_prec > 0 {
+                    return self.extra_operator_err(dcolon.loc());
+                }
+                let vis = VisModifierSpec::ExplicitPrivate(dcolon.loc());
+                let methods = self.try_reduce_class_attr_defs(lhs, vis)?;
+                Ok(ControlFlow::Break(Expr::Methods(methods)))
+            }
+            LSqBr => {
+                self.restore(token);
+                let restriction = self.try_reduce_restriction()?;
+                let vis = VisModifierSpec::Restricted(restriction);
+                self.expect(Newline)?;
+                if min_prec > 0 {
+                    return self.extra_operator_err(dcolon.loc());
+                }
+                let methods = self.try_reduce_class_attr_defs(lhs, vis)?;
+                Ok(ControlFlow::Break(Expr::Methods(methods)))
+            }
+            LBrace => {
+                let vis = VisModifierSpec::ExplicitPrivate(dcolon.loc());
+                self.restore(token);
+                let container = self.try_reduce_brace_container()?;
+                match container {
+                    BraceContainer::Record(args) => Ok(ControlFlow::Continue(Expr::DataPack(
+                        DataPack::new(lhs, vis, args),
+                    ))),
+                    other => self.fail(ParseError::invalid_data_pack_definition(
+                        line!() as usize,
+                        other.loc(),
+                        other.kind(),
+                    )),
+                }
+            }
+            _ => {
+                self.restore(token);
+                self.skip_and_throw_syntax_err()
+            }
+        }
+    }
+
+    /// `lhs.attr` or the methods below `lhs.` (`Break`: nothing can follow)
+    fn try_reduce_after_dot(
+        &mut self,
+        lhs: Expr,
+        min_prec: usize,
+        ctx: ExprCtx,
+    ) -> ParseResult<ControlFlow<Expr, Expr>> {
+        let dot = self.lpop();
+        let token = self.lpop();
+        match token.kind {
+            Symbol => {
+                let ident = Identifier::public_from_token(dot, token);
+                if let Some(args) = self.opt_reduce_args(ctx.in_type_args).transpose()? {
+                    Ok(ControlFlow::Continue(Expr::Call(Call::new(
+                        lhs,
+                        Some(ident),
+                        args,
+                    ))))
+                } else {
+                    Ok(ControlFlow::Continue(lhs.attr_expr(ident)))
+                }
+            }
+            Newline if ctx.chunk => {
+                if min_prec > 0 {
+                    return self.extra_operator_err(dot.loc());
+                }
+                let vis = VisModifierSpec::Public(dot.loc());
+                let methods = self.try_reduce_class_attr_defs(lhs, vis)?;
+                Ok(ControlFlow::Break(Expr::Methods(methods)))
+            }
+            _ => {
+                self.restore(token);
+                self.skip_and_throw_syntax_err()
+            }
+        }
+    }
+
+    /// `lhs[index]`, from `[`
+    fn try_reduce_subscr(&mut self, lhs: Expr, ctx: ExprCtx) -> ParseResult<Expr> {
+        self.skip(); // l_sqbr
+        let index = self
+            .try_reduce_expr(ExprCtx {
+                in_brace: ctx.in_brace,
+                ..ExprCtx::EXPR
+            })
+            .map_err(|_| {
+                self.hint(switch_lang!(
+                    "japanese" => "予期: Nat型",
+                    "simplified_chinese" => "期望: Nat类型",
+                    "traditional_chinese" => "期望: Nat類型",
+                    "english" => "expect: Nat type",
+                ))
+            })?;
+        let r_sqbr = self.expect_or_skip_line(RSqBr)?;
+        Ok(Expr::Accessor(Accessor::subscr(lhs, index, r_sqbr)))
     }
 
     /// Parses the default parameters that follow `first_elem :=` in a paren-less
@@ -2833,203 +2882,22 @@ impl Parser {
             Some(t) if &t.inspect()[..] == "do" || &t.inspect()[..] == "do!" => {
                 Ok(Expr::Lambda(self.try_reduce_do_block()?))
             }
-            Some(t) if t.category_is(TC::Literal) => {
-                let lit = self.try_reduce_lit()?;
-                if let Some(tk) = self.peek() {
-                    if tk.is(Mutate) {
-                        self.skip();
-                        let main_msg = switch_lang!(
-                            "japanese" => "可変演算子は、後置演算子ではなく前置演算子です ",
-                            "simplified_chinese" => "突变运算符是前缀运算符，不是后缀运算符",
-                            "traditional_chinese" => "突變運算符是前綴運算符，不是後綴運算符",
-                            "english" => "the mutation operator is a prefix operator, not a postfix operator ",
-                        );
-                        let lit_loc = lit.loc();
-                        let lit = lit.token.inspect();
-                        return self.fail(ParseError::invalid_token_error(
-                            line!() as usize,
-                            lit_loc,
-                            main_msg,
-                            &format!("!{lit}"),
-                            &format!("{lit}!"),
-                        ));
-                    } else if lit.is_number()
-                        && tk.is(Symbol)
-                        && matches!(&tk.inspect()[..], "f64" | "f32")
-                        && lit.col_end() == tk.col_begin()
-                    {
-                        // Float literal suffix: `2.5f64` / `15f32` => `Float(2.5)`.
-                        // Decimal literals are `Ratio`; the adjacent `f64` / `f32`
-                        // unit suffix constructs an actual `Float`
-                        // (see doc/EN/syntax/01_literal.md).
-                        self.skip(); // `f64` / `f32`
-                        return Ok(Self::float_suffix(Expr::Literal(lit)));
-                    } else if lit.is_number() && tk.is(Symbol) {
-                        // *-less multiplication (e.g. 3x, 3x.y)
-                        let rhs = self.try_reduce_call_or_acc(false)?;
-                        let lhs = Expr::Literal(lit);
-                        let op = Token::dummy(Star, "*");
-                        return Ok(Expr::BinOp(lhs.bin_op(op, rhs)));
-                    } else if lit.is_number() && tk.is(LParen) {
-                        // *-less multiplication (e.g. 3(4+1), 3(4+1).y)
-                        self.lpop();
-                        let rhs = self.try_reduce_expr(ExprCtx::EXPR)?;
-                        self.expect(RParen)?;
-                        let lhs = Expr::Literal(lit);
-                        let op = Token::dummy(Star, "*");
-                        return Ok(Expr::BinOp(lhs.bin_op(op, rhs)));
-                    }
-                }
-                Ok(Expr::Literal(lit))
-            }
+            Some(t) if t.category_is(TC::Literal) => self.try_reduce_lit_or_product(),
             Some(t) if t.is(StrInterpLeft) => self.try_reduce_string_interpolation(),
-            Some(t) if t.is(AtSign) => {
-                let decos = self.opt_reduce_decorators()?;
-                let expr = self
-                    .try_reduce_expr(ExprCtx {
-                        in_brace,
-                        ..ExprCtx::CHUNK
-                    })
-                    .map_err(|_| {
-                        self.hint(switch_lang!(
-                            "japanese" => "期待: デコレータ",
-                            "simplified_chinese" => "期望: 装饰器",
-                            "traditional_chinese" => "期望: 裝飾器",
-                            "english" => "expect: decorator",
-                        ))
-                    })?;
-                let mut def = match expr {
-                    Expr::Def(def) => def,
-                    // `@since("3.13")` of a declaration (`.d.er` only: checked in lowering)
-                    Expr::TypeAscription(tasc) => {
-                        return Ok(Expr::TypeAscription(tasc.with_decorators(decos)));
-                    }
-                    _ => {
-                        // self.restore(other);
-                        return self.skip_and_throw_syntax_err();
-                    }
-                };
-                match def.sig {
-                    Signature::Subr(mut subr) => {
-                        subr.decorators = decos;
-                        Ok(Expr::Def(Def::new(Signature::Subr(subr), def.body)))
-                    }
-                    Signature::Var(var) => {
-                        let mut last = def.body.block.pop().unwrap();
-                        for deco in decos.into_iter() {
-                            last = deco.into_expr().call_expr(Args::single(PosArg::new(last)));
-                        }
-                        def.body.block.push(last);
-                        Ok(Expr::Def(Def::new(Signature::Var(var), def.body)))
-                    }
-                }
-            }
+            Some(t) if t.is(AtSign) => self.try_reduce_decorated(in_brace),
             Some(t) if t.is(Symbol) || t.is(Dot) || t.is(DblColon) || t.is(UBar) => {
                 self.try_reduce_call_or_acc(in_type_args)
             }
             // REVIEW: correct?
             Some(t) if t.is(PreStar) || t.is(PreDblStar) => {
                 let kind = t.kind;
-                self.skip();
-                let expr = self
-                    .try_reduce_expr(ExprCtx {
-                        in_type_args,
-                        in_brace,
-                        ..ExprCtx::EXPR
-                    })
-                    .map_err(|_| {
-                        self.hint(switch_lang!(
-                            "japanese" => "期待: 可変長引数",
-                            "simplified_chinese" => "期望: 可变长度参数",
-                            "traditional_chinese" => "期望: 可變長度參數",
-                            "english" => "expect: variable-length arguments",
-                        ))
-                    })?;
-                let arg = match kind {
-                    PreStar => ArgKind::Var(PosArg::new(expr)),
-                    PreDblStar => ArgKind::KwVar(PosArg::new(expr)),
-                    _ => switch_unreachable!(),
-                };
-                Ok(Expr::Tuple(self.try_reduce_nonempty_tuple(arg, false)?))
+                self.try_reduce_starred(kind, in_type_args, in_brace)
             }
             Some(t) if t.category_is(TC::UnaryOp) => Ok(Expr::UnaryOp(self.try_reduce_unary()?)),
-            Some(t) if t.is(LParen) => {
-                let lparen = self.lpop();
-                self.skip_newlines();
-                let line_break = if self.cur_is(Indent) {
-                    self.skip();
-                    true
-                } else {
-                    false
-                };
-                if self.cur_is(RParen) {
-                    let rparen = self.lpop();
-                    let args = Args::pos_only(vec![], Some((lparen.loc(), rparen.loc())));
-                    return Ok(Expr::Tuple(Tuple::Normal(NormalTuple::new(args))));
-                }
-                let mut expr = self
-                    .try_reduce_expr(ExprCtx {
-                        winding: true,
-                        line_break,
-                        ..ExprCtx::EXPR
-                    })
-                    .map_err(|_| {
-                        self.hint(switch_lang!(
-                            "japanese" => "期待: 要素",
-                            "simplified_chinese" => "期望: 元素",
-                            "traditional_chinese" => "期望: 元素",
-                            "english" => "expect: an element",
-                        ))
-                    })?;
-                // tuple comprehension: `(expr | x <- xs)`, `(x <- xs | guard)`
-                if self.cur_is(Inclusion) || (self.cur_is(VBar) && self.nth_is(2, Inclusion)) {
-                    let tup = self.try_reduce_tuple_comprehension(lparen, expr, line_break)?;
-                    return Ok(Expr::Tuple(Tuple::Comprehension(tup)));
-                }
-                if line_break {
-                    self.skip_newlines();
-                    if self.cur_is(Dedent) {
-                        self.skip();
-                    }
-                }
-                let rparen = match self.peek_kind() {
-                    Some(RParen) => self.lpop(),
-                    Some(_) => {
-                        return self.skip_and_throw_invalid_unclosed_err(")", "tuple");
-                    }
-                    None => {
-                        return self.unexpected_none();
-                    }
-                };
-                if let Expr::Tuple(Tuple::Normal(tup)) = &mut expr {
-                    tup.elems.paren = Some((lparen.loc(), rparen.loc()));
-                } else {
-                    self.parenthesized.insert(expr.loc());
-                }
-                // Float suffix on a parenthesized expression: `(1/2)f64` => `Float(1/2)`
-                if let Some(tk) = self.peek()
-                    && tk.is(Symbol)
-                    && matches!(&tk.inspect()[..], "f64" | "f32")
-                    && rparen.col_end() == tk.col_begin()
-                {
-                    self.skip(); // `f64` / `f32`
-                    expr = Self::float_suffix(expr);
-                }
-                Ok(expr)
-            }
+            Some(t) if t.is(LParen) => self.try_reduce_parenthesized(),
             Some(t) if t.is(LSqBr) => Ok(Expr::List(self.try_reduce_list()?)),
             Some(t) if t.is(LBrace) => Ok(Expr::from(self.try_reduce_brace_container()?)),
-            Some(t) if t.is(VBar) => {
-                let type_args = self.try_reduce_type_app_args()?;
-                let bounds = self.convert_type_args_to_bounds(type_args)?;
-                let args = self.try_reduce_args(false)?;
-                let params = self.convert_args_to_params(args)?;
-                let sig = LambdaSignature::new(params, None, bounds);
-                let op = self.expect_category(TC::LambdaOp)?;
-                let block = self.try_reduce_block()?;
-                self.counter.inc();
-                Ok(Expr::Lambda(Lambda::new(sig, op, block, self.counter)))
-            }
+            Some(t) if t.is(VBar) => self.try_reduce_quantified_lambda(),
             Some(t) if t.is(UBar) => {
                 let token = self.lpop();
                 self.fail(ParseError::feature_error(
@@ -3041,6 +2909,207 @@ impl Parser {
             Some(_other) => self.skip_and_throw_syntax_err(),
             None => self.unexpected_none(),
         }
+    }
+
+    /// A literal, or a multiplication without `*` (`3x`, `3(4+1)`)
+    fn try_reduce_lit_or_product(&mut self) -> ParseResult<Expr> {
+        let lit = self.try_reduce_lit()?;
+        if let Some(tk) = self.peek() {
+            if tk.is(Mutate) {
+                self.skip();
+                let main_msg = switch_lang!(
+                    "japanese" => "可変演算子は、後置演算子ではなく前置演算子です ",
+                    "simplified_chinese" => "突变运算符是前缀运算符，不是后缀运算符",
+                    "traditional_chinese" => "突變運算符是前綴運算符，不是後綴運算符",
+                    "english" => "the mutation operator is a prefix operator, not a postfix operator ",
+                );
+                let lit_loc = lit.loc();
+                let lit = lit.token.inspect();
+                return self.fail(ParseError::invalid_token_error(
+                    line!() as usize,
+                    lit_loc,
+                    main_msg,
+                    &format!("!{lit}"),
+                    &format!("{lit}!"),
+                ));
+            } else if lit.is_number()
+                && tk.is(Symbol)
+                && matches!(&tk.inspect()[..], "f64" | "f32")
+                && lit.col_end() == tk.col_begin()
+            {
+                // Float literal suffix: `2.5f64` / `15f32` => `Float(2.5)`.
+                // Decimal literals are `Ratio`; the adjacent `f64` / `f32`
+                // unit suffix constructs an actual `Float`
+                // (see doc/EN/syntax/01_literal.md).
+                self.skip(); // `f64` / `f32`
+                return Ok(Self::float_suffix(Expr::Literal(lit)));
+            } else if lit.is_number() && tk.is(Symbol) {
+                // *-less multiplication (e.g. 3x, 3x.y)
+                let rhs = self.try_reduce_call_or_acc(false)?;
+                let lhs = Expr::Literal(lit);
+                let op = Token::dummy(Star, "*");
+                return Ok(Expr::BinOp(lhs.bin_op(op, rhs)));
+            } else if lit.is_number() && tk.is(LParen) {
+                // *-less multiplication (e.g. 3(4+1), 3(4+1).y)
+                self.lpop();
+                let rhs = self.try_reduce_expr(ExprCtx::EXPR)?;
+                self.expect(RParen)?;
+                let lhs = Expr::Literal(lit);
+                let op = Token::dummy(Star, "*");
+                return Ok(Expr::BinOp(lhs.bin_op(op, rhs)));
+            }
+        }
+        Ok(Expr::Literal(lit))
+    }
+
+    fn try_reduce_decorated(&mut self, in_brace: bool) -> ParseResult<Expr> {
+        let decos = self.opt_reduce_decorators()?;
+        let expr = self
+            .try_reduce_expr(ExprCtx {
+                in_brace,
+                ..ExprCtx::CHUNK
+            })
+            .map_err(|_| {
+                self.hint(switch_lang!(
+                    "japanese" => "期待: デコレータ",
+                    "simplified_chinese" => "期望: 装饰器",
+                    "traditional_chinese" => "期望: 裝飾器",
+                    "english" => "expect: decorator",
+                ))
+            })?;
+        let mut def = match expr {
+            Expr::Def(def) => def,
+            // `@since("3.13")` of a declaration (`.d.er` only: checked in lowering)
+            Expr::TypeAscription(tasc) => {
+                return Ok(Expr::TypeAscription(tasc.with_decorators(decos)));
+            }
+            _ => {
+                // self.restore(other);
+                return self.skip_and_throw_syntax_err();
+            }
+        };
+        match def.sig {
+            Signature::Subr(mut subr) => {
+                subr.decorators = decos;
+                Ok(Expr::Def(Def::new(Signature::Subr(subr), def.body)))
+            }
+            Signature::Var(var) => {
+                let mut last = def.body.block.pop().unwrap();
+                for deco in decos.into_iter() {
+                    last = deco.into_expr().call_expr(Args::single(PosArg::new(last)));
+                }
+                def.body.block.push(last);
+                Ok(Expr::Def(Def::new(Signature::Var(var), def.body)))
+            }
+        }
+    }
+
+    /// `*args` or `**kwargs`
+    fn try_reduce_starred(
+        &mut self,
+        kind: TokenKind,
+        in_type_args: bool,
+        in_brace: bool,
+    ) -> ParseResult<Expr> {
+        self.skip();
+        let expr = self
+            .try_reduce_expr(ExprCtx {
+                in_type_args,
+                in_brace,
+                ..ExprCtx::EXPR
+            })
+            .map_err(|_| {
+                self.hint(switch_lang!(
+                    "japanese" => "期待: 可変長引数",
+                    "simplified_chinese" => "期望: 可变长度参数",
+                    "traditional_chinese" => "期望: 可變長度參數",
+                    "english" => "expect: variable-length arguments",
+                ))
+            })?;
+        let arg = match kind {
+            PreStar => ArgKind::Var(PosArg::new(expr)),
+            PreDblStar => ArgKind::KwVar(PosArg::new(expr)),
+            _ => switch_unreachable!(),
+        };
+        Ok(Expr::Tuple(self.try_reduce_nonempty_tuple(arg, false)?))
+    }
+
+    fn try_reduce_parenthesized(&mut self) -> ParseResult<Expr> {
+        let lparen = self.lpop();
+        self.skip_newlines();
+        let line_break = if self.cur_is(Indent) {
+            self.skip();
+            true
+        } else {
+            false
+        };
+        if self.cur_is(RParen) {
+            let rparen = self.lpop();
+            let args = Args::pos_only(vec![], Some((lparen.loc(), rparen.loc())));
+            return Ok(Expr::Tuple(Tuple::Normal(NormalTuple::new(args))));
+        }
+        let mut expr = self
+            .try_reduce_expr(ExprCtx {
+                winding: true,
+                line_break,
+                ..ExprCtx::EXPR
+            })
+            .map_err(|_| {
+                self.hint(switch_lang!(
+                    "japanese" => "期待: 要素",
+                    "simplified_chinese" => "期望: 元素",
+                    "traditional_chinese" => "期望: 元素",
+                    "english" => "expect: an element",
+                ))
+            })?;
+        // tuple comprehension: `(expr | x <- xs)`, `(x <- xs | guard)`
+        if self.cur_is(Inclusion) || (self.cur_is(VBar) && self.nth_is(2, Inclusion)) {
+            let tup = self.try_reduce_tuple_comprehension(lparen, expr, line_break)?;
+            return Ok(Expr::Tuple(Tuple::Comprehension(tup)));
+        }
+        if line_break {
+            self.skip_newlines();
+            if self.cur_is(Dedent) {
+                self.skip();
+            }
+        }
+        let rparen = match self.peek_kind() {
+            Some(RParen) => self.lpop(),
+            Some(_) => {
+                return self.skip_and_throw_invalid_unclosed_err(")", "tuple");
+            }
+            None => {
+                return self.unexpected_none();
+            }
+        };
+        if let Expr::Tuple(Tuple::Normal(tup)) = &mut expr {
+            tup.elems.paren = Some((lparen.loc(), rparen.loc()));
+        } else {
+            self.parenthesized.insert(expr.loc());
+        }
+        // Float suffix on a parenthesized expression: `(1/2)f64` => `Float(1/2)`
+        if let Some(tk) = self.peek()
+            && tk.is(Symbol)
+            && matches!(&tk.inspect()[..], "f64" | "f32")
+            && rparen.col_end() == tk.col_begin()
+        {
+            self.skip(); // `f64` / `f32`
+            expr = Self::float_suffix(expr);
+        }
+        Ok(expr)
+    }
+
+    /// `|T| (x: T) -> ...`
+    fn try_reduce_quantified_lambda(&mut self) -> ParseResult<Expr> {
+        let type_args = self.try_reduce_type_app_args()?;
+        let bounds = self.convert_type_args_to_bounds(type_args)?;
+        let args = self.try_reduce_args(false)?;
+        let params = self.convert_args_to_params(args)?;
+        let sig = LambdaSignature::new(params, None, bounds);
+        let op = self.expect_category(TC::LambdaOp)?;
+        let block = self.try_reduce_block()?;
+        self.counter.inc();
+        Ok(Expr::Lambda(Lambda::new(sig, op, block, self.counter)))
     }
 
     /// Parses an accessor chain followed by any number of argument lists, as in

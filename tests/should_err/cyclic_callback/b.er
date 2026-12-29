@@ -31,5 +31,4 @@ ok1 = lib.keep(() -> a.x)
 ok2 = map((i: Int) -> i + a.x, [1])
 ok3 = or_x(() -> 1)
 ok4 = ap(() -> 1)
-unused = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10[0], c11[0], c12]
-.h() = ap(() -> a.x) + ok1[0]() + ok3 + ok4 + list(ok2)[0] + unused[0]
+.h() = ap(() -> a.x) + ok1[0]() + ok3 + ok4 + list(ok2)[0] + c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8 + c9 + c10[0] + c11[0] + c12

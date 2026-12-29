@@ -44,7 +44,11 @@ fn scratch_dir(name: &str) -> std::path::PathBuf {
 fn script_arguments_are_passed_as_they_are() {
     let dir = scratch_dir("args");
     let file = dir.join("argv.er");
-    std::fs::write(&file, "sys = pyimport \"sys\"\nprint! sys.argv[1:]\n").unwrap();
+    std::fs::write(
+        &file,
+        "sys = pyimport \"sys\"\nfor! sys.argv, a =>\n    print! a\n",
+    )
+    .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_erg"))
         .arg(&file)
         .args(["--", "a b", "$HOME", "x;echo INJECTED", "*", "it's"])
@@ -52,9 +56,11 @@ fn script_arguments_are_passed_as_they_are() {
         .output()
         .expect("failed to run erg");
     let stdout = String::from_utf8_lossy(&out.stdout);
+    // the first is the name of the program
+    let args = stdout.lines().skip(1).collect::<Vec<_>>();
     assert_eq!(
-        stdout.trim(),
-        r#"['a b', '$HOME', 'x;echo INJECTED', '*', "it's"]"#,
+        args,
+        ["a b", "$HOME", "x;echo INJECTED", "*", "it's"],
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );

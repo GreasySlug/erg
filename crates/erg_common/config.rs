@@ -763,6 +763,13 @@ fn parse_usize(arg: Option<String>, name: &str, min: usize) -> usize {
     }
 }
 
+/// An option at the end of the command line, without its value: an error of the
+/// user, to be reported like the others and not a panic.
+fn missing_value<T>(msg: &str) -> T {
+    eprintln!("{msg}");
+    process::exit(2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::ErgMode;
@@ -802,11 +809,4 @@ mod tests {
             );
         }
     }
-}
-
-/// An option at the end of the command line, without its value: an error of the
-/// user, to be reported like the others and not a panic.
-fn missing_value<T>(msg: &str) -> T {
-    eprintln!("{msg}");
-    process::exit(2)
 }

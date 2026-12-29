@@ -3,7 +3,7 @@
 .cmp_to_key: |T <: Proc|(func: T) -> T
 .lru_cache: (|T <: Proc|(user_function: T) -> T) and |T <: Proc|(maxsize := Int, typed := Bool) -> (T -> T)
 .total_ordering: (cls: ClassType) -> ClassType
-.reduce: |T: Type|(function!: T => T, iterable: Iterable(T), initializer := T or NoneType) -> T
+.reduce: |T: Type|(function: (T, T) -> T, iterable: Iterable(T), initializer := T) -> T
 .partial: |T: Type|(func!: T => T, *args: T, **kwargs: T) -> T
 .partialmethod: |T: Type|(func!: T => T, *args: T, **kwargs: T) -> T
 .singledispatch: |C <: GenericCallable|(function: C) -> C

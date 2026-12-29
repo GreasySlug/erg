@@ -1,8 +1,8 @@
 .Count = 'count': ClassType
 .Count <: Iterable Int
 .Count.
-    __call__: (start: Int, step: Int) -> .Count
-.count: (start: Int, step: Int) -> .Count
+    __call__: (start := Int, step := Int) -> .Count
+.count: (start := Int, step := Int) -> .Count
 
 .Cycle = 'cycle': (T: Type) -> ClassType
 .Cycle(T) <: Output T

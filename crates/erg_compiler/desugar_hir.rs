@@ -2,11 +2,16 @@ use erg_common::Str;
 use erg_common::log;
 use erg_common::traits::Stream;
 
+use erg_parser::ast::{self, ParamPattern, VarName, VisModifierSpec};
+use erg_parser::token::{Token, TokenKind};
+
 use crate::hir::{
-    Accessor, Args, Block, Call, Def, Dict, Expr, GuardClause, HIR, List, Params, PosArg, ReDef,
-    Set, Signature, Tuple,
+    Accessor, Args, BinOp, Block, Call, ClassDef, Def, Dict, Expr, GuardClause, HIR, Identifier,
+    Lambda, List, Params, PosArg, ReDef, Set, Signature, Tuple,
 };
-use crate::ty::{ParamTy, SubrType};
+use crate::ty::constructors::{func0, func2};
+use crate::ty::value::GenTypeObj;
+use crate::ty::{ParamTy, SubrType, Type};
 use crate::varinfo::VarInfo;
 
 /// Desugares HIR to make it more like Python semantics.
@@ -141,6 +146,137 @@ fn pass_builtin_args_by_position(call: &mut Call) {
         let arg = kw_args.remove(i);
         call.args.pos_args.push(PosArg::new(arg.expr));
     }
+}
+
+/// `c + 1` as the call of the implementation that the type checker took,
+/// `c.__add__Nat__(1)`, if the class has several (`BinOp::overload`).
+///
+/// Python would have to choose by the value, which may be of a smaller type than the one that
+/// was checked: `x: Int` can hold a `Nat`, but `c + x` is what `Add(Int)` says.
+fn call_overload(bin: &mut BinOp) -> Option<Expr> {
+    let name = bin.overload.take()?;
+    let mut method = Identifier::public(&name);
+    method.vi.t = bin.info.t.clone();
+    method.vi.py_name = Some(name);
+    let lhs = std::mem::take(bin.lhs.as_mut());
+    let rhs = std::mem::take(bin.rhs.as_mut());
+    Some(lhs.method_call_expr(method, Args::single(PosArg::new(rhs))))
+}
+
+/// Defines the operators that a class implements for several types under their own names.
+///
+/// ```python
+/// class C:
+///     def __add__Nat__(self, other): ...
+///     def __add__Int__(self, other): ...
+///     def __add__(self, other):
+///         return self.__add__Nat__(other) if other in Nat else self.__add__Int__(other)
+/// ```
+///
+/// This is for where the type checker does not know the class (`x + 1` with `x: T`), and for
+/// Python. In a subclass, what no implementation of its own accepts is the superclass's.
+fn define_overloaded_operators(class: &mut ClassDef) {
+    let mut overloads: Vec<(Str, Vec<Def>)> = vec![];
+    for def in class.methods_list.iter().flat_map(|m| m.defs.iter()) {
+        let Expr::Def(def) = def else { continue };
+        let ident = def.sig.ident();
+        let is_overload = ident.vi.py_name.as_ref().is_some_and(|py_name| {
+            ident.inspect().ends_with("__")
+                && py_name.len() > ident.inspect().len()
+                && py_name.starts_with(&ident.inspect()[..])
+        });
+        if !is_overload {
+            continue;
+        }
+        match overloads.iter_mut().find(|(n, _)| n == ident.inspect()) {
+            Some((_, defs)) => defs.push(def.clone()),
+            None => overloads.push((ident.inspect().clone(), vec![def.clone()])),
+        }
+    }
+    let sup = match class.obj.as_ref() {
+        GenTypeObj::Subclass(sub) => class
+            .require_or_sup
+            .as_deref()
+            .filter(|expr| expr.is_acc())
+            .cloned()
+            .or_else(|| Expr::try_from_type(sub.sup.typ().derefine()).ok()),
+        _ => None,
+    };
+    for (name, defs) in overloads {
+        if let Some(def) = overloaded_operator(&name, defs, sup.clone())
+            && let Some(methods) = class.methods_list.last_mut()
+        {
+            methods.defs.push(Expr::Def(def));
+        }
+    }
+}
+
+fn overloaded_operator(name: &Str, defs: Vec<Def>, sup: Option<Expr>) -> Option<Def> {
+    let mut operator = defs.first()?.clone();
+    let Signature::Subr(sig) = &mut operator.sig else {
+        return None;
+    };
+    sig.ident.vi.py_name = None;
+    sig.decorators = Default::default();
+    sig.return_t_spec = None;
+    let mut args = vec![];
+    for (param, name) in sig.params.non_defaults.iter_mut().zip(["self", "other"]) {
+        let name = VarName::from_static(name);
+        param.raw.pat = ParamPattern::VarName(name.clone());
+        param.raw.t_spec = None;
+        param.t_spec_as_expr = None;
+        if args.len() == 1 {
+            // the types of the implementations differ: nothing is to be converted to one
+            param.vi.t = Type::Obj;
+        }
+        let raw = ast::Identifier::new(VisModifierSpec::Private, name);
+        let ident = Identifier::new(raw, None, param.vi.clone());
+        args.push(Expr::Accessor(Accessor::Ident(ident)));
+    }
+    let [this, other] = <[Expr; 2]>::try_from(args).ok()?;
+    let mut value = sup.map(|sup| {
+        let args = vec![PosArg::new(this.clone()), PosArg::new(other.clone())];
+        sup.attr_expr(Identifier::public(name))
+            .call_expr(Args::pos_only(args, None))
+    });
+    // the first one that accepts the value, as the type checker takes the first
+    for def in defs.into_iter().rev() {
+        let Signature::Subr(sig) = def.sig else {
+            continue;
+        };
+        let call = this.clone().method_call_expr(
+            Identifier::public(sig.ident.vi.py_name.as_ref()?),
+            Args::single(PosArg::new(other.clone())),
+        );
+        let t_spec = sig.params.non_defaults.into_iter().nth(1)?.t_spec_as_expr;
+        value = Some(match (t_spec, value) {
+            (Some(t_spec), Some(rest)) => {
+                let op = Token::dummy(TokenKind::ContainsOp, "contains");
+                let info = VarInfo {
+                    t: func2(Type::Type, Type::Obj, Type::Bool),
+                    ..VarInfo::default()
+                };
+                let cond = Expr::BinOp(BinOp::new(op, t_spec, other.clone(), info));
+                if_else(cond, call, rest)
+            }
+            (_, _) => call,
+        });
+    }
+    operator.body.block = Block::new(vec![value?]);
+    Some(operator)
+}
+
+fn if_else(cond: Expr, then: Expr, else_: Expr) -> Expr {
+    let branch = |expr: Expr| {
+        let op = Token::dummy(TokenKind::FuncArrow, "->");
+        let t = func0(Type::Obj);
+        let body = Block::new(vec![expr]);
+        let lambda = Lambda::new(0, Params::empty(), op, None, vec![], body, t);
+        PosArg::new(Expr::Lambda(lambda))
+    };
+    let args = vec![PosArg::new(cond), branch(then), branch(else_)];
+    let if_ = Expr::Accessor(Accessor::Ident(Identifier::private("if")));
+    if_.call_expr(Args::pos_only(args, None))
 }
 
 /// Gives each parameter of a control block a Python name of its own.
@@ -315,12 +451,16 @@ impl BlockParamRenamer {
             Expr::BinOp(bin) => {
                 self.expr(&mut bin.lhs);
                 self.expr(&mut bin.rhs);
+                if let Some(call) = call_overload(bin) {
+                    *expr = call;
+                }
             }
             Expr::UnaryOp(unary) => self.expr(&mut unary.expr),
             Expr::Call(call) => self.call(call),
             Expr::Lambda(lambda) => self.subr(&mut lambda.params, &mut lambda.body, false),
             Expr::Def(def) => self.def(def),
             Expr::ClassDef(class) => {
+                define_overloaded_operators(class);
                 if let Some(sup) = class.require_or_sup.as_deref_mut() {
                     self.expr(sup);
                 }

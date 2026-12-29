@@ -316,6 +316,26 @@ f(1, 2, a := 4)
 ",
     ),
     (
+        "overloaded_operator",
+        include_str!("should_ok/overloaded_operator.er"),
+    ),
+    (
+        // it was the superclass's `__add__` that was lost: `n + 1` printed 1
+        "overloaded_operator_of_a_builtin_subclass",
+        "\
+N = Inherit Int
+N|<: Add(Str)|.
+    Output = Str
+    __add__ self, other: Str =
+        _ = self
+        other
+n = N.new 3
+print! n + \"a\", n + 1, n * 2
+add x, y = x + y
+print! add(n, \"a\"), add(n, 1)
+",
+    ),
+    (
         "keyword_arguments_of_builtins",
         "\
 print! abs(n := -3), len(s := [1, 2]), divmod(b := 2, a := 7), pow(exp := 2, base := 3)

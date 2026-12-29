@@ -53,7 +53,7 @@ use crate::error::{
     CompileError, CompileErrors, CompileWarning, Failable, FailableOption, LowerError, LowerErrors,
     LowerResult, LowerWarning, LowerWarnings, SingleLowerResult,
 };
-use crate::error::{known_len, literal_type};
+use crate::error::{binop_to_dname, known_len, literal_type};
 use crate::hir;
 use crate::hir::HIR;
 use crate::link_ast::ASTLinker;
@@ -1758,7 +1758,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let mut args = args.into_iter();
         let lhs = args.next().unwrap().expr;
         let rhs = args.next().unwrap().expr;
-        let bin = hir::BinOp::new(bin.op, lhs, rhs, vi);
+        let mut bin = hir::BinOp::new(bin.op, lhs, rhs, vi);
+        bin.overload =
+            self.get_operator_overload(bin.op.inspect(), bin.lhs.ref_t(), bin.rhs.ref_t());
         if errors.is_empty() {
             Ok(bin)
         } else {
@@ -3533,6 +3535,116 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
+    /// Gives the operators that a class implements for several types a name for each.
+    ///
+    /// `C|<: Add(Nat)|` and `C|<: Add(Int)|` both define `__add__`, and a Python class has
+    /// one method of a name. The superclass's implementations count as well: the one for
+    /// another type is not overridden.
+    fn name_overloaded_operators(&mut self, methods_list: &[ast::Methods]) {
+        let mut named = vec![];
+        for methods in methods_list {
+            let mut tv_cache = TyVarCache::new(self.module.context.level, &self.module.context);
+            // the errors are reported when the methods are lowered
+            let Ok((class, Some((impl_trait, _)))) = self
+                .module
+                .context
+                .get_class_and_impl_trait(&methods.class, &mut tv_cache)
+            else {
+                continue;
+            };
+            let trait_name = impl_trait.qual_name();
+            let is_other_impl = |ctx: &MethodContext| {
+                ctx.id != methods.id
+                    && ctx
+                        .impl_trait()
+                        .is_some_and(|t| t.qual_name() == trait_name && t != &impl_trait)
+            };
+            let is_overloaded = self
+                .module
+                .context
+                .get_nominal_super_type_ctxs(&class)
+                .is_some_and(|ctxs| {
+                    ctxs.iter()
+                        .any(|ctx| ctx.methods_list.iter().any(is_other_impl))
+                });
+            if !is_overloaded {
+                continue;
+            }
+            let overloads = methods
+                .attrs
+                .iter()
+                .filter_map(|attr| match attr {
+                    ast::ClassAttr::Def(def) => match &def.sig {
+                        ast::Signature::Subr(sig)
+                            if sig.params.non_defaults.len() == 2
+                                && sig.params.defaults.is_empty()
+                                && sig.params.var_params.is_none() =>
+                        {
+                            Some(sig.ident.inspect())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .filter(|name| name.starts_with("__") && name.ends_with("__"))
+                .map(|name| (name.clone(), Self::overload_name(name, &impl_trait)))
+                .collect::<Vec<_>>();
+            named.push((class, methods.id, overloads));
+        }
+        for (class, id, overloads) in named {
+            if let Some(methods_ctx) = self
+                .module
+                .context
+                .get_mut_nominal_type_ctx(&class)
+                .and_then(|ctx| ctx.methods_list.iter_mut().find(|m| m.id == id))
+            {
+                methods_ctx.overloads = overloads;
+            }
+        }
+    }
+
+    /// `__add__` of `Add(Int)` is `__add__Int__`. The name depends on the type alone, so that
+    /// the implementation for it in a subclass overrides the superclass's. It ends with `__`
+    /// for Python to leave it as it is in the body of a class.
+    fn overload_name(name: &str, impl_trait: &Type) -> Str {
+        let mut py_name = name.to_string();
+        for param in impl_trait.typarams() {
+            for c in param.to_string().chars() {
+                if c.is_ascii_alphanumeric() {
+                    py_name.push(c);
+                } else {
+                    py_name.push_str(&format!("_{:x}", c as u32));
+                }
+            }
+        }
+        py_name.push_str("__");
+        Str::from(py_name)
+    }
+
+    /// The Python name of the implementation of an operator that the type checker took, if the
+    /// class of `lhs` has several: the first one that accepts `rhs`.
+    fn get_operator_overload(&self, op: &str, lhs: &Type, rhs: &Type) -> Option<Str> {
+        let name = binop_to_dname(op)?;
+        let ctx = &self.module.context;
+        for class in ctx.get_nominal_super_type_ctxs(lhs)? {
+            for methods in class.methods_list.iter() {
+                let Some((_, py_name)) = methods.overloads.iter().find(|(n, _)| n == name) else {
+                    continue;
+                };
+                let param = methods.impl_trait()?.typarams().into_iter().next()?;
+                let param = ctx.convert_tp_into_type(param).ok()?;
+                // what a type variable stands for is not known here
+                if param.has_qvar() || param.has_unbound_var() || rhs.has_unbound_var() {
+                    return None;
+                }
+                if ctx.subtype_of(rhs, &param) {
+                    return Some(py_name.clone());
+                }
+            }
+        }
+        None
+    }
+
     fn lower_class_def(&mut self, class_def: ast::ClassDef) -> Failable<hir::ClassDef> {
         log!(info "entered {}({class_def})", fn_name!());
         let mut errors = LowerErrors::empty();
@@ -3550,6 +3662,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         };
         let mut hir_methods_list = vec![];
         let mut implemented = set! {};
+        self.name_overloaded_operators(&class_def.methods_list);
         for methods in class_def.methods_list.into_iter() {
             let mut hir_methods = hir::Block::empty();
             // NOTE: the type variables of a polymorphic class spec (e.g. `T` of `Wrapper(T).`)
@@ -3616,6 +3729,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 errors.push(err);
                 continue;
             };
+            let overloads = methods_ctx.overloads;
             self.module.context.replace(methods_ctx.ctx);
             for attr in methods.attrs.iter() {
                 match attr {
@@ -3693,7 +3807,28 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 errors.push(err);
             }
             let impl_trait = impl_trait.map(|(t, _)| t);
+            for (name, py_name) in overloads.iter() {
+                if let Some(vi) = self.module.context.locals.get_mut(&name[..]) {
+                    vi.py_name = Some(py_name.clone());
+                }
+                for chunk in hir_methods.iter_mut() {
+                    match chunk {
+                        hir::Expr::Def(def) if def.sig.ident().inspect() == name => {
+                            def.sig.ident_mut().vi.py_name = Some(py_name.clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
             self.check_collision_and_push(methods.id, class.clone(), impl_trait.clone());
+            if let Some(methods_ctx) = self
+                .module
+                .context
+                .get_mut_nominal_type_ctx(&class)
+                .and_then(|ctx| ctx.methods_list.iter_mut().find(|m| m.id == methods.id))
+            {
+                methods_ctx.overloads = overloads;
+            }
             hir_methods_list.push(hir::Methods::new(class, impl_trait, hir_methods));
         }
         let class = self.module.context.gen_type(&sig.ident().raw);

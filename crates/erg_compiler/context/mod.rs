@@ -230,6 +230,9 @@ pub struct MethodContext {
     pub id: DefId,
     pub typ: ClassDefType,
     pub ctx: Context,
+    /// The operators (`__add__`) that the class implements for several types (`Add(Nat)` and
+    /// `Add(Int)`), with the name that the implementation of this block has in Python.
+    pub(crate) overloads: Vec<(Str, Str)>,
 }
 
 impl Deref for MethodContext {
@@ -248,7 +251,20 @@ impl DerefMut for MethodContext {
 
 impl MethodContext {
     pub const fn new(id: DefId, typ: ClassDefType, ctx: Context) -> Self {
-        Self { id, typ, ctx }
+        Self {
+            id,
+            typ,
+            ctx,
+            overloads: vec![],
+        }
+    }
+
+    /// The `Add(Int)` of `C|<: Add(Int)|`
+    pub(crate) fn impl_trait(&self) -> Option<&Type> {
+        match &self.typ {
+            ClassDefType::ImplTrait { impl_trait, .. } => Some(impl_trait),
+            ClassDefType::Simple(_) => None,
+        }
     }
 }
 

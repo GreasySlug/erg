@@ -1,0 +1,82 @@
+# A class can implement an operator for several types. Python has one method of a name, so
+# each implementation has a name of its own, and the one the type checker takes is called.
+@Inheritable
+.C = Class()
+.C|<: Add(Nat)|.
+    Output = Nat
+    __add__ self, other: Nat =
+        _ = self
+        other
+.C|<: Add(Int)|.
+    Output = Str
+    __add__ self, other: Int =
+        _ = self
+        "int \{other}"
+.C|<: Add(Str)|.
+    Output = Str
+    __add__ self, other: Str =
+        _ = self
+        "str \{other}"
+
+c = .C.new()
+n: Nat = c + 1
+assert n == 1
+assert c + -1 == "int -1"
+assert c + "a" == "str a"
+
+# by the type, not by the value: `i` is a `Nat` at run time
+add_int(x: .C, i: Int): Str = x + i
+assert add_int(c, 1) == "int 1"
+
+# where the class is not known
+add_one|T <: Add(Nat)| x: T = x + 1
+assert add_one(c) == 1
+add_str|T <: Add(Str)| x: T = x + "b"
+assert add_str(c) == "str b"
+add x, y = x + y
+assert add(c, 5) == 5
+assert add(c, "c") == "str c"
+assert add(1, 2) == 3
+
+# a subclass adds an implementation, and overrides one
+@Inheritable
+D = Inherit .C
+D|<: Add(Nat)|.
+    Output = Nat
+    @Override
+    __add__ self, other: Nat =
+        _ = self
+        other + 100
+D|<: Add({Str: Nat})|.
+    Output = Nat
+    __add__ self, other: {Str: Nat} =
+        _ = self
+        other["a"]
+d = D.new()
+assert d + 1 == 101
+assert d + "a" == "str a"
+assert d + -1 == "int -1"
+assert d + {"a": 7} == 7
+assert add_one(d) == 101
+assert add_str(d) == "str b"
+upcast(x: .C): Nat = x + 1
+assert upcast(d) == 101
+
+# the superclass has one implementation, the subclass one for another type
+@Inheritable
+E = Class()
+E|<: Add(Nat)|.
+    Output = Nat
+    __add__ self, other: Nat =
+        _ = self
+        other + 1
+F = Inherit E
+F|<: Add(Str)|.
+    Output = Str
+    __add__ self, other: Str =
+        _ = self
+        other
+f = F.new()
+assert f + 1 == 2
+assert f + "f" == "f"
+assert add(f, 3) == 4

@@ -1410,6 +1410,9 @@ pub struct BinOp {
     pub lhs: Box<Expr>,
     pub rhs: Box<Expr>,
     pub info: VarInfo, // e.g. (Int, Int) -> Int
+    /// The method (`__add__Int__`) to call if the class implements the operator for several
+    /// types. `HIRDesugarer` makes the operation a call of it.
+    pub overload: Option<Str>,
 }
 
 impl NestedDisplay for BinOp {
@@ -1469,6 +1472,7 @@ impl BinOp {
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
             info,
+            overload: None,
         }
     }
 }

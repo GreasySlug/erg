@@ -1,0 +1,15 @@
+# `n <= 1` says how large `n` is, not what it is: a `Ratio` that is at most 1 is no `Int`
+f(n: Ratio): Int =
+    if n <= 1, do: n, do: 0 # ERR
+
+g(n: Ratio): Nat =
+    if n > 1, do: n, do: 0 # ERR
+
+h(n: Ratio): Int =
+    if n >= 0 and n < 2, do: n, do: 0 # ERR
+
+# a parameter without a type: what is returned depends on what is passed
+k n =
+    if n <= 1, do: n, do: n - 1
+_: Int = k(2.5) # ERR
+_: Int = k(0.5) # ERR

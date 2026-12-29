@@ -1,0 +1,28 @@
+# a comparison narrows the range of a variable, and leaves its class alone
+f(n: Ratio): Ratio =
+    if n <= 1, do: n, do: n - 1
+assert f(0.5) == 0.5
+assert f(2.5) == 1.5
+
+g(n: Int): Nat =
+    if n >= 0, do: n, do: 0
+assert g(3) == 3
+assert g(-3) == 0
+
+h(n: Int): Nat =
+    if n > 0, do: n - 1, do: 0
+assert h(3) == 2
+
+i(n: Nat): Nat =
+    if n <= 1, do: n, do: n - 2
+assert i(5) == 3
+
+# a parameter without a type
+k n =
+    if n <= 1, do: n, do: n - 1
+a: Int = k(5)
+assert a == 4
+b: Ratio = k(2.5)
+assert b == 1.5
+c: Ratio = k(0.5)
+assert c == 0.5

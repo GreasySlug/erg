@@ -3541,6 +3541,23 @@ impl Context {
     /// ?T(<: Add(?R(:> Int))).Output == ?T(<: Add(?R)).Output
     /// ?T(:> Int, <: Add(?R(:> Int))).Output == Int
     /// ```
+    /// Whether `t` is the type variable of a parameter of a function that is being checked.
+    /// Not of a lambda: what its parameters are is decided by where it is passed
+    fn is_undetermined_param_t(&self, t: &Type) -> bool {
+        if !t.is_unbound_var() {
+            return false;
+        }
+        let mut ctx = Some(self);
+        while let Some(c) = ctx {
+            let is_def = matches!(c.kind, ContextKind::Func | ContextKind::Proc);
+            if is_def && c.params.iter().any(|(_, vi)| vi.t.addr_eq(t)) {
+                return true;
+            }
+            ctx = c.get_outer_scope();
+        }
+        false
+    }
+
     pub(crate) fn eval_proj(
         &self,
         lhs: Type,
@@ -3571,6 +3588,12 @@ impl Context {
         };
         // cannot determine at this point
         if sub == Type::Never {
+            return Ok(proj(lhs, rhs));
+        }
+        // The type of a parameter that is not determined yet: what is known of it is what
+        // the body does with it, not what will be passed. `n <= 1` makes it at least `{1}`,
+        // and `n - 1` was an `Int` for that, whatever `n` is
+        if opt_sup.is_some() && self.is_undetermined_param_t(&lhs) {
             return Ok(proj(lhs, rhs));
         }
         // The operand is itself the result of an operator whose operands are not known yet:

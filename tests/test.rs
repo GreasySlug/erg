@@ -1984,6 +1984,16 @@ fn exec_float_mix_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_cmp_narrowing() -> Result<(), ()> {
+    expect_success("tests/should_ok/cmp_narrowing.er", 0)
+}
+
+#[test]
+fn exec_cmp_narrowing_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/cmp_narrowing.er", 3, 5)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

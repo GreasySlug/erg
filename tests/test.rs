@@ -1779,6 +1779,11 @@ fn exec_comment_indent() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_interp_brace() -> Result<(), ()> {
+    expect_success("tests/should_ok/interp_brace.er", 0)
+}
+
+#[test]
 fn exec_mut_reflected_ops() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_reflected_ops.er", 0)
 }

@@ -532,3 +532,29 @@ fn blank_and_comment_lines_do_not_indent() {
             .ast;
     assert_eq!(ast.len(), 2, "{ast}");
 }
+
+#[test]
+fn braces_in_interpolation() {
+    for src in [
+        "print! \"\\{ {.a = 1}.a }\"\n",
+        "print! \"\\{ {1, 2} }\"\n",
+        "print! \"\\{ {1: 2}[1] }\"\n",
+        "print! \"a\\{ {\"k\\{1}\": {2}} }b\\{ {=} }c\"\n",
+        "print! \"\"\"a\\{ {1: {2: 3}}[1][2] }\nb\\{ {1} }\"\"\"\n",
+    ] {
+        assert_eq!(lex_errs(src), Vec::<String>::new(), "{src}");
+        assert!(parses(src), "{src}");
+    }
+    // what is not closed is still reported
+    for src in [
+        "print! \"\\{ 1\"\n",
+        "print! \"\\{ {1 }\"\n",
+        "print! \"\\{ {1, 2 \"\n",
+    ] {
+        let errs = lex_errs(src);
+        assert_eq!(errs.len(), 1, "{src}: {errs:?}");
+        assert!(errs[0].contains("interpolation"), "{src}: {errs:?}");
+    }
+    assert!(!parses("print! \"\\{ 1\nprint! 2\n"));
+    assert!(!parses("print! \"\\{ {1 }\nprint! 2\n"));
+}

@@ -182,6 +182,9 @@ pub struct Lexer /*<'a>*/ {
     lineno_token_starts: u32,
     /// 0-origin, indicates the column number in which the token appears
     col_token_starts: u32,
+    /// What is open, innermost last: an interpolation, or (`Not`) a `{` inside of
+    /// one, whose `}` is a brace and does not end the interpolation. The bottom is
+    /// a `Not` and stays.
     interpol_stack: Vec<Interpolation>,
     /// Errors found in the middle of a token that goes on, e.g. an invalid escape in
     /// a string. Returned by the next calls of `next`.
@@ -1126,6 +1129,46 @@ impl Lexer /*<'a>*/ {
         )
     }
 
+    /// Whether a `\{` is open, with or without braces open inside of it.
+    fn in_interpolation(&self) -> bool {
+        self.interpol_stack.len() > 1
+    }
+
+    /// Notes that the escape sequence that ends before the cursor is invalid, and
+    /// lets the string go on: to stop there would have the rest of it read as code,
+    /// and its closing quote as the start of a string that never ends.
+    fn defer_invalid_escape(&mut self, ch: char, len: usize) {
+        let start = self.cursor.saturating_sub(len);
+        let line_start = self.chars[..start]
+            .iter()
+            .rposition(|c| *c == '\n')
+            .map_or(0, |i| i + 1);
+        let content: String = self.chars[start..self.cursor].iter().collect();
+        let token = Token::new(
+            Illegal,
+            content,
+            self.lineno_token_starts + 1,
+            (start - line_start) as u32,
+        );
+        self.deferred_errs
+            .push(Self::invalid_escape_error(ch, token));
+    }
+
+    /// The two digits of `\xNN`, the `\x` being consumed.
+    fn lex_hex_escape(&mut self, s: &mut String) {
+        let mut hex = String::new();
+        while hex.len() < 2 && self.peek_cur_ch().is_some_and(|c| c.is_ascii_hexdigit()) {
+            hex.push(self.consume().unwrap());
+        }
+        if hex.len() == 2 {
+            s.push(char::from_u32(u32::from_str_radix(&hex, 16).unwrap()).unwrap());
+        } else {
+            // the character that is not a digit belongs to the string
+            let bad = self.peek_cur_ch().unwrap_or('x');
+            self.defer_invalid_escape(bad, 2 + hex.len());
+        }
+    }
+
     fn invalid_escape_error(ch: char, token: Token) -> LexError {
         LexError::syntax_error(
             line!() as usize,
@@ -1200,18 +1243,15 @@ impl Lexer /*<'a>*/ {
         let mut s = "\"".to_string();
         while let Some(c) = self.peek_cur_ch() {
             match c {
-                '\n' => match self.interpol_stack.last().unwrap() {
-                    // not in an interpolation (the stack is never empty: `Not` is its
-                    // bottom), so what is open at the end of the line is the string
-                    Interpolation::Not => {
-                        let token = self.emit_singleline_token(Illegal, &s);
-                        return Err(Self::str_line_break_error(token, line!() as usize));
-                    }
-                    _ => {
-                        let token = self.emit_singleline_token(Illegal, &s);
-                        return Err(Self::unclosed_interpol_error(token));
-                    }
-                },
+                '\n' => {
+                    let token = self.emit_singleline_token(Illegal, &s);
+                    return if self.in_interpolation() {
+                        Err(Self::unclosed_interpol_error(token))
+                    } else {
+                        // what is open at the end of the line is the string
+                        Err(Self::str_line_break_error(token, line!() as usize))
+                    };
+                }
                 '"' => {
                     s.push(self.consume().unwrap());
                     let raw = self.raw_since_token_start();
@@ -1371,7 +1411,7 @@ impl Lexer /*<'a>*/ {
             }
         }
         let token = self.emit_multiline_token(Illegal, col_begin, &s);
-        if self.interpol_stack.len() == 1 {
+        if !self.in_interpolation() {
             Err(Self::unclosed_string_error(
                 token,
                 quote.quotes(),
@@ -1619,6 +1659,10 @@ impl Iterator for Lexer /*<'a>*/ {
             }
             Some('{') => {
                 self.enclosure_level += 1;
+                if self.in_interpolation() {
+                    // its `}` closes it, not the interpolation
+                    self.interpol_stack.push(Interpolation::Not);
+                }
                 self.accept(LBrace, "{")
             }
             Some('}') => {
@@ -1626,6 +1670,9 @@ impl Iterator for Lexer /*<'a>*/ {
                 if self.interpol_stack.last().unwrap().is_in() {
                     Some(self.lex_interpolation_mid())
                 } else {
+                    if self.in_interpolation() {
+                        self.interpol_stack.pop();
+                    }
                     self.accept(RBrace, "}")
                 }
             }

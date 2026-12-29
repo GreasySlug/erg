@@ -1,0 +1,13 @@
+assert "\{ {.a = 1}.a }" == "1"
+assert "\{ {1, 2} }" == "{1, 2}"
+assert "\{ {1: 2}[1] }" == "2"
+d = {"k1": 2}
+assert "a\{ {"k\{1}": 2}["k1"] }b\{ {.x = {1, 2}}.x }c" == "a2b{1, 2}c"
+assert """m\{ {1: {2: 3}}[1][2] }
+n\{ {.a = "\{d["k1"]}"}.a }""" == "m3\nn2"
+r = {.a = "x\{ {.b = 1}.b }y"}
+assert r.a == "x1y"
+# a `}` of the string itself, after the interpolation
+assert "\{1}}" == "1}"
+assert "{\{ {1} }}" == "{{1}}"
+assert "\x41\{ 1 }\x42" == "A1B"

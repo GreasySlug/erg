@@ -1811,7 +1811,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             TokenKind::Gre => {
                 let rhs = self.cmp_guard_operand(rhs)?;
-                let t = self.cmp_guard_base(&rhs);
+                let t = self
+                    .cmp_guard_var_base(lhs)
+                    .unwrap_or_else(|| self.cmp_guard_base(&rhs));
                 let varname = self.fresh_gen.fresh_varname();
                 let pred = Predicate::gt(varname.clone(), rhs);
                 let refine = refinement(varname, t, pred);
@@ -1819,7 +1821,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             TokenKind::GreEq => {
                 let rhs = self.cmp_guard_operand(rhs)?;
-                let t = self.cmp_guard_base(&rhs);
+                let t = self
+                    .cmp_guard_var_base(lhs)
+                    .unwrap_or_else(|| self.cmp_guard_base(&rhs));
                 let varname = self.fresh_gen.fresh_varname();
                 let pred = Predicate::ge(varname.clone(), rhs);
                 let refine = refinement(varname, t, pred);
@@ -1827,7 +1831,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             TokenKind::Less => {
                 let rhs = self.cmp_guard_operand(rhs)?;
-                let t = self.cmp_guard_upper_base(&rhs);
+                let t = self
+                    .cmp_guard_var_base(lhs)
+                    .unwrap_or_else(|| self.cmp_guard_upper_base(&rhs));
                 let varname = self.fresh_gen.fresh_varname();
                 let pred = Predicate::lt(varname.clone(), rhs);
                 let refine = refinement(varname, t, pred);
@@ -1835,7 +1841,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             TokenKind::LessEq => {
                 let rhs = self.cmp_guard_operand(rhs)?;
-                let t = self.cmp_guard_upper_base(&rhs);
+                let t = self
+                    .cmp_guard_var_base(lhs)
+                    .unwrap_or_else(|| self.cmp_guard_upper_base(&rhs));
                 let varname = self.fresh_gen.fresh_varname();
                 let pred = Predicate::le(varname.clone(), rhs);
                 let refine = refinement(varname, t, pred);
@@ -1843,6 +1851,31 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             _ => None,
         }
+    }
+
+    /// The base of the guard of `x <= 1`, if `x` is a variable whose type is known: that
+    /// type. `x <= 1` says how large `x` is, not what it is: a `Ratio` that is at most 1 is
+    /// no `Int`, and with the class of the literal for the base,
+    /// `f(n: Ratio): Int = if n <= 1, do: n, do: 0` returned `0.5`.
+    fn cmp_guard_var_base(&self, lhs: &ast::Expr) -> Option<Type> {
+        let ast::Expr::Accessor(ast::Accessor::Ident(ident)) = lhs else {
+            return None;
+        };
+        let ctx = &self.module.context;
+        let vi = ctx
+            .locals
+            .get(ident.inspect())
+            .or_else(|| ctx.get_var_kv(ident.inspect()).map(|(_, vi)| vi))?;
+        let mut t = vi.t.clone();
+        while let Some(linked) = t.as_free().and_then(|fv| fv.get_linked()) {
+            t = linked;
+        }
+        let base = t.derefine();
+        // A type that is not determined yet cannot be the base: it would be a bound of
+        // itself once it is unified with what is narrowed (`[i | i <- 1..5 | i <= 3]`)
+        let usable = !base.has_unbound_var()
+            && !matches!(base, Type::Never | Type::Failure | Type::Refinement(_));
+        usable.then_some(base)
     }
 
     /// The classes of the operands, if one is a `Float` and the other a `Ratio`, an `Int`

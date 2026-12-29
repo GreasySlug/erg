@@ -118,6 +118,11 @@ class List(list):
     def update_nth(self, index, f):
         self[index] = f(self[index])
 
+    # `l.strict_map! f`: every element is replaced by what `f` makes of it. In
+    # place, like `update`; the list is left as it was if `f` raises.
+    def strict_map__erg_proc__(self, f):
+        self[:] = [f(elem) for elem in self]
+
     def sum(self, start=0):
         return sum(self, start)
 

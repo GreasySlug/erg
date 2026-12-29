@@ -1,0 +1,33 @@
+# `List!.strict_map!` was declared and not there at run time:
+# `'List' object has no attribute 'strict_map__erg_proc__'`. The same for `Set!`.
+# (Each list is mapped once, right after it is made: the checker takes the elements
+# of `![1, 2, 3]` for `{1, 2, 3}` once the list has been used, and refuses `x * 2`.)
+
+l = ![1, 2, 3]
+l.strict_map! x -> x * 2
+# in place: `l` is the list it was, with other elements
+assert l == [2, 4, 6]
+assert len(l) == 3
+
+# the list it was made from is another one
+nums: List(Int) = [1, 2, 3]
+copied = !nums
+copied.strict_map! x -> x + 1
+assert copied == [2, 3, 4]
+assert nums == [1, 2, 3]
+
+empty: List!(Int, _) = ![]
+empty.strict_map! x -> x * 2
+assert len(empty) == 0
+
+s = !{1, 2, 3}
+s.strict_map! x -> x * 2
+assert s == {2, 4, 6}
+
+# elements that become equal are one
+t = !{1, 2, 3}
+t.strict_map! x -> x * 0
+assert t == {0}
+assert len(t) == 1
+
+print! "OK"

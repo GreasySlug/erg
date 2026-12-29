@@ -1782,3 +1782,8 @@ fn exec_mut_reflected_ops() -> Result<(), ()> {
 fn exec_range_len() -> Result<(), ()> {
     expect_success("tests/should_ok/range_len.er", 0)
 }
+
+#[test]
+fn exec_strict_map() -> Result<(), ()> {
+    expect_success("tests/should_ok/strict_map.er", 0)
+}

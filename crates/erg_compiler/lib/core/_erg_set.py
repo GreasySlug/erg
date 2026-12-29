@@ -16,3 +16,9 @@ class Set(set):
     def set(self, value):
         # `.set! x` is `.update! _ -> x`
         self.update(lambda _old: value)
+
+    # `s.strict_map! f`, in place for the same reason
+    def strict_map__erg_proc__(self, f):
+        new = [f(elem) for elem in self]
+        self.clear()
+        super().update(new)

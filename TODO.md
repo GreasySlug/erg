@@ -142,3 +142,46 @@
 - [ ] Develop Dyne (CPython compatible VM)
 - [ ] **Undetermined** Develop Kayser (WebAssembly backend)
 - [ ] Develop Gal (LLVM backend)
+
+## Known bugs
+
+Last checked at `df1a01d2`. Remove an entry when it is fixed, and leave a regression test instead.
+
+- [ ] In a module that is imported in a cycle, the type of what a method returns is not known if the method does not state it. The call itself passes, but an attribute of the result is an error. Workaround: state the type (`inc(self): module.C = ...`)
+
+  ```python
+  # main.er
+  b = import "b"
+  .C = Class { .n = Int }
+  .C.
+      inc self = module.C.new { .n = self.n + 1 }
+  print! b.f(.C.new { .n = 1 })
+  # b.er
+  a = import "main"
+  .f(x: a.C) = x.inc().n  # AttributeError: cannot access attribute n of an object whose type is not known
+  ```
+
+- [ ] A tuple pattern in an arm of `match` is taken for two parameters: `match x: (a, b) -> a + b` is "the number of parameters is mismatched". A list pattern works.
+- [ ] A list pattern nested in a list pattern of a parameter (`f [a, [b, c]] = a + b + c`) is a type error at the call.
+- [ ] `**` associates to the left (`2 ** 3 ** 2` is 64, Python has 512), and `-2 ** 2` is 4: a sign in front of a literal is part of the literal.
+- [ ] A binary operator at the end of a line does not continue the expression inside brackets (`[1 +⏎ 2]` is "array is not closed").
+- [ ] An attribute of a record that is a function cannot be called: `r = {f = x -> x + 1}; r.f(1)` is a `VisibilityError`.
+- [ ] `Float` and a numeric literal do not mix: `math.sqrt(4) + 1`, `float(s) > 0`, `x * 2` with `x: Float` are type errors (`Float does not implement Add(Complex)`), only `1.0f64` literals pass. A matter of what `Float` is to `Ratio` and `Int`, not of one declaration.
+- [ ] `x != None` is refused for `x: C or NoneType` if `C` has no `Eq` (`m = re.match(...)`; `m in re.Match` is the way around).
+- [ ] An override may narrow a parameter that the superclass declared as itself: with `join(self, o: Base)` in `Base`, `@Override join(self, o: Kid)` passes, since the type no longer tells `Base` from `Self`. A return type that was inferred is not compared at all.
+- [ ] A type alias that is private to its module can be used from outside in a type specification (`a: b.M = 1`), as a private class can.
+- [ ] If `__exit__` swallows an exception, the value of `with!` is `None`, whatever its type says.
+- [ ] Builtins that refuse valid calls: `sorted(xs, reverse := True)` and `key :=` (it is folded at compile time, which knows neither), `pow(2, 10, 1000)`, `map(f, xs, ys)`, `"abc".startswith(("a", "b"))`.
+- [ ] Declarations of the standard library still missing or wrong: `functools.partial`, `itertools.starmap` and `batched`, `bisect.insort`, `base64.urlsafe_b64encode`, `subprocess.Popen(...)` and `getoutput`, `threading.Lock()`, `Thread(target := ...)` and `current_thread`, the keywords of `argparse`'s `add_argument!`, `tempfile.TemporaryDirectory!` and `NamedTemporaryFile!` in `with!`, `re.sub` with a function, `Match.groups`.
+- [ ] A method called on a value of type `Obj` compiles and fails at run time: `f(o: Obj) = o.upper()` is `'Str' object has no attribute '::upper'` (the transpiler writes `upper__`). The method is found by its name among all classes and emitted under a private name. Every attribute of a Python module without declarations is an `Obj`, so `m.NAME.upper()` and `m.K(3).get()` meet this.
+- [ ] An unannotated parameter used with two different literals does not check: `f m = (m - 1) + (m - 2)` is "expected `Sub({2})`, found `Sub({1})`", also in an arm of `match` (`n -> fib(n - 1) + fib(n - 2)`). `(m: Int)` works.
+- [ ] Run-time tracebacks of compiled code say `line -1`: `co_linetable` is still written in the format of before Python 3.10 (`push_lnotab` in codegen.rs). The transpiled program has the lines.
+- [ ] `(1..10).iter().filter(i -> i > 5)` is refused: the element type of the range is taken to be its two ends. `.map` on the same iterator and `filter(f, 1..10)` work.
+- [ ] Closures without annotations kept in a list get a nonsense parameter type: `[(x -> x + i) | i <- [0, 1, 2]][0](10)` is "expected Never", `fs = [mk(1), mk(2)]; fs[0](10)` likewise.
+- [ ] In the REPL a block that ends in a definition is evaluated at once (`g a =` then `b = a + 1` is "cannot define a variable at the end of a block"), so a function of several lines cannot be entered (`check_code_completeness` in parse.rs).
+- [ ] Warnings of `erg file.er` go to stdout, coloured even when it is not a terminal and with `NO_COLOR`; `cannot read 'x.er'` and `invalid argument` go to stdout too. `erg file.er a b` is refused though `--help` says arguments are passed to the script, and with `--` the script sees `-c` as `sys.argv[0]`.
+- [ ] `{x = 1; .x = 2}` is accepted (the documentation says it is a syntax error); the transpiled program fails on the duplicate field.
+- [ ] `sum` accepts what cannot be added (`sum(["a", "b"])`) and `sorted` what cannot be ordered. Bounding them (`Num`, `Ord`) was tried and reverted: `Float` is `PartialOrd` only, and the result of `sum` lost its `Add`. `zip` takes two iterables only, since an overload makes a list literal passed to it lose its expected type.
+- [ ] An overloaded function is chosen by keyword arguments only if they follow the positional ones in the order of the parameters: `o.f(y := "a", x := 1)` finds no overload.
+- [ ] `round(1.25, 1)` is `6/5` (the literal is a `Ratio`), where Python has `1.2`.
+- [ ] The documentation (`doc/EN/syntax`) describes much that does not exist or works differently: `Float` literals written `1.0`, `for` without `!`, `...rest` patterns, constant patterns in `match`, `yield!`, the `try!:` block, set operators `or`/`and`/`not`, `x |> g |> f()`. Of 335 code blocks 87 run.

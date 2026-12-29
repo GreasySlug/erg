@@ -40,7 +40,7 @@ use crate::error::{
     FailableOption, SingleTyCheckResult, TyCheckError, TyCheckErrors, TyCheckResult,
     binop_to_dname, describe_found_type, ordinal_num, readable_name, signature, unaryop_to_dname,
 };
-use crate::varinfo::{AbsLocation, Mutability, VarInfo, VarKind};
+use crate::varinfo::{AbsLocation, Mutability, PLAIN_METHOD, VarInfo, VarKind};
 use crate::{AccessKind, unreachable_error};
 use crate::{feature_error, hir};
 use RegistrationMode::*;
@@ -1042,6 +1042,9 @@ impl Context {
                 let is_namespace = obj.ref_t().is_patch()
                     || !obj.ref_t().is_singleton_refinement_type()
                         && obj.ref_t().is_namespace_of(ident.inspect());
+                if let Err(err) = self.check_method_has_self(obj, ident, &vi) {
+                    return Triple::Err(err);
+                }
                 if let Some(self_t) = vi.t.self_t().filter(|_| !is_namespace) {
                     let list = UndoableLinkedList::new();
                     if let Err(errs) = self
@@ -1153,6 +1156,44 @@ impl Context {
             }
         }
         Triple::None
+    }
+
+    /// `f x = x` in a method block of a class is a function of the class. On an instance it
+    /// would be passed the instance as its first argument, which its type does not say.
+    fn check_method_has_self(
+        &self,
+        obj: &hir::Expr,
+        ident: &Identifier,
+        vi: &VarInfo,
+    ) -> SingleTyCheckResult<()> {
+        let is_plain = vi
+            .comptime_decos
+            .as_ref()
+            .is_some_and(|decos| decos.contains(PLAIN_METHOD));
+        let takes_no_self = match &vi.t {
+            Type::Quantified(quant) => quant.is_subr() && quant.self_t().is_none(),
+            t => t.is_subr() && t.self_t().is_none(),
+        };
+        if !is_plain || !takes_no_self || obj.ref_t().is_namespace_of(ident.inspect()) {
+            return Ok(());
+        }
+        let class = self.readable_type(obj.t()).derefine();
+        let name = ident.inspect();
+        let hint = switch_lang!(
+            "japanese" => format!("`{name}`は`self`を引数に取らないので、クラスから呼んでください: `{}.{name}`", class.local_name()),
+            "simplified_chinese" => format!("`{name}`没有`self`参数，请通过类调用: `{}.{name}`", class.local_name()),
+            "traditional_chinese" => format!("`{name}`沒有`self`參數，請透過類呼叫: `{}.{name}`", class.local_name()),
+            "english" => format!("`{name}` does not take `self`, so call it on the class: `{}.{name}`", class.local_name()),
+        );
+        Err(TyCheckError::no_attr_error(
+            self.cfg.input.clone(),
+            line!() as usize,
+            ident.loc(),
+            self.caused_by(),
+            &class,
+            name,
+            Some(hint),
+        ))
     }
 
     fn get_bound_attr_from_nominal_t(
@@ -1489,6 +1530,7 @@ impl Context {
         if let Some(attr_name) = attr_name.as_ref() {
             let mut vi =
                 self.search_method_info(obj, attr_name, pos_args, kw_args, input, namespace)?;
+            self.check_method_has_self(obj, attr_name, &vi)?;
             vi.t = self.resolve_overload(
                 obj,
                 vi.t,
@@ -1552,7 +1594,9 @@ impl Context {
             });
         }
         if let Some(attr_name) = attr_name.as_ref() {
-            self.search_method_info_without_args(obj, attr_name, input, namespace)
+            let vi = self.search_method_info_without_args(obj, attr_name, input, namespace)?;
+            self.check_method_has_self(obj, attr_name, &vi)?;
+            Ok(vi)
         } else {
             Ok(VarInfo {
                 t: obj.t(),

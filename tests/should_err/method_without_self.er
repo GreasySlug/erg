@@ -1,0 +1,16 @@
+C = Class {.v = Int}
+C.
+    f x = x
+    g self = self.v
+    h self = self.f(1) # ERR
+    @staticmethod
+    s x = x
+
+c = C.new {.v = 1}
+assert C.f(1) == 1
+assert c.g() == 1
+assert c.s(1) == 1
+print! c.f(1) # ERR
+k = c.f # ERR
+print! k
+print! c.h()

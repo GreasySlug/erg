@@ -44,7 +44,7 @@ use crate::error::{
 };
 use crate::error::{Failable, concat_result, readable_name};
 use crate::hir::Literal;
-use crate::varinfo::{AbsLocation, AliasInfo, Mutability, VarInfo, VarKind};
+use crate::varinfo::{AbsLocation, AliasInfo, Mutability, PLAIN_METHOD, VarInfo, VarKind};
 use crate::{feature_error, hir, unreachable_error};
 use Mutability::*;
 use RegistrationMode::*;
@@ -249,6 +249,26 @@ impl Context {
         }
     }
 
+    fn subr_decos(&self, sig: &ast::SubrSignature) -> Set<Str> {
+        let mut decos = set! {};
+        let mut wrapped = false;
+        for deco in sig.decorators.iter() {
+            match &deco.0 {
+                ast::Expr::Accessor(ast::Accessor::Ident(local)) if local.is_const() => {
+                    decos.insert(local.inspect().clone());
+                }
+                _ => {
+                    wrapped = true;
+                }
+            }
+        }
+        // `@staticmethod` and the like make it something else than a function of the class
+        if !wrapped && matches!(self.kind, ContextKind::MethodDefs { .. }) {
+            decos.insert(Str::ever(PLAIN_METHOD));
+        }
+        decos
+    }
+
     pub(crate) fn declare_sub(
         &mut self,
         sig: &ast::SubrSignature,
@@ -258,16 +278,7 @@ impl Context {
         let vis = self.instantiate_vis_modifier(&sig.ident.vis)?;
         let muty = Mutability::from(&name[..]);
         let kind = id.map_or(VarKind::Declared, VarKind::Defined);
-        let comptime_decos = sig
-            .decorators
-            .iter()
-            .filter_map(|deco| match &deco.0 {
-                ast::Expr::Accessor(ast::Accessor::Ident(local)) if local.is_const() => {
-                    Some(local.inspect().clone())
-                }
-                _ => None,
-            })
-            .collect::<Set<_>>();
+        let comptime_decos = self.subr_decos(sig);
         let (errs, t) = match self.instantiate_sub_sig_t(sig, PreRegister) {
             Ok(t) => (TyCheckErrors::empty(), t),
             Err((t, errs)) => (errs, t),
@@ -967,16 +978,7 @@ impl Context {
         } else {
             None
         };
-        let comptime_decos = sig
-            .decorators
-            .iter()
-            .filter_map(|deco| match &deco.0 {
-                ast::Expr::Accessor(ast::Accessor::Ident(local)) if local.is_const() => {
-                    Some(local.inspect().clone())
-                }
-                _ => None,
-            })
-            .collect();
+        let comptime_decos = self.subr_decos(sig);
         let vi = VarInfo::new(
             found_t,
             muty,

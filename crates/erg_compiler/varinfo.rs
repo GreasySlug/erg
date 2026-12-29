@@ -227,6 +227,10 @@ impl AliasInfo {
     }
 }
 
+/// In `VarInfo::comptime_decos`: a subroutine of a method block that is a plain function of
+/// the class (not a `staticmethod` or the like). No decorator can have this name.
+pub const PLAIN_METHOD: &str = "::plain_method";
+
 /// Has information about the type, variability, visibility, and where the variable was defined (or declared, generated)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VarInfo {

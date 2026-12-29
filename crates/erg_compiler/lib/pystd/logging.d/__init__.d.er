@@ -70,13 +70,13 @@
 .getLogger: (name: Str or NoneType := NoneType) -> .Logger!
 .getLoggerClass: () -> ClassType
 .getLogRecordFactory: () -> ClassType
-.debug!: (msg: Str, args := GenericTuple, kwargs := GenericDict) => NoneType
-.info!: (msg: Str, args := GenericTuple, kwargs := GenericDict) => NoneType
-.warning!: (msg: Str, args := GenericTuple, kwargs := GenericDict) => NoneType
-.error!: (msg: Str, args := GenericTuple, kwargs := GenericDict) => NoneType
-.critical!: (msg: Str, args := GenericTuple, kwargs := GenericDict) => NoneType
-.exception!: (msg: Str, args := GenericTuple, kwargs := GenericDict) => NoneType
-.log!: (level: Nat, msg: Str, args := GenericTuple, kwargs := GenericDict) => NoneType
+.debug!: (msg: Str, *args: Obj) => NoneType
+.info!: (msg: Str, *args: Obj) => NoneType
+.warning!: (msg: Str, *args: Obj) => NoneType
+.error!: (msg: Str, *args: Obj) => NoneType
+.critical!: (msg: Str, *args: Obj) => NoneType
+.exception!: (msg: Str, *args: Obj) => NoneType
+.log!: (level: Nat, msg: Str, *args: Obj) => NoneType
 .disable!: (level := Nat) => NoneType
 .addLevelName!: (level: Nat, levelName: Str) => NoneType
 .getLevelNamesMapping!: () => GenericDict

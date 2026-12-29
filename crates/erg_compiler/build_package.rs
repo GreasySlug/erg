@@ -612,7 +612,15 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
             self.shared.names.set_main(self.cfg.input.path());
         }
         let res = self.resolve(&mut ast, &cfg);
-        debug_assert!(res.is_ok(), "{:?}", res.unwrap_err());
+        // The language server keeps the graph from one check to the next. If `a` and `b`
+        // import each other and `a` was checked first, the graph says that `a` depends on
+        // `b` when `b` is checked, and `b`'s import of `a` is found to close the cycle
+        // here, at the root. `a` is taken from the cache then.
+        debug_assert!(
+            res.is_ok() || self.cfg.mode == ErgMode::LanguageServer,
+            "{:?}",
+            res.unwrap_err()
+        );
         log!(info "Dependency resolution process completed");
         log!("graph:\n{}", self.shared.graph.display());
         self.shared.errors.extend(self.parse_errors.errors.flush());

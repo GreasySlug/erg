@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::mem::{replace, take};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use erg_common::Str;
@@ -70,7 +70,6 @@ impl SeparateModules {
         if let Some(name) = self.names.get(path) {
             return name.clone();
         }
-        let canonicalize = |path: &Path| path.canonicalize().unwrap_or(path.to_path_buf());
         let full = canonicalize(path);
         let relative = [&self.root, erg_std_path(), erg_pkgs_path()]
             .into_iter()
@@ -99,6 +98,10 @@ impl SeparateModules {
     }
 }
 
+fn canonicalize(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or(path.to_path_buf())
+}
+
 /// `name` with what cannot be in the name of a Python module replaced.
 fn py_module_name(name: &str) -> String {
     let mut res = name
@@ -122,6 +125,8 @@ pub struct HIRLinker<'a> {
     current: Option<Expr>,
     /// `Some` if the modules are to be kept apart
     separate: Option<Rc<RefCell<SeparateModules>>>,
+    /// The directory of the main module, which is on `sys.path`
+    main_dir: PathBuf,
     fresh_gen: SharedFreshNameGenerator,
 }
 
@@ -133,6 +138,7 @@ impl<'a> HIRLinker<'a> {
             removed_mods: Rc::new(RefCell::new(Dic::new())),
             current: None,
             separate: None,
+            main_dir: canonicalize(&cfg.input.dir()),
             fresh_gen: SharedFreshNameGenerator::new("hir_linker"),
         }
     }
@@ -144,6 +150,7 @@ impl<'a> HIRLinker<'a> {
             removed_mods: self.removed_mods.clone(),
             current: None,
             separate: self.separate.clone(),
+            main_dir: self.main_dir.clone(),
             fresh_gen: self.fresh_gen.clone(),
         }
     }
@@ -171,7 +178,7 @@ impl<'a> HIRLinker<'a> {
         let package = Str::from(package);
         let separate = Rc::new(RefCell::new(SeparateModules {
             package: package.clone(),
-            root: self.cfg.input.dir(),
+            root: self.main_dir.clone(),
             names: Dic::new(),
             modules: vec![],
         }));
@@ -612,6 +619,47 @@ impl<'a> HIRLinker<'a> {
         Expr::Compound(compound)
     }
 
+    /// The path by which Python finds the module `name` imported by the module being
+    /// linked.
+    ///
+    /// A module that belongs to the program is named from the directory of the main module,
+    /// where Python looks first when it runs a script (`CodeObj::exec` sees to it too).
+    fn py_module_path(&self, name: &Path) -> PathBuf {
+        let target = squash(canonicalize(&self.cfg.input.dir()).join(name));
+        let is_relative = matches!(
+            name.components().next(),
+            Some(Component::CurDir | Component::ParentDir)
+        );
+        let is_local = || match self.cfg.input.resolve_decl_path(name, self.cfg) {
+            Some(decl) => Self::is_decl_of(&canonicalize(&decl), &target),
+            None => target.with_extension("py").is_file() || target.join("__init__.py").is_file(),
+        };
+        if is_relative || is_local() {
+            let cwd = std::env::current_dir().map(|dir| canonicalize(&dir));
+            for root in std::iter::once(self.main_dir.clone()).chain(cwd) {
+                match target.strip_prefix(&root) {
+                    Ok(path) if path != Path::new("") => return path.to_path_buf(),
+                    _ => {}
+                }
+            }
+        }
+        squash(name.to_path_buf())
+    }
+
+    /// Whether `decl` is where the types of the module `target` are declared:
+    /// `target.d.er`, `target/__init__.d.er`, `__pycache__/target.d.er`, ...
+    fn is_decl_of(decl: &Path, target: &Path) -> bool {
+        let Some(rest) = target.parent().and_then(|dir| decl.strip_prefix(dir).ok()) else {
+            return false;
+        };
+        let Some(first) = rest.iter().next().map(|first| first.to_string_lossy()) else {
+            return false;
+        };
+        first == "__pycache__"
+            || first.split('.').next().map(Into::into)
+                == target.file_name().map(|name| name.to_string_lossy())
+    }
+
     /// ```erg
     /// x = pyimport "x" # called from dir "a"
     /// ```
@@ -634,32 +682,9 @@ impl<'a> HIRLinker<'a> {
             log!(err "{mod_name_lit}");
             return;
         };
-        let mut dir = self.cfg.input.dir();
-        let mod_path = self
-            .cfg
-            .input
-            .resolve_decl_path(Path::new(&mod_name_str[..]), self.cfg);
-        if let Some(mod_path) = mod_path {
-            if !mod_path
-                .canonicalize()
-                .unwrap()
-                .starts_with(dir.canonicalize().unwrap())
-            {
-                dir = PathBuf::new();
-            }
-        } else {
-            // Untyped pyimport: no .d.er file, module is external/stdlib
-            dir = PathBuf::new();
-        }
-        let mod_name_str = if let Some(stripped) = mod_name_str.strip_prefix("./") {
-            stripped
-        } else {
-            &mod_name_str
-        };
-        dir.push(mod_name_str);
-        let dir = squash(dir);
+        let dir = self.py_module_path(Path::new(&mod_name_str[..]));
         let mut comps = dir.components();
-        let _first = comps.next().unwrap();
+        let _first = comps.next();
         let path = dir.to_string_lossy().replace(['/', '\\'], ".");
         let token = Token::new_fake(
             TokenKind::StrLit,

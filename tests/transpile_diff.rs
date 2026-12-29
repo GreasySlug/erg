@@ -1514,3 +1514,67 @@ fn module_in_a_cycle() {
     assert_eq!(bytecode.as_deref(), Ok("6 6\n"));
     assert_eq!(transpiled, bytecode);
 }
+
+/// Python modules of the program are found from wherever it is run, by an imported
+/// module as well as by the main one.
+#[test]
+fn local_python_modules() {
+    let decl = ".name: () -> Str\n";
+    let files = [
+        (
+            "my app/main.er",
+            "\
+a = import \"sub/a\"
+root = pyimport \"./root\"
+deep = pyimport \"sub/deep/er\"
+print! root.name(), deep.name(), a.names
+",
+        ),
+        ("my app/root.py", "def name(): return 'root'\n"),
+        ("my app/root.d.er", decl),
+        (
+            "my app/sub/a.er",
+            "\
+b = import \"./deep/b\"
+here = pyimport \"./here\"
+plain = pyimport \"here\"
+up = pyimport \"../root\"
+json = pyimport \"json\"
+.names = [here.name(), plain.name(), up.name(), b.name, json.dumps(1)]
+",
+        ),
+        ("my app/sub/here.py", "def name(): return 'here'\n"),
+        ("my app/sub/here.d.er", decl),
+        (
+            "my app/sub/deep/b.er",
+            "er = pyimport \"./er\"\n.name = er.name()\n",
+        ),
+        ("my app/sub/deep/er.py", "def name(): return 'er'\n"),
+        ("my app/sub/deep/er.d.er", decl),
+    ];
+    let expected = "root er ['here', 'here', 'root', 'er', '1']\n";
+    // by its absolute path, from elsewhere
+    let (bytecode, transpiled) = package_outputs("pyimport", &files);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+    // by a relative path
+    let dir = tmp_path("pyimport_relative").with_extension("");
+    for (file, source) in files {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    for (cwd, main) in [
+        (dir.join("my app"), "main.er"),
+        (dir.clone(), "my app/main.er"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+            .arg(main)
+            .current_dir(&cwd)
+            .output()
+            .expect("failed to run the compiler");
+        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, expected, "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

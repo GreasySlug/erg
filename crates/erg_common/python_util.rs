@@ -559,6 +559,20 @@ pub const EXT_COMMON_ALIAS: [&str; 7] = [
     "urllib3",
 ];
 
+/// `s` as the contents of a Python string literal, with nothing left in it that a shell
+/// could take for its own.
+fn escape_py_str(s: &str) -> String {
+    let mut escaped = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_') {
+            escaped.push(c);
+        } else {
+            escaped += &format!("\\U{:08x}", c as u32);
+        }
+    }
+    escaped
+}
+
 fn escape_py_code(code: &str) -> String {
     code.replace('"', "\\\"").replace('`', "\\`")
 }
@@ -827,13 +841,21 @@ fn exec_pyc_in(
     file: impl AsRef<Path>,
     py_command: Option<&str>,
     working_dir: impl AsRef<Path>,
+    script_dir: Option<&Path>,
     args: &[&str],
     stdout: impl Into<Stdio>,
 ) -> std::io::Result<ExitStatus> {
     let current_dir = current_dir()?;
     set_current_dir(working_dir.as_ref())?;
+    let set_path = script_dir.map_or("".to_string(), |dir| {
+        format!(
+            "import sys; sys.path.insert(0, '{}'); ",
+            // `canonicalize` answers with a verbatim path on Windows
+            escape_py_str(dir.to_string_lossy().trim_start_matches("\\\\?\\"))
+        )
+    });
     let code = format!(
-        "import marshal; exec(marshal.loads(open(r\"{}\", \"rb\").read()[16:]))",
+        "{set_path}import marshal; exec(marshal.loads(open(r\"{}\", \"rb\").read()[16:]))",
         file.as_ref().display()
     );
     let command = py_command.map_or_else(|| which_python().to_string(), ToString::to_string);
@@ -874,7 +896,7 @@ pub fn exec_pyc(
     stdout: impl Into<Stdio>,
 ) -> std::io::Result<ExitStatus> {
     if let Some(working_dir) = working_dir {
-        return exec_pyc_in(file, py_command, working_dir, args, stdout);
+        return exec_pyc_in(file, py_command, working_dir, None, args, stdout);
     }
     let command = py_command.map_or_else(|| which_python().to_string(), ToString::to_string);
     let mut out = if cfg!(windows) {
@@ -981,16 +1003,26 @@ pub fn spawn_py(py_command: Option<&str>, code: &str) -> Child {
     }
 }
 
+/// `script_dir` is where the source is. It is put on `sys.path`, as Python does with the
+/// directory of a script it runs.
 pub fn exec_pyc_code(
     code: &[u8],
     py_command: Option<&str>,
+    script_dir: Option<&Path>,
     args: &[&str],
     output: Output,
 ) -> std::io::Result<ExitStatus> {
     let tmp_dir = temp_dir();
     let tmp_file = tmp_dir.join(format!("{}.pyc", random()));
     File::create(&tmp_file).unwrap().write_all(code).unwrap();
-    let res = exec_pyc(&tmp_file, py_command, current_dir().ok(), args, output);
+    let res = exec_pyc_in(
+        &tmp_file,
+        py_command,
+        current_dir()?,
+        script_dir,
+        args,
+        output,
+    );
     remove_file(tmp_file)?;
     res
 }

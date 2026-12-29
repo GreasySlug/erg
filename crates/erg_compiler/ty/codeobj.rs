@@ -451,9 +451,11 @@ impl CodeObj {
     }
 
     pub fn exec(self, cfg: &ErgConfig) -> std::io::Result<ExitStatus> {
+        let script_dir = cfg.input.dir().canonicalize().ok();
         exec_pyc_code(
             &self.into_bytecode(cfg.py_magic_num),
             cfg.py_command,
+            script_dir.as_deref(),
             &cfg.runtime_args,
             cfg.output.clone(),
         )

@@ -295,6 +295,11 @@ The bytecode backend links every imported Erg module into the one `.pyc`
   runs `foo` first. `SeparateModules::name` keeps the names apart.
 - `PyScript::modules` hands the files to an embedder; only `exec` writes them.
 
+A Python module that belongs to the program (`pyimport "./foo"`) is named from the
+directory of the main module, whichever module imports it (`HIRLinker::py_module_path`).
+Python has that directory on `sys.path` when it runs a script; `CodeObj::exec` puts it
+there for `erg main.er`. Never name one by the path it was opened with.
+
 ### Bytecode Test Suites
 
 ```bash

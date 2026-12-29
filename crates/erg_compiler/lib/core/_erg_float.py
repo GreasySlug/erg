@@ -170,6 +170,12 @@ class FloatMut(MutType):  # inherits Float
     def __neg__(self):
         return FloatMut(-self.value)
 
+    def __abs__(self):
+        return FloatMut(abs(self.value))
+
+    def __int__(self):
+        return self.value.__int__()
+
     def update(self, f):
         self.value = Float(f(self.value))
 

@@ -7,6 +7,10 @@ from _erg_result import Error
 from _erg_type import MutType, _unwrap_mut
 
 
+def _nat_or_int(value):
+    return Nat(value) if value >= 0 else value
+
+
 class Nat(Int):
     def __init__(self, i):
         if int(i) < 0:
@@ -34,11 +38,12 @@ class Nat(Int):
     def mutate(self):
         return NatMut(self)
 
+    # `Nat + Int` is an `Int`: `1 + (-4)` used to raise, as a `Nat` was made of it
     def __add__(self, other):
-        return then__(super().__add__(other), Nat)
+        return then__(super().__add__(other), _nat_or_int)
 
     def __mul__(self, other):
-        return then__(super().__mul__(other), Nat)
+        return then__(super().__mul__(other), _nat_or_int)
 
     def __pos__(self):
         return self
@@ -53,94 +58,22 @@ class NatMut(IntMut):  # and Nat
             n = Nat(_unwrap_mut(n))
         if int(n) < 0:
             raise ValueError(f"Nat can't be negative: {n}")
-        self.value = n
+        # `n` may be an `int` (`NatMut(3)` in Python), which has no `succ` or `times`
+        self.value = n if isinstance(n, Nat) else Nat(n)
 
-    def __int__(self):
-        return self.value.__int__()
-
-    def __float__(self):
-        return self.value.__float__()
+    # The operators are those of `IntMut`. What they give is a `Nat!` where it can
+    # be one (`2 + n`, `n * n`), and an `Int!` where it is negative (`2 - n`).
+    @staticmethod
+    def _cell(value):
+        if isinstance(value, int) and value >= 0:
+            return NatMut(Nat(value))
+        return IntMut._cell(value)
 
     def __repr__(self):
         return self.value.__repr__()
 
     def __hash__(self):
         return self.value.__hash__()
-
-    def __eq__(self, other):
-        if isinstance(other, MutType):
-            return self.value == other.value
-        else:
-            return self.value == other
-
-    def __ne__(self, other):
-        if isinstance(other, MutType):
-            return self.value != other.value
-        else:
-            return self.value != other
-
-    def __le__(self, other):
-        if isinstance(other, MutType):
-            return self.value <= other.value
-        else:
-            return self.value <= other
-
-    def __ge__(self, other):
-        if isinstance(other, MutType):
-            return self.value >= other.value
-        else:
-            return self.value >= other
-
-    def __lt__(self, other):
-        if isinstance(other, MutType):
-            return self.value < other.value
-        else:
-            return self.value < other
-
-    def __gt__(self, other):
-        if isinstance(other, MutType):
-            return self.value > other.value
-        else:
-            return self.value > other
-
-    def __add__(self, other):
-        if isinstance(other, MutType):
-            return NatMut(self.value + other.value)
-        else:
-            return NatMut(self.value + other)
-
-    def __radd__(self, other):
-        if isinstance(other, MutType):
-            return Nat(other.value + self.value)
-        else:
-            return Nat(other + self.value)
-
-    def __mul__(self, other):
-        if isinstance(other, MutType):
-            return NatMut(self.value * other.value)
-        else:
-            return NatMut(self.value * other)
-
-    def __rmul__(self, other):
-        if isinstance(other, MutType):
-            return Nat(other.value * self.value)
-        else:
-            return Nat(other * self.value)
-
-    def __truediv__(self, other):
-        if isinstance(other, MutType):
-            return NatMut(self.value / other.value)
-        else:
-            return NatMut(self.value / other)
-
-    def __pow__(self, other):
-        if isinstance(other, MutType):
-            return NatMut(self.value**other.value)
-        else:
-            return NatMut(self.value**other)
-
-    def __pos__(self):
-        return self
 
     def update(self, f):
         self.value = Nat(f(self.value))

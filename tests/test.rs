@@ -1772,3 +1772,8 @@ fn exec_err_loc() -> Result<(), ()> {
 fn test_semver() -> Result<(), ()> {
     expect_success("crates/erg_compiler/lib/std/semver.er", 0)
 }
+
+#[test]
+fn exec_mut_reflected_ops() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_reflected_ops.er", 0)
+}

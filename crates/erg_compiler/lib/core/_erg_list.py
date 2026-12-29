@@ -105,7 +105,7 @@ class List(list):
         elif isinstance(t, UnionType):
             return any(self.type_check(_t) for _t in t.__args__)
         elif not hasattr(t, "__args__"):
-            return isinstance(self, t)
+            return isinstance(t, type) and isinstance(self, t)
         elem_t = t.__args__[0]
         l = None if len(t.__args__) != 2 else t.__args__[1]
         if l is not None and l != len(self):

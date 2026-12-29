@@ -48,6 +48,13 @@
 .__truediv__: |T, D <: Div(T)|(D, T) -> D.Output
 .xor: |T <: Int|(T, T) -> T
 .__xor__: |T <: Int|(T, T) -> T
+.floordiv: |T, D <: FloorDiv(T)|(D, T) -> D.Output
+.__floordiv__: |T, D <: FloorDiv(T)|(D, T) -> D.Output
+.concat: |T: Type|(a: Sequence(T), b: Sequence(T)) -> Sequence(T)
+.countOf: (a: Iterable(Obj), b: Obj) -> Nat
+.indexOf: (a: Iterable(Obj), b: Obj) -> Nat
+.length_hint: (obj: Obj, default := Nat) -> Nat
+.methodcaller: (name: Str, *args: Obj, **kwargs: Obj) -> (Obj -> Obj)
 
 .call: (obj: Obj, *args: Obj, **kwargs: Obj) -> Obj
 .__call__: (obj: Obj, *args: Obj, **kwargs: Obj) -> Obj

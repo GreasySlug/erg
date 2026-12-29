@@ -1,6 +1,18 @@
 .IGlob = '_iglob': ClassType
 .IGlob <: Iterable(Str)
 
-.glob!: (pathname: Str, recursive := Bool) => [Str; _]
-.iglob!: (pathname: Str, recursive := Bool) => .IGlob
+.glob!: (
+    pathname: Str,
+    root_dir := PathLike or NoneType,
+    recursive := Bool,
+    include_hidden := Bool,
+) => [Str; _]
+.iglob!: (
+    pathname: Str,
+    root_dir := PathLike or NoneType,
+    recursive := Bool,
+    include_hidden := Bool,
+) => .IGlob
 .escape: (pathname: Str) -> Str
+@since("3.13")
+.translate: (pathname: Str, recursive := Bool, include_hidden := Bool) -> Str

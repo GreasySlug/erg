@@ -24,3 +24,6 @@
 .TracebackType: ClassType
 .FrameType: ClassType
 .MappingProxyType: ClassType
+.SimpleNamespace: ClassType
+.SimpleNamespace.
+    __call__: (**kwargs: Obj) -> .SimpleNamespace

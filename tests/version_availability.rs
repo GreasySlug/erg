@@ -51,10 +51,22 @@ struct Checked {
 }
 
 fn check(name: &'static str, decls: &'static str, code: &'static str, minor: u8) -> Checked {
+    check_files(name, &[("decls.d.er", decls)], code, minor)
+}
+
+fn check_files(
+    name: &'static str,
+    files: &[(&'static str, &'static str)],
+    code: &'static str,
+    minor: u8,
+) -> Checked {
+    let files = files.to_vec();
     let run = move || {
         let dir: PathBuf = temp_dir().join(format!("erg_avail_{}_{name}_{minor}", process::id()));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("decls.d.er"), decls).unwrap();
+        for (file, content) in files {
+            fs::write(dir.join(file), content).unwrap();
+        }
         fs::write(dir.join("decls.py"), "").unwrap();
         let main = dir.join("main.er");
         fs::write(&main, code).unwrap();
@@ -215,4 +227,69 @@ fn not_in_er_files() {
     let code = "@since(\"3.13\")\nx: Int\nx = 1\nprint! x\n";
     let checked = check("not_in_er", DECLS, code, 13);
     assert_eq!(checked.errs.len(), 1, "{:?}", checked.errs);
+}
+
+/// The conditions on `sys.version_info` in a stub end up as the same warnings.
+#[cfg(feature = "pydecl")]
+#[test]
+fn stub_with_version_guards() {
+    const STUB: &str = "\
+import sys
+class C:
+    def plain(self) -> int: ...
+    if sys.version_info >= (3, 13):
+        def added(self) -> int: ...
+if sys.version_info >= (3, 13):
+    def new(x: int) -> int: ...
+    def changed(x: int) -> int: ...
+    class D:
+        def f(self) -> int: ...
+else:
+    def changed(x: str) -> str: ...
+    class D:
+        def f(self) -> str: ...
+";
+    let check = |code, minor| check_files("stub", &[("decls.pyi", STUB)], code, minor);
+    for (code, num_warns) in [
+        ("d = pyimport \"./decls\"\nprint! d.new(1)\n", 1),
+        ("d = pyimport \"./decls\"\nprint! d.C().added()\n", 1),
+        ("d = pyimport \"./decls\"\nprint! d.C().plain()\n", 0),
+        ("d = pyimport \"./decls\"\nprint! d.D()\n", 0),
+    ] {
+        let (old, new) = (check(code, 12), check(code, 13));
+        assert!(
+            old.errs.is_empty() && new.errs.is_empty(),
+            "{code}: {:?}",
+            old.errs
+        );
+        assert_eq!(old.warns.len(), num_warns, "{code}: {:?}", old.warns);
+        assert!(new.warns.is_empty(), "{code}: {:?}", new.warns);
+    }
+    // the types are those of the target
+    for (code, minor) in [
+        (
+            "d = pyimport \"./decls\"\ni: Int = d.changed(1)\nprint! i\n",
+            13,
+        ),
+        (
+            "d = pyimport \"./decls\"\ns: Str = d.changed(\"a\")\nprint! s\n",
+            12,
+        ),
+        (
+            "d = pyimport \"./decls\"\ni: Int = d.D().f()\nprint! i\n",
+            13,
+        ),
+        (
+            "d = pyimport \"./decls\"\ns: Str = d.D().f()\nprint! s\n",
+            12,
+        ),
+    ] {
+        let ok = check(code, minor);
+        assert!(
+            ok.errs.is_empty() && ok.warns.is_empty(),
+            "{code}: {:?}",
+            ok.errs
+        );
+        assert!(!check(code, 25 - minor).errs.is_empty(), "{code}");
+    }
 }

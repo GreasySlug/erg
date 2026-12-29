@@ -3317,14 +3317,23 @@ impl Parser {
     fn try_reduce_unary(&mut self) -> ParseResult<UnaryOp> {
         trace!(self);
         let op = self.lpop();
-        let expr = self.try_reduce_expr(ExprCtx::EXPR).map_err(|_| {
-            self.hint(switch_lang!(
-                "japanese" => "予期: 式",
-                "simplified_chinese" => "期待：表达式",
-                "traditional_chinese" => "期待：表達式",
-                "english" => "expect: expression",
-            ))
-        })?;
+        // `-a + b` is `(-a) + b`: the operand of a sign ends where an operator that binds
+        // less than it begins (`-a ** b` is `-(a ** b)`, as the table of precedences says).
+        // It used to be all that follows, so `-a + b` was `-(a + b)` and `-a == -1` a number.
+        let min_prec = match op.kind {
+            PrePlus | PreMinus | PreBitNot => op.kind.precedence().unwrap_or(0),
+            _ => 0,
+        };
+        let expr = self
+            .try_reduce_expr_prec(min_prec, ExprCtx::EXPR)
+            .map_err(|_| {
+                self.hint(switch_lang!(
+                    "japanese" => "予期: 式",
+                    "simplified_chinese" => "期待：表达式",
+                    "traditional_chinese" => "期待：表達式",
+                    "english" => "expect: expression",
+                ))
+            })?;
         Ok(UnaryOp::new(op, expr))
     }
 

@@ -1,0 +1,17 @@
+# a sign binds tighter than the binary operators, `**` excepted
+a = 1
+b = 2
+assert -a + b == 1
+assert -a * b == -2
+assert -a - b == -3
+assert -a < b
+assert -a == -1
+assert -a ** 2 == -1
+assert 3 + -a == 2
+assert 3 - -a == 4
+assert -a.abs() == -1
+assert -[1, 2][0] == -1
+assert ~a + 1 == -1
+f x = -x + 1
+assert f(2) == -1
+assert -f(2) + 1 == 2

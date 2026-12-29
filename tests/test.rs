@@ -513,6 +513,11 @@ fn exec_negative_index_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_unary_precedence() -> Result<(), ()> {
+    expect_success("tests/should_ok/unary_precedence.er", 0)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

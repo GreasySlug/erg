@@ -10,3 +10,11 @@ for! ["a", "bb"], s =>
     if! s != "a", do!:
         acc.push! len(s.upper())
 assert acc == [20, 30, 22, 33, 2]
+
+# the other branch, and `!=`
+for! 0..3, i =>
+    if! i > 1:
+        do!: print! i * 10
+        do!: print! i + 1
+for! [1, 2], j =>
+    if! j != 1, do!: print! j - 1

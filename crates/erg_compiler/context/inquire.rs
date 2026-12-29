@@ -4419,7 +4419,10 @@ impl Context {
             }
             // `{I: ?T and Nat | I >= 2}` is what `i` is below `if! i > 1` in a loop, where
             // the type of `i` is yet to be determined. There is no type of that name
-            Type::Refinement(refine) if refine.t.is_intersection_type() => {
+            // and `{I: ?T | I != 1}` below `if! i != 1`, or in the other branch
+            Type::Refinement(refine)
+                if refine.t.is_intersection_type() || refine.t.is_unbound_var() =>
+            {
                 self.get_nominal_super_type_ctxs(&refine.t)
             }
             Type::Or(tys) => {

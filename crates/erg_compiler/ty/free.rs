@@ -1,4 +1,4 @@
-use std::cell::{BorrowError, BorrowMutError, Ref, RefMut};
+use std::cell::{BorrowError, BorrowMutError, Ref, RefCell, RefMut};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::mem;
@@ -854,6 +854,32 @@ impl<T: Send + Clone> Free<T> {
 
     pub fn update_init(&mut self) {
         self.0.update_init();
+    }
+
+    /// Let the other threads see this (generalized) variable as this thread does, together
+    /// with the variables in its constraint: the `R` of `O <: Add(R)`.
+    pub(crate) fn publish(&mut self) {
+        thread_local! {
+            /// The variables whose constraints are being visited: they can be recursive
+            static VISITING: RefCell<Vec<usize>> = const { RefCell::new(vec![]) };
+        }
+        let mut kind = self.clone_inner();
+        if let FreeKind::Unbound { id, constraint, .. }
+        | FreeKind::NamedUnbound { id, constraint, .. } = &mut kind
+            && !VISITING.with_borrow(|ids| ids.contains(id))
+        {
+            VISITING.with_borrow_mut(|ids| ids.push(*id));
+            match constraint {
+                Constraint::Sandwiched { sub, sup } => {
+                    sub.dereference();
+                    sup.dereference();
+                }
+                Constraint::TypeOf(t) => t.dereference(),
+                Constraint::Uninited => {}
+            }
+            VISITING.with_borrow_mut(|ids| ids.pop());
+        }
+        *self = Self::new(kind);
     }
 }
 

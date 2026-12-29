@@ -1603,6 +1603,7 @@ impl Context {
             if let Ok(t) = derferencer.deref_tyvar(mem::take(&mut vi.t)) {
                 vi.t = t;
             }
+            vi.t.dereference();
         }
         for (name, vi) in params.iter_mut() {
             let qnames = set! {};
@@ -1617,6 +1618,31 @@ impl Context {
         self.locals = locals;
         self.params = params;
         self.methods_list = methods_list;
+        self.publish_member_types();
+    }
+
+    /// What this thread has found out about a type variable (that it is generalized, what it
+    /// is linked to) is not seen by the others, and the module that imports this one is
+    /// checked by another thread. The types of the attributes and methods of the classes
+    /// and the patches are therefore fixed here, as those of the variables are above.
+    fn publish_member_types(&mut self) {
+        let types = self
+            .mono_types
+            .values_mut()
+            .chain(self.poly_types.values_mut());
+        for ctx in types.map(|t| &mut t.ctx).chain(self.patches.values_mut()) {
+            ctx.publish_attr_types();
+        }
+    }
+
+    fn publish_attr_types(&mut self) {
+        for vi in self.locals.values_mut().chain(self.decls.values_mut()) {
+            vi.t.dereference();
+        }
+        for methods in self.methods_list.iter_mut() {
+            methods.publish_attr_types();
+        }
+        self.publish_member_types();
     }
 
     fn resolve_params_t(&self, params: &mut hir::Params, qnames: &Set<Str>) -> TyCheckResult<()> {

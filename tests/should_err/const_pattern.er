@@ -1,0 +1,19 @@
+N = 3
+f(x: Int) =
+    match x: # ERR: only 3 is covered
+        N -> "three"
+
+C = Class {.x = Int}
+C.
+    Lim = 3
+    is_lim self =
+        match self.x:
+            Lim -> True # ERR: it has no name here
+            _ -> False
+
+# The value at run time is the one of a variable `X`
+F(X: Int): Int =
+    match X - 1:
+        X -> 1
+        _ -> 2
+Y: {2} = F 3 # ERR

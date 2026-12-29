@@ -2534,7 +2534,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
 
     pub(crate) fn lower_call(
         &mut self,
-        call: ast::Call,
+        mut call: ast::Call,
         expect: Option<&Type>,
     ) -> Failable<hir::Call> {
         log!(info "entered {}({}{}(...))", fn_name!(), call.obj, fmt_option!(call.attr_name));
@@ -2545,6 +2545,24 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             false
         };
         let mut errs = LowerErrors::empty();
+        if call.is_match() {
+            for arm in call.args.pos_args_mut() {
+                let ast::Expr::Lambda(arm) = &mut arm.expr else {
+                    continue;
+                };
+                let ctx = &self.module.context;
+                if let Err(name) = ctx.resolve_constant_pattern(arm) {
+                    errs.push(LowerError::no_var_error(
+                        self.cfg.input.clone(),
+                        line!() as usize,
+                        name.loc(),
+                        ctx.caused_by(),
+                        name.inspect(),
+                        None,
+                    ));
+                }
+            }
+        }
         let guard = self.get_call_guard_type(&call);
         // `def f(x): ...` is read as a call of `def`. The hint on `def` says what to write
         // instead; that `f` and `x` are not defined either would only bury it.

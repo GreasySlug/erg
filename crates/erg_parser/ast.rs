@@ -486,6 +486,10 @@ impl Args {
         self.pos_args.extend(iter);
     }
 
+    pub fn pos_args_mut(&mut self) -> &mut [PosArg] {
+        &mut self.pos_args
+    }
+
     pub fn pos_args(&self) -> &[PosArg] {
         &self.pos_args[..]
     }

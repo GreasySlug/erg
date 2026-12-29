@@ -1,0 +1,77 @@
+# The name of a constant as a pattern stands for its value
+N = 3
+.Public = 4
+Name = "a"
+Pi = 3.14
+C = Class()
+
+number(x: Int) =
+    match x:
+        0 -> "zero"
+        N -> "three"
+        Public -> "four"
+        _ -> "other"
+assert number(0) == "zero"
+assert number(3) == "three"
+assert number(4) == "four"
+assert number(5) == "other"
+
+mixed(x: Obj) =
+    match x:
+        Name -> "name"
+        Pi -> "pi"
+        C -> "class"
+        _ -> "other"
+assert mixed("a") == "name"
+assert mixed("b") == "other"
+assert mixed(3.14) == "pi"
+assert mixed(1.0) == "other"
+assert mixed(C) == "class"
+assert mixed(C.new()) == "other"
+
+# the clauses of a function
+clause N = "three"
+clause(_: Int) = "other"
+assert clause(3) == "three"
+assert clause(5) == "other"
+
+# a local constant, also from an inner function
+outer(y: Int) =
+    M = 7
+    inner(x: Int) =
+        match x:
+            M -> M + 1
+            _ -> 0
+    inner y
+assert outer(7) == 8
+assert outer(1) == 0
+
+# Used in a type only, and nowhere else: it is not unused
+Only = 2.5
+by_type(x: Ratio) =
+    match x:
+        (_: {Only}) -> 1
+        _ -> 2
+assert by_type(2.5) == 1
+assert by_type(1.0) == 2
+
+# at compile time
+One = 1
+F(X: Int): Int =
+    match X:
+        One -> 10
+        _ -> 20
+F1: {10} = F 1
+F2: {20} = F 2
+assert F1 == 10 and F2 == 20
+
+# a name that is no constant is a variable
+rest(x: Int) =
+    match x:
+        0 -> 0
+        Rest -> Rest + 1
+assert rest(4) == 5
+
+match! 5:
+    N => assert False
+    _ => assert True

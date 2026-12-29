@@ -29,6 +29,24 @@ const MARKER: &str = "<<<erg_transpile_diff>>>";
 
 /// Programs whose two backends must print the same thing.
 const CASES: &[(&str, &str)] = &[
+    // `case N:` of Python would bind `N`
+    (
+        "const_pattern",
+        "\
+N = 3
+.M = 4
+f(x: Int) = match x:
+    N -> \"n\"
+    M -> \"m\"
+    _ -> \"other\"
+print! f(3), f(4), f(5)
+S = \"a\"
+g(x: Str) = match x:
+    (_: {S}) -> 1
+    _ -> 2
+print! g(\"a\"), g(\"b\")
+",
+    ),
     (
         "tuple_ord",
         "\

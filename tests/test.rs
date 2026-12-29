@@ -2004,6 +2004,16 @@ fn exec_pystd_classes_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_const_pattern() -> Result<(), ()> {
+    expect_success("tests/should_ok/const_pattern.er", 0)
+}
+
+#[test]
+fn exec_const_pattern_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/const_pattern.er", 4, 4)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

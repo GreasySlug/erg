@@ -6,6 +6,7 @@ use OpKind::*;
 use erg_common::consts::DEBUG_MODE;
 use erg_common::dict::Dict;
 use erg_common::error::{ErrorKind, Location};
+use erg_common::fresh::FRESH_GEN;
 #[allow(unused)]
 use erg_common::log;
 use erg_common::macros::RecursionCounter;
@@ -20,8 +21,9 @@ use erg_parser::ast::Dict as AstDict;
 use erg_parser::ast::Set as AstSet;
 use erg_parser::ast::*;
 use erg_parser::desugar::Desugarer;
-use erg_parser::token::{Token, TokenKind};
+use erg_parser::token::{COLON, DOT, Token, TokenKind};
 
+use crate::compile::AccessKind;
 use crate::module::ConstCallKey;
 use crate::ty::constructors::{
     bounded, callable, dict_t, func, guard, interval, list_t, mono, mono_q, named_free_var, poly,
@@ -2279,6 +2281,76 @@ impl Context {
     /// conditions the pattern was desugared into -- the same expressions
     /// codegen emits. The last arm is taken without testing, because at run
     /// time an unmatched `match` falls into it too.
+    /// The name of a constant as the pattern of a `match` arm stands for its value:
+    ///
+    /// ```erg
+    /// match x:
+    ///     N -> ...
+    /// ```
+    /// ↓
+    /// ```erg
+    /// match x:
+    ///     (%p: {N}) -> ... # if %p == N
+    /// ```
+    ///
+    /// Only here, and not in `Desugarer`, is it known which names are constants: a name in
+    /// capitals that is not defined is a variable of the arm (the `X` of `F X = ...`, which is
+    /// an arm if `F` has several clauses).
+    ///
+    /// The name is the one that the expression `N` refers to, or else the `.N` of the module,
+    /// which cannot be written in a pattern. An `Err` is a constant that is there, but not by that name.
+    pub(crate) fn resolve_constant_pattern(&self, arm: &mut Lambda) -> Result<(), VarName> {
+        let [param] = &mut arm.sig.params.non_defaults[..] else {
+            return Ok(());
+        };
+        let ParamPattern::VarName(name) = &param.pat else {
+            return Ok(());
+        };
+        if param.t_spec.is_some() || !name.is_const() {
+            return Ok(());
+        }
+        let constant = [
+            Identifier::private_from_varname(name.clone()),
+            Identifier::public_from_token(DOT, name.token().clone()),
+        ]
+        .into_iter()
+        .find_map(|ident| {
+            let vi = self.rec_get_var_info(&ident, AccessKind::Name, &self.cfg.input, self);
+            // the constant of a class has no name in its methods (`.N` is none, either)
+            vi.ok()
+                .filter(|vi| ident.vis.is_private() || vi.is_toplevel())
+                .map(|vi| (ident, vi))
+        });
+        if constant.as_ref().is_some_and(|(_, vi)| vi.is_parameter())
+            || self.rec_get_const_obj(name.inspect()).is_none()
+        {
+            return Ok(());
+        }
+        let Some((constant, _)) = constant else {
+            return Err(name.clone());
+        };
+        let loc = name.loc();
+        let token = |kind, cont: Str| Token::new_with_loc(kind, cont, loc);
+        let value = VarName::new(token(TokenKind::Symbol, FRESH_GEN.fresh_param_name()));
+        let guard = Expr::from(Identifier::private_from_varname(value.clone())).bin_op(
+            token(TokenKind::DblEq, Str::ever("==")),
+            Expr::from(constant.clone()),
+        );
+        let t_spec = TypeSpec::Enum(ConstArgs::single(ConstExpr::Accessor(
+            ConstAccessor::Local(constant.clone()),
+        )));
+        let t_spec_as_expr = Expr::from(NormalSet::new(
+            token(TokenKind::LBrace, Str::ever("{")),
+            token(TokenKind::RBrace, Str::ever("}")),
+            Args::single(PosArg::new(Expr::from(constant))),
+        ));
+        param.pat = ParamPattern::VarName(value);
+        param.t_spec = Some(TypeSpecWithOp::new(COLON, t_spec, t_spec_as_expr));
+        let guard = GuardClause::Condition(guard.into());
+        arm.sig.params.extend_guards(vec![guard]);
+        Ok(())
+    }
+
     fn eval_const_match(&self, call: &Call) -> Failable<ValueObj> {
         let unfoldable = || {
             (
@@ -2302,10 +2374,19 @@ impl Context {
             return Err(unfoldable());
         }
         let mut pos_args = call.args.pos_args.iter();
-        let obj = self.eval_const_expr(&pos_args.next().ok_or_else(unfoldable)?.expr)?;
+        let subject = &pos_args.next().ok_or_else(unfoldable)?.expr;
+        let obj = self.eval_const_expr(subject)?;
         let arms = pos_args
             .map(|arg| match &arg.expr {
-                Expr::Lambda(lambda) => Some(lambda),
+                Expr::Lambda(lambda) => {
+                    let mut lambda = lambda.clone();
+                    match self.resolve_constant_pattern(&mut lambda) {
+                        Ok(()) => Some(lambda),
+                        // `F X = match X: X -> ...`: the parameter is the value itself.
+                        // Any other parameter or local constant is not told apart here.
+                        Err(name) => (subject.get_name() == Some(name.inspect())).then_some(lambda),
+                    }
+                }
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()

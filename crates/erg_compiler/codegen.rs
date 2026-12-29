@@ -1783,6 +1783,10 @@ impl PyCodeGenerator {
             self.load_abc();
             self.abc_loaded = true;
         }
+        // `It(Int)` as a value, see `emit_class_def`
+        if def.sig.ident().ref_t().is_poly_meta_type() {
+            self.load_generic_alias();
+        }
         self.emit_push_null();
         self.write_opcode(LOAD_BUILD_CLASS);
         self.write_arg(0);
@@ -1852,6 +1856,9 @@ impl PyCodeGenerator {
         self.emit_store_instr(Identifier::static_public("__module__"), Name);
         self.emit_load_const(name);
         self.emit_store_instr(Identifier::static_public("__qualname__"), Name);
+        if sig.ident().ref_t().is_poly_meta_type() {
+            self.emit_class_getitem();
+        }
         for def in req {
             self.emit_empty_func(
                 def.sig.into_ident(),
@@ -2013,10 +2020,10 @@ impl PyCodeGenerator {
             GenTypeObj::Class(_) => 0,
             GenTypeObj::Subclass(typ) => {
                 let require_or_sup = require_or_sup.unwrap();
-                let typ = if require_or_sup.is_acc() {
-                    require_or_sup
-                } else {
-                    Expr::try_from_type(typ.sup.typ().derefine()).unwrap_or(require_or_sup)
+                let sup_t = typ.sup.typ();
+                let typ = match require_or_sup.clone().into_class_acc(sup_t) {
+                    Some(class) => class,
+                    None => Expr::try_from_type(sup_t.derefine()).unwrap_or(require_or_sup),
                 };
                 self.emit_expr(typ);
                 1 // TODO: not always 1
@@ -4028,14 +4035,7 @@ impl PyCodeGenerator {
         self.emit_load_const(name);
         self.emit_store_instr(Identifier::static_public("__qualname__"), Name);
         if !class.obj.typ().is_monomorphic() {
-            // __class_getitem__ = classmethod(#GenericAlias)
-            // (supports runtime type application: `Box[Int].new(...)` forwards to `Box.new(...)`)
-            let classmethod = Identifier::static_public("classmethod");
-            let generic_alias =
-                Expr::Accessor(Accessor::Ident(Identifier::private("#GenericAlias")));
-            let call = classmethod.call(Args::single(PosArg::new(generic_alias)));
-            self.emit_call(call);
-            self.emit_store_instr(Identifier::static_public("__class_getitem__"), Name);
+            self.emit_class_getitem();
         }
         let mut methods = ClassDef::take_all_methods(class.methods_list);
         let __init__ = methods.user_init_to_inline();
@@ -4498,14 +4498,13 @@ impl PyCodeGenerator {
     }
 
     /// The expression the superclass of a `Subclass` is referred to by: the `Super`
-    /// argument of `Inherit` when it is a name, else the class's own name.
+    /// argument of `Inherit` when it is a name (or `B(Int)`), else the class's own name.
     fn sup_class_expr(obj: &GenTypeObj, require_or_sup: Option<Box<Expr>>) -> Option<Expr> {
         let GenTypeObj::Subclass(sub) = obj else {
             return None;
         };
         require_or_sup
-            .map(|expr| *expr)
-            .filter(|expr| expr.is_acc())
+            .and_then(|expr| expr.into_class_acc(sub.sup.typ()))
             .or_else(|| Expr::try_from_type(sub.sup.typ().derefine()).ok())
     }
 
@@ -5005,6 +5004,18 @@ impl PyCodeGenerator {
                 Some(Identifier::private("#UnionType")),
             )],
         );
+    }
+
+    /// ```python
+    /// __class_getitem__ = classmethod(#GenericAlias)
+    /// ```
+    /// (supports runtime type application: `Box[Int].new(...)` forwards to `Box.new(...)`)
+    fn emit_class_getitem(&mut self) {
+        let classmethod = Identifier::static_public("classmethod");
+        let generic_alias = Expr::Accessor(Accessor::Ident(Identifier::private("#GenericAlias")));
+        let call = classmethod.call(Args::single(PosArg::new(generic_alias)));
+        self.emit_call(call);
+        self.emit_store_instr(Identifier::static_public("__class_getitem__"), Name);
     }
 
     fn load_generic_alias(&mut self) {

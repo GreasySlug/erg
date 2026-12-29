@@ -4870,7 +4870,29 @@ impl Type {
     }
 
     /// `?T(<: Int).replace(Int, Nat) == ?T'(<: Nat)`
-    fn _replace_tp(self, target: &TyParam, to: &TyParam, tvs: &SharedFrees) -> Type {
+    /// `self` is written with the type parameters of a definition (`def_t`: `It(T)`); gives what it
+    /// is for `applied` (`It(Int)`).
+    pub(crate) fn specialize(self, def_t: &Type, applied: &Type) -> Type {
+        if def_t == applied || def_t.qual_name() != applied.qual_name() {
+            return self;
+        }
+        def_t
+            .typarams()
+            .iter()
+            .zip(applied.typarams().iter())
+            .fold(self, |t, (param, arg)| {
+                let t = t._replace_tp(param, arg, &SharedFrees::new());
+                // `_replace_tp` leaves alone what is a type itself: `T` of `Self -> T`
+                match (<&Type>::try_from(param), <&Type>::try_from(arg)) {
+                    (Ok(param), Ok(arg)) if !arg.contains_type(param) => {
+                        t._replace(param, arg, &SharedFrees::new())
+                    }
+                    _ => t,
+                }
+            })
+    }
+
+    pub(crate) fn _replace_tp(self, target: &TyParam, to: &TyParam, tvs: &SharedFrees) -> Type {
         match self {
             Self::FreeVar(fv) if fv.is_linked() => fv.unwrap_linked()._replace_tp(target, to, tvs),
             Self::FreeVar(fv) => {

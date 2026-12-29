@@ -45,6 +45,9 @@ pub struct TyVarCache {
     /// (`Dict` is a hash map, so its iteration order does not respect the declaration
     /// order of e.g. `|T, U|`)
     pub(crate) ordered_names: Vec<VarName>,
+    /// The variables are those of a quantified type (`|T| T -> T`): `T` is bound there, and has
+    /// nothing to do with a `T` of the scope the type is used in
+    is_bound: bool,
 }
 
 impl fmt::Display for TyVarCache {
@@ -58,8 +61,17 @@ impl fmt::Display for TyVarCache {
 }
 
 impl TyVarCache {
+    /// For instantiating a quantified type
+    fn of_quantified(level: usize, ctx: &Context) -> Self {
+        Self {
+            is_bound: true,
+            ..Self::new(level, ctx)
+        }
+    }
+
     pub fn new(level: usize, _ctx: &Context) -> Self {
         Self {
+            is_bound: false,
             _level: level,
             already_appeared: Set::new(),
             tyvar_instances: Dict::new(),
@@ -509,7 +521,8 @@ impl Context {
                         tmp_tv_cache.dummy_push_or_init_typaram(&varname, &tp, self);
                         return Ok(tp);
                     }
-                    if let Some(tv_cache) = &self.tv_cache {
+                    let scope = self.tv_cache.as_ref().filter(|_| !tmp_tv_cache.is_bound);
+                    if let Some(tv_cache) = scope {
                         if let Some(tp) = tv_cache.get_typaram(&name) {
                             return Ok(tp.clone());
                         } else if let Some(t) = tv_cache.get_tyvar(&name) {
@@ -884,7 +897,8 @@ impl Context {
                         tmp_tv_cache.dummy_push_or_init_tyvar(&varname, &tyvar, self);
                         return Ok(tyvar);
                     }
-                    if let Some(tv_ctx) = &self.tv_cache {
+                    let scope = self.tv_cache.as_ref().filter(|_| !tmp_tv_cache.is_bound);
+                    if let Some(tv_ctx) = scope {
                         if let Some(t) = tv_ctx.get_tyvar(&name) {
                             return Ok(t.clone());
                         } else if let Some(tp) = tv_ctx.get_typaram(&name) {
@@ -1084,7 +1098,7 @@ impl Context {
                 Ok(tys.into_iter().fold(Obj, |l, r| l & r))
             }
             Quantified(quant) => {
-                let mut tmp_tv_cache = TyVarCache::new(self.level, self);
+                let mut tmp_tv_cache = TyVarCache::of_quantified(self.level, self);
                 let ty = self.instantiate_t_inner(*quant, &mut tmp_tv_cache, callee)?;
                 if let Some(self_t) = ty.self_t() {
                     self.self_unify(
@@ -1156,7 +1170,7 @@ impl Context {
                 Ok(tys.into_iter().fold(Obj, |l, r| l & r))
             }
             Quantified(quant) => {
-                let mut tmp_tv_cache = TyVarCache::new(self.level, self);
+                let mut tmp_tv_cache = TyVarCache::of_quantified(self.level, self);
                 let ty = self.instantiate_t_inner(*quant, &mut tmp_tv_cache, &())?;
                 if DEBUG_MODE && ty.has_qvar() {
                     panic!("{ty} has qvar")
@@ -1165,7 +1179,7 @@ impl Context {
             }
             Refinement(refine) if refine.t.is_quantified_subr() => {
                 let quant = enum_unwrap!(*refine.t, Type::Quantified);
-                let mut tmp_tv_cache = TyVarCache::new(self.level, self);
+                let mut tmp_tv_cache = TyVarCache::of_quantified(self.level, self);
                 self.instantiate_t_inner(*quant, &mut tmp_tv_cache, &())
             }
             _other => unreachable_error!(TyCheckErrors, TyCheckError, self),

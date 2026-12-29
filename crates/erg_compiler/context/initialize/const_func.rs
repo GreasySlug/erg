@@ -158,24 +158,21 @@ fn todo(msg: &str) -> EvalValueError {
     .into()
 }
 
+/// The type being defined in `ctx`: `C`, or `C(T, U)` if the definition has type parameters
+/// (in declaration order, e.g. `C|T, U| = ...`)
+fn defined_type(ctx: &Context) -> Type {
+    match ctx.tv_cache.as_ref().map(|tvs| tvs.ordered_instances()) {
+        Some(params) if !params.is_empty() => poly(ctx.name.clone(), params),
+        _ => mono(ctx.name.clone()),
+    }
+}
+
 /// Base := Type or NoneType, Impl := Type -> ClassType
 pub(crate) fn class_func(mut args: ValueArgs, ctx: &Context) -> EvalValueResult<TyParam> {
     let base = args.remove_left_or_key("Base");
     let impls = args.remove_left_or_key("Impl");
     let impls = impls.and_then(|v| v.as_type(ctx));
-    // Check if the context has type parameters for polymorphic class
-    let t = if let Some(ref tv_cache) = ctx.tv_cache {
-        // Create polymorphic type with type parameters from tv_cache
-        // (in declaration order, e.g. `|T, U|`)
-        let params = tv_cache.ordered_instances();
-        if params.is_empty() {
-            mono(ctx.name.clone())
-        } else {
-            poly(ctx.name.clone(), params)
-        }
-    } else {
-        mono(ctx.name.clone())
-    };
+    let t = defined_type(ctx);
     match base {
         Some(value) => {
             if let Some(base) = value.as_type(ctx) {
@@ -254,18 +251,7 @@ pub(crate) fn trait_func(mut args: ValueArgs, ctx: &Context) -> EvalValueResult<
     };
     let impls = args.remove_left_or_key("Impl");
     let impls = impls.and_then(|v| v.as_type(ctx));
-    // Check if the context has type parameters for polymorphic trait
-    let t = if let Some(ref tv_cache) = ctx.tv_cache {
-        // in declaration order, e.g. `|T, U|`
-        let params = tv_cache.ordered_instances();
-        if params.is_empty() {
-            mono(ctx.name.clone())
-        } else {
-            poly(ctx.name.clone(), params)
-        }
-    } else {
-        mono(ctx.name.clone())
-    };
+    let t = defined_type(ctx);
     Ok(ValueObj::gen_t(GenTypeObj::trait_(t, req, impls, true)).into())
 }
 
@@ -295,7 +281,7 @@ pub(crate) fn subsume_func(mut args: ValueArgs, ctx: &Context) -> EvalValueResul
     let impls = impls.and_then(|v| v.as_type(ctx));
     let additional = args.remove_left_or_key("Additional");
     let additional = additional.and_then(|v| v.as_type(ctx));
-    let t = mono(ctx.name.clone());
+    let t = defined_type(ctx);
     Ok(ValueObj::gen_t(GenTypeObj::subsumed(t, sup, impls, additional)).into())
 }
 

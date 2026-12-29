@@ -3,6 +3,7 @@ use erg_common::config::ErgConfig;
 use crate::effectcheck::SideEffectChecker;
 use crate::hir::*;
 use crate::module::SharedCompilerResource;
+use crate::ty::HasType;
 // use crate::erg_common::traits::Stream;
 
 /// Optimizes a `HIR`.
@@ -39,6 +40,11 @@ impl HIROptimizer {
             Expr::Def(def) => {
                 if def.sig.is_glob() || def.sig.ident().is_discarded() || def.sig.vis().is_public()
                 {
+                    return;
+                }
+                // Loading a module has effects of its own: it is run, and its glue patches are
+                // registered (`"a".rev()` does not refer to the module that provides `rev`).
+                if def.sig.ident().ref_t().is_erg_module() {
                     return;
                 }
                 if self

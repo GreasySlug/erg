@@ -2003,3 +2003,29 @@ mmkk
     let err = bytecode.unwrap_err();
     assert!(err.contains("has no attribute"), "{err}");
 }
+
+/// A module is loaded even if the variable it is assigned to is not used: that runs it, and
+/// puts its glue patches into effect.
+#[test]
+fn unused_import() {
+    let rev = "\
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.StrReverse = Patch Str, Impl := .Reverse
+.StrReverse.
+    rev self = self + \"r\"
+print! \"rev is loaded\"
+";
+    let (bytecode, transpiled) = package_outputs(
+        "unused_import",
+        &[
+            (
+                "main.er",
+                "print! \"<<<erg_transpile_diff>>>\"\nm = import \"mid\"\nprint! \"abc\".rev()\n",
+            ),
+            ("mid.er", ".rev = import \"rev\"\n"),
+            ("rev.er", rev),
+        ],
+    );
+    assert_eq!(bytecode.as_deref(), Ok("rev is loaded\nabcr\n"));
+    assert_eq!(transpiled, bytecode);
+}

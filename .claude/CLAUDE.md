@@ -267,6 +267,21 @@ The two backends are compared end to end by `tests/transpile_diff.rs`: each prog
 run through the bytecode backend and through the transpiled Python, and the outputs
 must match.
 
+### Operators implemented for several types
+
+`C|<: Add(Nat)|` and `C|<: Add(Int)|` both define `__add__`, of which a Python class has
+one. Each implementation gets a name of its own (`__add__Int__`):
+
+- Lowering names them (`name_overloaded_operators`, kept in `MethodContext::overloads`)
+  and notes on each `hir::BinOp` which one the type checker took (`BinOp::overload`: the
+  first whose type accepts the right operand).
+- `HIRDesugarer`, before both backends, makes such an operation a call of that method, and
+  defines an `__add__` that chooses by the value. The latter is only for where the class is
+  not known (`x + 1` with `x: T`): `x: Int` can hold a `Nat`, so the value does not say
+  what was checked.
+- The superclass's implementations count too. The name depends on the type alone, so an
+  override has the name of what it overrides.
+
 ### The transpiler's scopes
 
 A multi-line `if` (a `match`, a lambda of several chunks, a multi-chunk definition) is

@@ -19,14 +19,14 @@ comparison, as no two runs agree on them.
 
 | Class | 2026-09-05 (start) | after the class rewrite | 2026-12-29 | Meaning |
 | ----- | ---: | ---: | ---: | ------- |
-| OK | 57 | 69 | 149 | both backends print the same thing |
+| OK | 57 | 69 | 151 | both backends print the same thing |
 | TRANSPILE_FAIL | 40 | 25 | 0 | the transpiler fails or panics |
 | PY_ERROR | 40 | 40 | 1 | the generated Python fails to parse or raises |
 | MISMATCH | 0 | 3 | 8 | the outputs differ; not a defect in any of the eight (see below) |
-| BC_FAIL | 19 | 19 | 17 | the bytecode backend itself fails; out of scope (see below) |
-| Files | 156 | 156 | 175 | |
+| BC_FAIL | 19 | 19 | 16 | the bytecode backend itself fails; out of scope (see below) |
+| Files | 156 | 156 | 176 | |
 
-Of the 158 programs the bytecode backend runs, 149 (94 %) print the same thing
+Of the 160 programs the bytecode backend runs, 151 (94 %) print the same thing
 transpiled, and 8 more differ only in what the two cannot agree on.
 
 ## Done
@@ -68,22 +68,19 @@ if the program is transpiled in its own directory.
 | 7 | the name of a class in a default `repr` (`<module>.C` and `__main__.C_L6`; `_erg_str.Str` and `__main__.Str`) | class, init_del, record (examples); context_manager, foreign_keyword, inherit, self_type |
 | 1 | prints the current time and hashes, which change with every run | pyimport |
 
-## BC_FAIL (17)
+## BC_FAIL (16)
 
 | # | Cause | Files |
 | - | --- | --- |
 | 9 | meant to fail: demonstrates an error, panics, or exits with a code | assert_cast, list, move_check, pyimport, refinement, set, side_effect (examples); try_op_panic, unwrap_panic |
 | 3 | declarations only, or uses one that has no implementation | declare.d (examples); ndarray.d, dependent_refinement |
 | 1 | needs packages that are not installed | external (examples) |
-| 2 | **limitation of the compiler**, the same in both backends | glue_patch, impl |
+| 1 | **limitation of the compiler**, the same in both backends | glue_patch |
 | 2 | **outdated program** that no test runs | none, untyped_pyimport |
 
 - `glue_patch`: in `f|T <: Reverse| y: T = y.rev()` the method comes from a patch of `Str`,
   but the body is compiled once for every `T` and calls `y.rev()` on the `Str` itself. A
   direct `"hello".rev()` works. `tests/test.rs` only compiles the file for this reason.
-- `impl`: `.C` implements both `Add(Nat)` and `Add(Int)`. The type checker picks one by the
-  argument, but both are written as `__add__`, so the second overwrites the first and
-  `c + 1` gives a `.C` where a `Nat` is expected. `tests/test.rs` expects the run-time error.
 - `none`: `!None` is refused, as its comments ask, since `NoneType` is not `Mutizable`. It
   belongs in `tests/should_err/`.
 - `untyped_pyimport`: it assumes that `wave` has no declaration, but `lib/pystd/wave.d.er`

@@ -977,10 +977,14 @@ fn exec_glue_patch_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/glue_patch.er", 0, 2)
 }
 
-/// This file compiles successfully, but causes a run-time error due to incomplete method dispatching
 #[test]
 fn exec_tests_impl() -> Result<(), ()> {
-    expect_end_with("tests/should_ok/impl.er", 0, 1)
+    expect_success("tests/should_ok/impl.er", 0)
+}
+
+#[test]
+fn exec_overloaded_operator() -> Result<(), ()> {
+    expect_success("tests/should_ok/overloaded_operator.er", 0)
 }
 
 #[test]

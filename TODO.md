@@ -183,5 +183,4 @@ Last checked at `df1a01d2`. Remove an entry when it is fixed, and leave a regres
 - [ ] An overloaded function is chosen by keyword arguments only if they follow the positional ones in the order of the parameters: `o.f(y := "a", x := 1)` finds no overload.
 - [ ] `round(1.25, 1)` is `6/5` (the literal is a `Ratio`), where Python has `1.2`.
 - [ ] The documentation (`doc/EN/syntax`) describes much that does not exist or works differently: `Float` literals written `1.0`, `for` without `!`, `...rest` patterns, constant patterns in `match`, `yield!`, the `try!:` block, set operators `or`/`and`/`not`, `x |> g |> f()`. Of 335 code blocks 87 run.
-- [ ] Checking gets slow with every use of a loop variable narrowed in the loop, while its type is not yet determined: with `for! 0..<n, i =>` and `if! i == 1, do!:`, twenty lines of `print! i, i + 1, i + 2` below take 2 seconds (debug build), eighty do not finish. The same lines with a variable that is not narrowed take no time.
 - [ ] `g! n = for! 0..<n, i => if! i == 1, do!: ...` with `n` not annotated is refused at `g! 1` (`for!::proc!` is mismatched: the type of `i` depends on the argument). `(n: Nat)` works.

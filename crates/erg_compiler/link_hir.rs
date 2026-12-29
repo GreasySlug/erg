@@ -9,7 +9,7 @@ use erg_common::dict::Dict as Dic;
 use erg_common::env::{erg_pkgs_path, erg_std_path};
 use erg_common::fresh::SharedFreshNameGenerator;
 use erg_common::log;
-use erg_common::pathutil::squash;
+use erg_common::pathutil::{remove_verbatim, squash};
 use erg_common::traits::{Locational, Stream};
 
 use erg_parser::ast::{DefId, OperationKind};
@@ -38,9 +38,22 @@ impl Mod {
 /// The function a transpiled program imports its modules with.
 pub(crate) const IMPORT_MODULE: &str = "#import_module";
 
+/// The function that imports a Python module of the program from outside of the directory of
+/// the main module (`lib/core/_erg_import.py`).
+pub(crate) const IMPORT_LOCAL: &str = "import_local__";
+
 /// The name of the module that holds the runtime (`Nat`, `Error`, ...) in the package
 /// of a transpiled program.
 pub(crate) const RUNTIME_MODULE: &str = "_runtime";
+
+/// Where Python finds a module.
+#[derive(Debug)]
+enum PyModulePath {
+    /// On `sys.path`, by this path
+    OnSysPath(PathBuf),
+    /// In the directory `root`, given from that of the main module
+    Local { root: String, name: String },
+}
 
 /// An Erg module that is written to a Python file of its own.
 #[derive(Debug)]
@@ -100,6 +113,23 @@ impl SeparateModules {
 
 fn canonicalize(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or(path.to_path_buf())
+}
+
+/// The path of `dir` from `base`, both canonical. It is `dir` if they are on different drives.
+fn relative_path(dir: &Path, base: &Path) -> String {
+    let common = dir
+        .components()
+        .zip(base.components())
+        .take_while(|(l, r)| l == r)
+        .count();
+    if common == 0 {
+        return remove_verbatim(dir).replace('\\', "/");
+    }
+    let ups = base.components().skip(common).map(|_| "..".into());
+    let downs = dir.components().skip(common);
+    ups.chain(downs.map(|comp| comp.as_os_str().to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// `name` with what cannot be in the name of a Python module replaced.
@@ -655,26 +685,48 @@ impl<'a> HIRLinker<'a> {
     ///
     /// A module that belongs to the program is named from the directory of the main module,
     /// where Python looks first when it runs a script (`CodeObj::exec` sees to it too).
-    fn py_module_path(&self, name: &Path) -> PathBuf {
+    ///
+    /// If it is not in there, it is named from its own directory, or from where the package
+    /// it is in begins: what it imports itself is found from there.
+    fn py_module_path(&self, name: &Path) -> PyModulePath {
         let target = squash(canonicalize(&self.cfg.input.dir()).join(name));
         let is_relative = matches!(
             name.components().next(),
             Some(Component::CurDir | Component::ParentDir)
         );
+        let exists =
+            || target.with_extension("py").is_file() || target.join("__init__.py").is_file();
         let is_local = || match self.cfg.input.resolve_decl_path(name, self.cfg) {
             Some(decl) => Self::is_decl_of(&canonicalize(&decl), &target),
-            None => target.with_extension("py").is_file() || target.join("__init__.py").is_file(),
+            None => exists(),
         };
         if is_relative || is_local() {
-            let cwd = std::env::current_dir().map(|dir| canonicalize(&dir));
-            for root in std::iter::once(self.main_dir.clone()).chain(cwd) {
-                match target.strip_prefix(&root) {
-                    Ok(path) if path != Path::new("") => return path.to_path_buf(),
-                    _ => {}
+            match target.strip_prefix(&self.main_dir) {
+                Ok(path) if path != Path::new("") => {
+                    return PyModulePath::OnSysPath(path.to_path_buf());
                 }
+                // `numpy.d.er` can be there without a `numpy.py`
+                Err(_) if is_relative || exists() => {
+                    if let Some(local) = self.local_py_module(&target) {
+                        return local;
+                    }
+                }
+                _ => {}
             }
         }
-        squash(name.to_path_buf())
+        PyModulePath::OnSysPath(squash(name.to_path_buf()))
+    }
+
+    fn local_py_module(&self, target: &Path) -> Option<PyModulePath> {
+        let mut root = target.parent()?;
+        while root.join("__init__.py").is_file() {
+            root = root.parent()?;
+        }
+        let name = target.strip_prefix(root).ok()?;
+        Some(PyModulePath::Local {
+            root: relative_path(root, &self.main_dir),
+            name: name.to_string_lossy().replace(['/', '\\'], "."),
+        })
     }
 
     /// Whether `decl` is where the types of the module `target` are declared:
@@ -698,6 +750,10 @@ impl<'a> HIRLinker<'a> {
     /// ```python
     /// x = __import__("a.x").x
     /// ```
+    /// or, if it is not in the directory of the main module,
+    /// ```python
+    /// x = import_local__("../a", "x")
+    /// ```
     fn replace_py_import(&self, expr: &mut Expr) {
         let args = if let Expr::Call(call) = expr {
             &mut call.args
@@ -713,19 +769,30 @@ impl<'a> HIRLinker<'a> {
             log!(err "{mod_name_lit}");
             return;
         };
-        let dir = self.py_module_path(Path::new(&mod_name_str[..]));
+        let str_lit = |value: String| {
+            let token = Token::new_fake(
+                TokenKind::StrLit,
+                format!("\"{value}\""),
+                mod_name_lit.ln_begin().unwrap(),
+                mod_name_lit.col_begin().unwrap(),
+                mod_name_lit.col_end().unwrap(),
+            );
+            PosArg::new(Expr::Literal(Literal::new(value.into(), token)))
+        };
+        let dir = match self.py_module_path(Path::new(&mod_name_str[..])) {
+            PyModulePath::OnSysPath(dir) => dir,
+            PyModulePath::Local { root, name } => {
+                let args = Args::pos_only(vec![str_lit(root), str_lit(name)], None);
+                let line = expr.ln_begin().unwrap_or(0);
+                let import = Accessor::public_with_line(Str::ever(IMPORT_LOCAL), line);
+                *expr = Expr::Accessor(import).call_expr(args);
+                return;
+            }
+        };
         let mut comps = dir.components();
         let _first = comps.next();
         let path = dir.to_string_lossy().replace(['/', '\\'], ".");
-        let token = Token::new_fake(
-            TokenKind::StrLit,
-            format!("\"{path}\""),
-            mod_name_lit.ln_begin().unwrap(),
-            mod_name_lit.col_begin().unwrap(),
-            mod_name_lit.col_end().unwrap(),
-        );
-        let mod_name = Expr::Literal(Literal::try_from(token).unwrap());
-        args.insert_pos(0, PosArg::new(mod_name));
+        args.insert_pos(0, str_lit(path));
         let line = expr.ln_begin().unwrap_or(0);
         for attr in comps {
             *expr =

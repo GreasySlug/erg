@@ -895,7 +895,8 @@ fn exec_pyc_in(
     set_current_dir(working_dir.as_ref())?;
     let set_path = script_dir.map_or("".to_string(), |dir| {
         format!(
-            "import sys; sys.path.insert(0, '{}'); ",
+            // `''` is the working directory, which `-c` puts there
+            "import sys; sys.path[:] = ['{}'] + [p for p in sys.path if p]; ",
             // `canonicalize` answers with a verbatim path on Windows
             escape_py_str(dir.to_string_lossy().trim_start_matches("\\\\?\\"))
         )

@@ -29,7 +29,7 @@ use crate::hir::{
     Identifier, Lambda, List, Literal, NonDefaultParamSignature, Params, PatchDef, ReDef, Record,
     Set, Signature, Tuple, UnaryOp,
 };
-use crate::link_hir::{HIRLinker, IMPORT_MODULE, RUNTIME_MODULE, SeparateModule};
+use crate::link_hir::{HIRLinker, IMPORT_LOCAL, IMPORT_MODULE, RUNTIME_MODULE, SeparateModule};
 use crate::module::SharedCompilerResource;
 use crate::ty::typaram::OpKind;
 use crate::ty::value::{GenTypeObj, ValueObj};
@@ -166,6 +166,7 @@ const CORE_MODULES: &[(&str, &str)] = &[
         include_str!("lib/core/_erg_convertors.py"),
     ),
     ("_erg_patch", include_str!("lib/core/_erg_patch.py")),
+    ("_erg_import", include_str!("lib/core/_erg_import.py")),
     ("_erg_iterable", include_str!("lib/core/_erg_iterable.py")),
     ("_erg_traits", include_str!("lib/core/_erg_traits.py")),
     (
@@ -758,6 +759,7 @@ impl PyScriptGenerator {
             "convert_mut__" | "cell_as__" | "func_as__" | "set_type__" => {
                 self.load_builtin_types_if_not();
             }
+            IMPORT_LOCAL => self.load_module_if_not("_erg_import"),
             "CodeType" => self.import_name_if_not("types", name),
             "Eq" | "Ord" | "Hash" | "Add" | "Sub" | "Mul" | "Div" | "Pos" | "Neg" => {
                 self.load_builtin_types_if_not();
@@ -1790,6 +1792,25 @@ impl PyScriptGenerator {
         {
             out.push_str("__import__(");
             Self::write_str_lit(name, out);
+            out.push(')');
+            return;
+        }
+        if call.obj.local_name() == Some(IMPORT_LOCAL) {
+            self.load_runtime_name(IMPORT_LOCAL);
+            out.push_str(IMPORT_LOCAL);
+            out.push('(');
+            for (i, arg) in call.args.pos_args.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                if let Expr::Literal(Literal {
+                    value: ValueObj::Str(value),
+                    ..
+                }) = &arg.expr
+                {
+                    Self::write_str_lit(value, out);
+                }
+            }
             out.push(')');
             return;
         }

@@ -372,6 +372,13 @@ directory of the main module, whichever module imports it (`HIRLinker::py_module
 Python has that directory on `sys.path` when it runs a script; `CodeObj::exec` puts it
 there for `erg main.er`. Never name one by the path it was opened with.
 
+One outside of that directory (used by `import "../lib/m"`) is not on `sys.path`. The linker
+writes `import_local__("../lib", "foo")` (`lib/core/_erg_import.py`): the directory from that of
+the main module, found again at run time, and the name from there, or from where its package
+begins. The function puts the directory at the end of `sys.path`, for what `foo` imports from
+beside it, and loads `foo` under another name if `foo` is already the name of another module.
+Never depend on the working directory.
+
 ### Names of modules
 
 The name of a module is a prefix of the names of its types (`sub/deep.C`) and of the functions

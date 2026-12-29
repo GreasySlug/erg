@@ -1590,6 +1590,89 @@ print! first(b), last(b), size(b)
     assert_eq!(transpiled, bytecode);
 }
 
+/// Python modules used by an Erg module from outside of the directory of the main module.
+/// Neither the working directory nor a module of the same name must make a difference.
+#[test]
+fn outside_python_modules() {
+    let decl = ".name: () -> Str\n";
+    let files = [
+        (
+            "my app/main.er",
+            "\
+m = import \"../my.lib/m\"
+own = pyimport \"./helper\"
+direct = pyimport \"../my.lib/pkg/sub\"
+print! m.names(), own.name(), direct.name()
+",
+        ),
+        ("my app/helper.py", "def name(): return 'own'\n"),
+        ("my app/helper.d.er", decl),
+        (
+            "my.lib/m.er",
+            "\
+only = pyimport \"./only\"
+plain = pyimport \"only\"
+helper = pyimport \"./helper\"
+json = pyimport \"./json\"
+sub = pyimport \"./pkg/sub\"
+deep = pyimport \"./py/deep\"
+upper = pyimport \"../upper\"
+.names() =
+    later = pyimport \"./only\"
+    [only.name(), plain.name(), helper.name(), json.name(), sub.name(), deep.name(), upper.name(), later.name()]
+",
+        ),
+        // Python's own `json`, and what is beside it
+        (
+            "my.lib/only.py",
+            "import json, beside\nbeside.count += 1\ndef name(): return beside.name + json.dumps(beside.count)\n",
+        ),
+        ("my.lib/only.d.er", decl),
+        ("my.lib/beside.py", "count = 0\nname = 'only'\n"),
+        ("my.lib/helper.py", "def name(): return 'lib'\n"),
+        ("my.lib/helper.d.er", decl),
+        ("my.lib/json.py", "def name(): return 'json'\n"),
+        ("my.lib/json.d.er", decl),
+        ("upper.py", "def name(): return 'upper'\n"),
+        ("upper.d.er", decl),
+        ("my.lib/pkg/__init__.py", ""),
+        ("my.lib/pkg/part.py", "part = 'sub'\n"),
+        (
+            "my.lib/pkg/sub.py",
+            "from .part import part\nfrom pkg import part as p\ndef name(): return part + p.part\n",
+        ),
+        ("my.lib/pkg/sub.d.er", decl),
+        ("my.lib/py/deep.py", "def name(): return 'deep'\n"),
+        ("my.lib/py/deep.d.er", decl),
+    ];
+    let expected =
+        "['only1', 'only1', 'lib', 'json', 'subsub', 'deep', 'upper', 'only1'] own subsub\n";
+    let (bytecode, transpiled) = package_outputs("outside_pyimport", &files);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+
+    let dir = tmp_path("outside_pyimport_cwd").with_extension("");
+    for (file, source) in files {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    for (cwd, main) in [
+        (dir.join("my app"), PathBuf::from("main.er")),
+        (dir.clone(), PathBuf::from("my app/main.er")),
+        (dir.join("my.lib"), dir.join("my app/main.er")),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+            .arg(main)
+            .current_dir(&cwd)
+            .output()
+            .expect("failed to run the compiler");
+        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, expected, "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Python modules of the program are found from wherever it is run, by an imported
 /// module as well as by the main one.
 #[test]

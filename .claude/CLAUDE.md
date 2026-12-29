@@ -79,6 +79,12 @@ registration order), so do not move a registration. The type variables (`QVars`)
 made once and handed down; a named variable carries a fresh id, so do not remake them.
 `cargo test -p erg --test embed` runs on a plain 2 MiB thread and is the regression check.
 
+The same goes for the functions of the parser that recurse for each level of nesting
+(`Parser::try_reduce_expr_prec`, `try_reduce_bin_lhs`, `Desugarer::perform_desugar`): each kind of
+expression is handled in a method of its own. In one function they took 100 KiB per level, and
+`1 + 1 + ...` with 17 terms overflowed a 2 MiB thread. `deep_nesting` in
+`crates/erg_parser/tests/parse_test.rs` is the check.
+
 ## Where the standard library comes from
 
 `erg_common::env::erg_path()` answers with the root that holds `lib/`, trying, in order:
@@ -322,7 +328,15 @@ The body of a function counts where the function is called: `z = k()` is an erro
 `a.x`. What each function uses is kept in `SharedCompilerResource::function_uses` (by
 `def_loc`, only for modules in a cycle), and `find_undefined_use` follows the calls, through
 other modules as well. `a` itself is checked for calls of `b`'s functions that use what `a`
-defines further down. A function that is passed as an argument is not followed.
+defines further down.
+
+A function passed as an argument is evaluated if the callee calls the parameter: the search binds
+the parameters to what is passed (`FunctionBody::params`), call by call, so `ap(() -> 1)` is not
+blamed for another `ap(() -> a.x)`. Functions of modules out of the cycle are recorded from the
+cached HIR once one is called. Of builtins only the names matter (`CALLERS`, `LAZY_CALLERS`,
+`CONSUMERS`): `map(f, xs)` calls `f` if it is consumed on the spot, as in `list(map(f, xs))`. Not
+followed: functions kept in a variable, a collection or an attribute before they are called, and
+those passed to Python functions.
 
 ### The transpiler's scopes
 
@@ -356,6 +370,16 @@ A Python module that belongs to the program (`pyimport "./foo"`) is named from t
 directory of the main module, whichever module imports it (`HIRLinker::py_module_path`).
 Python has that directory on `sys.path` when it runs a script; `CodeObj::exec` puts it
 there for `erg main.er`. Never name one by the path it was opened with.
+
+### Names of modules
+
+The name of a module is a prefix of the names of its types (`sub/deep.C`) and of the functions
+of its patches, so a module has exactly one, and no other module has the same.
+`SharedModuleNames` (erg_compiler/module/names.rs) gives it when the module is first imported:
+its path from the directory of the main module (`sub/deep`; `sub/__init__.er` is `sub`), or what
+the `import` says if it is not in there, or the full path if that is taken. Never derive it from
+the text of an `import`: `"deep"` means different files in different directories, and
+`get_namespace_path` has to find the module from any of them.
 
 ### Names of patches
 

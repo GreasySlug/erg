@@ -1,0 +1,34 @@
+a = import "a"
+lib = import "lib"
+
+use_x() = a.x
+ap(f: () -> Int) = f()
+ap2(g: () -> Int) = ap(() -> g() + 1)
+or_x(f: (() -> Int) := use_x) = f()
+C = Class {.n = Int}
+C.
+    ap self, f: (Int -> Int) = f(self.n)
+c = C.new({.n = 1})
+other = ap
+
+c1 = ap(() -> a.x) # ERR
+c2 = ap(use_x) # ERR
+c3 = ap(f := () -> a.x) # ERR
+c4 = ap2(() -> a.x) # ERR
+c5 = or_x() # ERR
+c6 = c.ap(i -> i + a.x) # ERR
+c7 = C.ap(c, i -> i + a.x) # ERR
+c8 = other(() -> a.x) # ERR
+c9 = lib.ap(() -> a.x) # ERR
+c10 = list(map((i: Int) -> i + a.x, [1])) # ERR
+c11 = [1].iter().map((i: Int) -> i + a.x).to_list() # ERR
+c12 = max([2, 1], key := (i: Int) -> i + a.x) # ERR
+for! [1].iter().map((i: Int) -> i + a.x), i => # ERR
+    print! i
+
+# not called, or not with that
+ok1 = lib.keep(() -> a.x)
+ok2 = map((i: Int) -> i + a.x, [1])
+ok3 = or_x(() -> 1)
+ok4 = ap(() -> 1)
+.h() = ap(() -> a.x) + ok1[0]() + ok3 + ok4 + list(ok2)[0] + c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8 + c9 + c10[0] + c11[0] + c12

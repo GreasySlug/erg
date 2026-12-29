@@ -1439,7 +1439,16 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     .then(|| name.inspect().clone())
             })?;
         let token = Token::new_with_loc(TokenKind::Symbol, name, attr.loc());
-        let ident = ast::Identifier::private_from_token(token);
+        let context = &self.module.context;
+        let is_public = context
+            .get_var_info(token.inspect())
+            .is_some_and(|(_, vi)| vi.vis.is_public());
+        let ident = if is_public {
+            let dot = Token::new_with_loc(TokenKind::Dot, ".", attr.loc());
+            ast::Identifier::public_from_token(dot, token)
+        } else {
+            ast::Identifier::private_from_token(token)
+        };
         let ident = self.lower_ident(ident, None).ok()?;
         Some(hir::Expr::Accessor(hir::Accessor::Ident(ident)))
     }
@@ -5252,7 +5261,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let parent = self.get_mod_ctx().context.get_module().unwrap().clone();
         let parent = self.declare_forward_defs(parent);
         let mod_ctx = ModuleContext::new(parent, dict! {});
-        let mod_name = mod_name(&path);
+        let name = self.module.context.shared().names.get(&path);
+        let mod_name = name.unwrap_or_else(|| mod_name(&path));
         let mut builder = GenericHIRBuilder::<A>::new_submodule(mod_ctx, &mod_name);
         builder.lowerer.module.context.cfg.input = inline.input.clone();
         builder.cfg_mut().input = inline.input.clone();

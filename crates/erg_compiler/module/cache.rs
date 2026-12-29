@@ -3,6 +3,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::path::Path;
 use std::ptr::null_mut;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use erg_common::Str;
@@ -10,6 +11,7 @@ use erg_common::config::ErgConfig;
 use erg_common::dict::Dict;
 use erg_common::levenshtein::get_similar_name;
 use erg_common::pathutil::NormalizedPathBuf;
+use erg_common::set::Set;
 use erg_common::shared::{
     MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLockReadGuard, RwLockWriteGuard, Shared,
 };
@@ -539,38 +541,90 @@ impl SharedGeneralizationCache {
     }
 }
 
-/// Something a function evaluates when it is called
+/// Something that is evaluated, in a function when that is called
 #[derive(Debug, Clone)]
 pub struct Use {
     pub def_loc: AbsLocation,
     pub name: Str,
-    pub is_called: bool,
+    /// The arguments, if it is called
+    pub call: Option<Arc<FunctionArgs>>,
 }
 
-/// What the functions of modules in import cycles use, by where they are defined
 #[derive(Debug, Clone, Default)]
-pub struct SharedFunctionUses(Shared<Dict<AbsLocation, Vec<Use>>>);
+pub struct FunctionArgs {
+    /// `None`: not known to be a function. `self` is among them.
+    pub pos: Vec<Option<Function>>,
+    pub kw: Vec<(Str, Option<Function>)>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Function {
+    /// A function, another name of one, or a parameter
+    Named(AbsLocation, Str),
+    Body(Arc<FunctionBody>),
+}
+
+#[derive(Debug)]
+pub struct FunctionBody {
+    pub params: Vec<FunctionParam>,
+    pub uses: Vec<Use>,
+}
+
+#[derive(Debug)]
+pub struct FunctionParam {
+    pub name: Option<Str>,
+    pub def_loc: AbsLocation,
+    pub default: Option<Function>,
+}
+
+impl Function {
+    pub fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Named(l, _), Self::Named(r, _)) => l == r,
+            (Self::Body(l), Self::Body(r)) => Arc::ptr_eq(l, r),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct RecordedFunctions {
+    functions: Dict<AbsLocation, Function>,
+    /// The modules out of the cycles that are recorded, as a function of theirs is called
+    modules: Set<NormalizedPathBuf>,
+}
+
+/// The functions of modules in import cycles, by where they are defined
+#[derive(Debug, Clone, Default)]
+pub struct SharedFunctionUses(Shared<RecordedFunctions>);
 
 impl SharedFunctionUses {
     pub fn new() -> Self {
-        Self(Shared::new(Dict::new()))
+        Self::default()
     }
 
-    pub fn get(&self, def_loc: &AbsLocation) -> Option<Vec<Use>> {
-        self.0.borrow().get(def_loc).cloned()
+    pub fn get(&self, def_loc: &AbsLocation) -> Option<Function> {
+        self.0.borrow().functions.get(def_loc).cloned()
     }
 
-    pub fn insert(&self, def_loc: AbsLocation, uses: Vec<Use>) {
-        self.0.borrow_mut().insert(def_loc, uses);
+    pub fn insert(&self, def_loc: AbsLocation, function: Function) {
+        self.0.borrow_mut().functions.insert(def_loc, function);
+    }
+
+    /// Returns whether it was not recorded yet
+    pub fn insert_module(&self, path: NormalizedPathBuf) -> bool {
+        self.0.borrow_mut().modules.insert(path)
     }
 
     pub fn initialize(&self) {
-        self.0.borrow_mut().clear();
+        *self.0.borrow_mut() = RecordedFunctions::default();
     }
 
     pub fn remove_module(&self, path: &NormalizedPathBuf) {
-        self.0
-            .borrow_mut()
+        let mut recorded = self.0.borrow_mut();
+        recorded
+            .functions
             .retain(|def_loc, _| def_loc.module.as_ref() != Some(path));
+        recorded.modules.remove(path);
     }
 }

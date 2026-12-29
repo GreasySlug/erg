@@ -1828,14 +1828,18 @@ k(c: a.C) = c.n
 l() = a.N + m()
 m() = 1
 v = m()
+or_n(f: (() -> Int) := () -> a.N) = f()
+p = or_n(() -> 7)
+hold(f: () -> Int) = [f]
+keep = hold(() -> a.N)
 .h() =
     c = a.C.new {.n = 1}
-    [w, k(c), D.new({.c = c}).c.n, a.N, l(), v], E.new({.n = 1}).rev() + \"x\".rev()
+    [w, k(c), D.new({.c = c}).c.n, a.N, l(), v, p, keep[0]()], E.new({.n = 1}).rev() + \"x\".rev()
 ",
             ),
         ],
     );
-    let expected = "([1, 1, 1, 4, 5, 1], '1xs')\n";
+    let expected = "([1, 1, 1, 4, 5, 1, 7, 4], '1xs')\n";
     assert_eq!(bytecode.as_deref(), Ok(expected));
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }
@@ -2012,4 +2016,102 @@ mmkk
     let (bytecode, _) = package_outputs("patch_no_name", &[("main.er", wrong), ("lib.er", lib)]);
     let err = bytecode.unwrap_err();
     assert!(err.contains("has no attribute"), "{err}");
+}
+
+/// A module is loaded even if the variable it is assigned to is not used: that runs it, and
+/// puts its glue patches into effect.
+#[test]
+fn unused_import() {
+    let rev = "\
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.StrReverse = Patch Str, Impl := .Reverse
+.StrReverse.
+    rev self = self + \"r\"
+print! \"rev is loaded\"
+";
+    let (bytecode, transpiled) = package_outputs(
+        "unused_import",
+        &[
+            (
+                "main.er",
+                "print! \"<<<erg_transpile_diff>>>\"\nm = import \"mid\"\nprint! \"abc\".rev()\n",
+            ),
+            ("mid.er", ".rev = import \"rev\"\n"),
+            ("rev.er", rev),
+        ],
+    );
+    assert_eq!(bytecode.as_deref(), Ok("rev is loaded\nabcr\n"));
+    assert_eq!(transpiled, bytecode);
+}
+
+/// A module has one name, and one of its own, whatever the modules that import it call it.
+#[test]
+fn modules_in_directories() {
+    let deep = "\
+.C = Class { .n = Int }
+.C.
+    g self = self.n
+.B|T: Type| = Class { .v = T }
+.B(T).
+    get(self): T = self.v
+.D = Patch Int
+.D.
+    dbl(self: Int): Int = self * 2
+";
+    let mid = "\
+deep = import \"deep\"
+.C = deep.C
+.D = deep.D
+.mk() = deep.C.new { .n = 3 }
+.box() = deep.B.new { .v = 4 }
+.f(c: deep.C): Int = c.g()
+.six() = 3.dbl()
+";
+    // another module that is `import \"deep\"` where it is imported
+    let other = "\
+.C = Class { .s = Str }
+.C.
+    get_s self = self.s
+";
+    let main = "\
+pk = import \"pk\"
+mid = import \"sub/mid\"
+sub_deep = import \"sub/deep\"
+deep = import \"deep\"
+print! pk.c().g(), mid.box().get(), mid.C.new({ .n = 5 }).g()
+print! mid.f(pk.c()), mid.f(sub_deep.C.new { .n = 7 })
+print! mid.D.dbl(4), mid.six()
+print! deep.C.new({ .s = \"s\" }).get_s(), pk.other()
+";
+    let files = [
+        ("main.er", main),
+        ("deep.er", other),
+        ("sub/deep.er", deep),
+        ("sub/mid.er", mid),
+        (
+            "pk/__init__.er",
+            "m = import \"../sub/mid\"\nd = import \"../deep\"\n.c() = m.mk()\n.other() = d.C.new({ .s = \"o\" }).get_s()\n",
+        ),
+    ];
+    let expected = "3 4 5\n3 7\n8 6\ns o\n";
+    let (bytecode, transpiled) = package_outputs("module_names", &files);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+    // the two classes are not taken for each other
+    let wrong = "\
+mid = import \"sub/mid\"
+deep = import \"deep\"
+print! mid.f(deep.C.new { .s = \"s\" })
+";
+    let (bytecode, _) = package_outputs(
+        "module_names_err",
+        &[
+            ("main.er", wrong),
+            ("deep.er", other),
+            ("sub/deep.er", deep),
+            ("sub/mid.er", mid),
+        ],
+    );
+    let err = bytecode.unwrap_err();
+    assert!(err.contains("sub/deep.C"), "{err}");
 }

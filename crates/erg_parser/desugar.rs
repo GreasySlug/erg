@@ -20,8 +20,8 @@ use crate::ast::{
     ParamPattern, ParamRecordAttr, ParamTuplePattern, Params, PatchDef, PosArg, ReDef, Record,
     RecordAttrOrIdent, RecordAttrs, RecordTypeSpec, RefinementSet, Set as astSet, SetComprehension,
     SetWithLength, Signature, SubrSignature, Tuple, TupleComprehension, TupleTypeSpec, TypeAppArgs,
-    TypeAppArgsKind, TypeBoundSpec, TypeBoundSpecs, TypeSpec, TypeSpecWithOp, UnaryOp, VarName,
-    VarPattern, VarRecordAttr, VarSignature, VisModifierSpec,
+    TypeAppArgsKind, TypeAscription, TypeBoundSpec, TypeBoundSpecs, TypeSpec, TypeSpecWithOp,
+    UnaryOp, VarName, VarPattern, VarRecordAttr, VarSignature, VisModifierSpec,
 };
 use crate::token::{COLON, DOT, Token, TokenKind};
 
@@ -201,342 +201,389 @@ impl Desugarer {
         Def::new(Signature::Var(var), body)
     }
 
-    fn perform_desugar(mut desugar: impl FnMut(Expr) -> Expr, expr: Expr) -> Expr {
+    /// Applies `desugar` to the expressions directly in `expr`.
+    ///
+    /// It recurses for each level of nesting (`1 + 2 + 3` has two), so its frame must be small.
+    /// A debug build gives every temporary of a function its own stack slot: with all the kinds
+    /// of expressions handled in here the frame took 100 KiB, and a sum of 17 terms overflowed
+    /// a 2 MiB thread. Hence a function for each.
+    fn perform_desugar(desugar: impl FnMut(Expr) -> Expr, expr: Expr) -> Expr {
         match expr {
             Expr::Literal(_) => expr,
-            Expr::Record(record) => match record {
-                Record::Normal(rec) => {
-                    let mut new_attrs = vec![];
-                    for attr in rec.attrs {
-                        new_attrs.push(enum_unwrap!(desugar(Expr::Def(attr)), Expr::Def));
-                    }
-                    Expr::Record(Record::Normal(NormalRecord::new(
-                        rec.l_brace,
-                        rec.r_brace,
-                        RecordAttrs::new(new_attrs),
-                    )))
-                }
-                Record::Mixed(mixed) => {
-                    let mut new_attrs = vec![];
-                    for attr in mixed.attrs {
-                        match attr {
-                            RecordAttrOrIdent::Attr(attr) => {
-                                let attr = RecordAttrOrIdent::Attr(enum_unwrap!(
-                                    desugar(Expr::Def(attr)),
-                                    Expr::Def
-                                ));
-                                new_attrs.push(attr);
-                            }
-                            RecordAttrOrIdent::Ident(ident) => {
-                                new_attrs.push(RecordAttrOrIdent::Ident(ident));
-                            }
-                        }
-                    }
-                    Expr::Record(Record::Mixed(MixedRecord::new(
-                        mixed.l_brace,
-                        mixed.r_brace,
-                        new_attrs,
-                    )))
-                }
-            },
-            Expr::DataPack(pack) => {
-                let class = desugar(*pack.class);
-                let Expr::Record(args) = desugar(Expr::Record(pack.args)) else {
-                    unreachable!()
-                };
-                Expr::DataPack(DataPack::new(class, pack.connector, args))
-            }
-            Expr::List(list) => match list {
-                List::Normal(lis) => {
-                    let (elems, ..) = lis.elems.deconstruct();
-                    let elems = elems
-                        .into_iter()
-                        .map(|elem| PosArg::new(desugar(elem.expr)))
-                        .collect();
-                    let elems = Args::pos_only(elems, None);
-                    let lis = NormalList::new(lis.l_sqbr, lis.r_sqbr, elems);
-                    Expr::List(List::Normal(lis))
-                }
-                List::WithLength(lis) => {
-                    let elem = PosArg::new(desugar(lis.elem.expr));
-                    let len = desugar(*lis.len);
-                    let lis = ListWithLength::new(lis.l_sqbr, lis.r_sqbr, elem, len);
-                    Expr::List(List::WithLength(lis))
-                }
-                List::Comprehension(lis) => {
-                    let layout = lis.layout.map(|ex| desugar(*ex));
-                    let generators = lis
-                        .generators
-                        .into_iter()
-                        .map(|(ident, generator)| (ident, desugar(generator)))
-                        .collect();
-                    let guard = lis.guard.map(|ex| desugar(*ex));
-                    let lis =
-                        ListComprehension::new(lis.l_sqbr, lis.r_sqbr, layout, generators, guard);
-                    Expr::List(List::Comprehension(lis))
-                }
-            },
-            Expr::Tuple(tuple) => match tuple {
-                Tuple::Normal(tup) => {
-                    let (elems, _, _, _, paren) = tup.elems.deconstruct();
-                    let elems = elems
-                        .into_iter()
-                        .map(|elem| PosArg::new(desugar(elem.expr)))
-                        .collect();
-                    let new_tup = Args::pos_only(elems, paren);
-                    let tup = NormalTuple::new(new_tup);
-                    Expr::Tuple(Tuple::Normal(tup))
-                }
-                Tuple::Comprehension(tup) => {
-                    let layout = tup.layout.map(|ex| desugar(*ex));
-                    let generators = tup
-                        .generators
-                        .into_iter()
-                        .map(|(ident, generator)| (ident, desugar(generator)))
-                        .collect();
-                    let guard = tup.guard.map(|ex| desugar(*ex));
-                    let tup = TupleComprehension::new(
-                        tup.l_paren,
-                        tup.r_paren,
-                        layout,
-                        generators,
-                        guard,
-                    );
-                    Expr::Tuple(Tuple::Comprehension(tup))
-                }
-            },
-            Expr::Set(set) => match set {
-                astSet::Normal(set) => {
-                    let (elems, ..) = set.elems.deconstruct();
-                    let elems = elems
-                        .into_iter()
-                        .map(|elem| PosArg::new(desugar(elem.expr)))
-                        .collect();
-                    let elems = Args::pos_only(elems, None);
-                    let set = NormalSet::new(set.l_brace, set.r_brace, elems);
-                    Expr::Set(astSet::Normal(set))
-                }
-                astSet::WithLength(set) => {
-                    let elem = PosArg::new(desugar(set.elem.expr));
-                    let len = desugar(*set.len);
-                    let set = SetWithLength::new(set.l_brace, set.r_brace, elem, len);
-                    Expr::Set(astSet::WithLength(set))
-                }
-                astSet::Comprehension(set) => {
-                    let elem = set.layout.map(|ex| desugar(*ex));
-                    let mut new_generators = vec![];
-                    for (ident, generator) in set.generators.into_iter() {
-                        new_generators.push((ident, desugar(generator)));
-                    }
-                    let new_guard = set.guard.map(|ex| desugar(*ex));
-                    let set = SetComprehension::new(
-                        set.l_brace,
-                        set.r_brace,
-                        elem,
-                        new_generators,
-                        new_guard,
-                    );
-                    Expr::Set(astSet::Comprehension(set))
-                }
-                astSet::Refinement(set) => {
-                    let typ = desugar(*set.typ);
-                    let pred = desugar(*set.pred);
-                    let set = RefinementSet::new(set.l_brace, set.r_brace, set.var, typ, pred);
-                    Expr::Set(astSet::Refinement(set))
-                }
-            },
-            Expr::Dict(dict) => match dict {
-                Dict::Normal(dic) => {
-                    let new_kvs = dic
-                        .kvs
-                        .into_iter()
-                        .map(|elem| {
-                            let key = desugar(elem.key);
-                            let value = desugar(elem.value);
-                            KeyValue::new(key, value)
-                        })
-                        .collect();
-                    let tup = NormalDict::new(dic.l_brace, dic.r_brace, new_kvs);
-                    Expr::Dict(Dict::Normal(tup))
-                }
-                Dict::Comprehension(dic) => {
-                    let key = desugar(dic.kv.key);
-                    let value = desugar(dic.kv.value);
-                    let mut new_generators = vec![];
-                    for (ident, generator) in dic.generators.into_iter() {
-                        new_generators.push((ident, desugar(generator)));
-                    }
-                    let new_guard = dic.guard.map(|ex| desugar(*ex));
-                    let dic = DictComprehension::new(
-                        dic.l_brace,
-                        dic.r_brace,
-                        KeyValue::new(key, value),
-                        new_generators,
-                        new_guard,
-                    );
-                    Expr::Dict(Dict::Comprehension(dic))
-                }
-            },
-            Expr::BinOp(binop) => {
-                let mut args = binop.args.into_iter();
-                let lhs = desugar(*args.next().unwrap());
-                let rhs = desugar(*args.next().unwrap());
-                Expr::BinOp(BinOp::new(binop.op, lhs, rhs))
-            }
-            Expr::UnaryOp(unaryop) => {
-                let mut args = unaryop.args.into_iter();
-                let expr = desugar(*args.next().unwrap());
-                Expr::UnaryOp(UnaryOp::new(unaryop.op, expr))
-            }
-            Expr::Call(call) => {
-                let obj = desugar(*call.obj);
-                let args = Self::desugar_args(desugar, call.args);
-                Expr::Call(Call::new(obj, call.attr_name, args))
-            }
-            Expr::Def(mut def) => {
-                let mut chunks = vec![];
-                for chunk in def.body.block.into_iter() {
-                    chunks.push(desugar(chunk));
-                }
-                if let Some(t_op) = def.sig.t_spec_op_mut() {
-                    // move the boxed expr out instead of deep-cloning it: the original
-                    // is overwritten right after, so the clone was pure waste.
-                    let t_spec_as_expr = std::mem::replace(
-                        t_op.t_spec_as_expr.as_mut(),
-                        Expr::Dummy(Dummy::new(None, Vec::new())),
-                    );
-                    *t_op.t_spec_as_expr = desugar(t_spec_as_expr);
-                }
-                if let Signature::Subr(mut subr) = def.sig {
-                    subr.params = Self::perform_desugar_params(desugar, subr.params);
-                    def.sig = Signature::Subr(subr);
-                }
-                let body = DefBody::new(def.body.op, Block::new(chunks), def.body.id);
-                Expr::Def(Self::desugar_open_poly_type_def(Def::new(def.sig, body)))
-            }
-            Expr::ClassDef(class_def) => {
-                let Expr::Def(def) = desugar(Expr::Def(class_def.def)) else {
-                    unreachable!()
-                };
-                let methods = class_def
-                    .methods_list
-                    .into_iter()
-                    .map(|method| enum_unwrap!(desugar(Expr::Methods(method)), Expr::Methods))
-                    .collect();
-                Expr::ClassDef(ClassDef::new(def, methods))
-            }
-            Expr::PatchDef(class_def) => {
-                let Expr::Def(def) = desugar(Expr::Def(class_def.def)) else {
-                    unreachable!()
-                };
-                let methods = class_def
-                    .methods_list
-                    .into_iter()
-                    .map(|method| enum_unwrap!(desugar(Expr::Methods(method)), Expr::Methods))
-                    .collect();
-                Expr::PatchDef(PatchDef::new(def, methods))
-            }
-            Expr::ReDef(mut redef) => {
-                let expr = desugar(*redef.expr);
-                if let Some(t_op) = &mut redef.t_spec {
-                    // move the boxed expr out instead of deep-cloning it: the original
-                    // is overwritten right after, so the clone was pure waste.
-                    let t_spec_as_expr = std::mem::replace(
-                        t_op.t_spec_as_expr.as_mut(),
-                        Expr::Dummy(Dummy::new(None, Vec::new())),
-                    );
-                    *t_op.t_spec_as_expr = desugar(t_spec_as_expr);
-                }
-                let attr = Self::perform_desugar_acc(desugar, redef.attr);
-                Expr::ReDef(ReDef::new(attr, redef.t_spec.map(|x| *x), expr))
-            }
-            Expr::Lambda(mut lambda) => {
-                let mut chunks = vec![];
-                for chunk in lambda.body.into_iter() {
-                    chunks.push(desugar(chunk));
-                }
-                if let Some(t_op) = &mut lambda.sig.return_t_spec {
-                    // move the boxed expr out instead of deep-cloning it: the original
-                    // is overwritten right after, so the clone was pure waste.
-                    let t_spec_as_expr = std::mem::replace(
-                        t_op.t_spec_as_expr.as_mut(),
-                        Expr::Dummy(Dummy::new(None, Vec::new())),
-                    );
-                    *t_op.t_spec_as_expr = desugar(t_spec_as_expr);
-                }
-                lambda.sig.params = Self::perform_desugar_params(desugar, lambda.sig.params);
-                let body = Block::new(chunks);
-                Expr::Lambda(Lambda::new(lambda.sig, lambda.op, body, lambda.id))
-            }
-            Expr::TypeAscription(tasc) => {
-                let expr = desugar(*tasc.expr);
-                let t_spec_as_expr = desugar(*tasc.t_spec.t_spec_as_expr);
-                let t_spec =
-                    TypeSpecWithOp::new(tasc.t_spec.op, tasc.t_spec.t_spec, t_spec_as_expr);
-                Expr::TypeAscription(expr.type_asc(t_spec).with_decorators(tasc.decorators))
-            }
-            Expr::Methods(method_defs) => {
-                let mut new_attrs = vec![];
-                for attr in method_defs.attrs.into_iter() {
-                    match attr {
-                        ClassAttr::Def(def) => {
-                            let mut chunks = vec![];
-                            for chunk in def.body.block.into_iter() {
-                                chunks.push(desugar(chunk));
-                            }
-                            let body = DefBody::new(def.body.op, Block::new(chunks), def.body.id);
-                            new_attrs.push(ClassAttr::Def(Def::new(def.sig, body)));
-                        }
-                        ClassAttr::Decl(decl) => {
-                            let expr = desugar(*decl.expr);
-                            let t_spec_as_expr = desugar(*decl.t_spec.t_spec_as_expr);
-                            let t_spec = TypeSpecWithOp::new(
-                                decl.t_spec.op,
-                                decl.t_spec.t_spec,
-                                t_spec_as_expr,
-                            );
-                            let decl = expr.type_asc(t_spec).with_decorators(decl.decorators);
-                            new_attrs.push(ClassAttr::Decl(decl));
-                        }
-                        ClassAttr::Doc(doc) => {
-                            new_attrs.push(ClassAttr::Doc(doc));
-                        }
-                    }
-                }
-                let new_attrs = ClassAttrs::from(new_attrs);
-                Expr::Methods(Methods::new(
-                    method_defs.id,
-                    method_defs.class,
-                    *method_defs.class_as_expr,
-                    method_defs.vis,
-                    new_attrs,
-                ))
-            }
+            Expr::Record(record) => Self::desugar_record(desugar, record),
+            Expr::DataPack(pack) => Self::desugar_data_pack(desugar, pack),
+            Expr::List(list) => Self::desugar_list(desugar, list),
+            Expr::Tuple(tuple) => Self::desugar_tuple(desugar, tuple),
+            Expr::Set(set) => Self::desugar_set(desugar, set),
+            Expr::Dict(dict) => Self::desugar_dict(desugar, dict),
+            Expr::BinOp(binop) => Self::desugar_bin_op(desugar, binop),
+            Expr::UnaryOp(unaryop) => Self::desugar_unary_op(desugar, unaryop),
+            Expr::Call(call) => Self::desugar_call(desugar, call),
+            Expr::Def(def) => Self::desugar_def(desugar, def),
+            Expr::ClassDef(class_def) => Self::desugar_class_def(desugar, class_def),
+            Expr::PatchDef(class_def) => Self::desugar_patch_def(desugar, class_def),
+            Expr::ReDef(redef) => Self::desugar_re_def(desugar, redef),
+            Expr::Lambda(lambda) => Self::desugar_lambda(desugar, lambda),
+            Expr::TypeAscription(tasc) => Self::desugar_type_ascription(desugar, tasc),
+            Expr::Methods(method_defs) => Self::desugar_methods(desugar, method_defs),
             Expr::Accessor(acc) => Expr::Accessor(Self::perform_desugar_acc(desugar, acc)),
-            Expr::Compound(exprs) => {
-                let mut chunks = vec![];
-                for chunk in exprs.into_iter() {
-                    chunks.push(desugar(chunk));
+            Expr::Compound(exprs) => Self::desugar_compound(desugar, exprs),
+            Expr::InlineModule(inline) => Self::desugar_inline_module(desugar, inline),
+            Expr::Dummy(exprs) => Self::desugar_dummy(desugar, exprs),
+        }
+    }
+
+    fn desugar_record(mut desugar: impl FnMut(Expr) -> Expr, record: Record) -> Expr {
+        match record {
+            Record::Normal(rec) => {
+                let mut new_attrs = vec![];
+                for attr in rec.attrs {
+                    new_attrs.push(enum_unwrap!(desugar(Expr::Def(attr)), Expr::Def));
                 }
-                Expr::Compound(Compound::new(chunks))
+                Expr::Record(Record::Normal(NormalRecord::new(
+                    rec.l_brace,
+                    rec.r_brace,
+                    RecordAttrs::new(new_attrs),
+                )))
             }
-            Expr::InlineModule(inline) => {
-                let mut chunks = vec![];
-                for chunk in inline.ast.module.into_iter() {
-                    chunks.push(desugar(chunk));
+            Record::Mixed(mixed) => {
+                let mut new_attrs = vec![];
+                for attr in mixed.attrs {
+                    match attr {
+                        RecordAttrOrIdent::Attr(attr) => {
+                            let attr = RecordAttrOrIdent::Attr(enum_unwrap!(
+                                desugar(Expr::Def(attr)),
+                                Expr::Def
+                            ));
+                            new_attrs.push(attr);
+                        }
+                        RecordAttrOrIdent::Ident(ident) => {
+                            new_attrs.push(RecordAttrOrIdent::Ident(ident));
+                        }
+                    }
                 }
-                let ast = AST::new(inline.ast.name, Module::new(chunks));
-                Expr::InlineModule(InlineModule::new(inline.input, ast, inline.import))
-            }
-            Expr::Dummy(exprs) => {
-                let loc = exprs.loc;
-                let mut chunks = vec![];
-                for chunk in exprs.into_iter() {
-                    chunks.push(desugar(chunk));
-                }
-                Expr::Dummy(Dummy::new(loc, chunks))
+                Expr::Record(Record::Mixed(MixedRecord::new(
+                    mixed.l_brace,
+                    mixed.r_brace,
+                    new_attrs,
+                )))
             }
         }
+    }
+
+    fn desugar_data_pack(mut desugar: impl FnMut(Expr) -> Expr, pack: DataPack) -> Expr {
+        let class = desugar(*pack.class);
+        let Expr::Record(args) = desugar(Expr::Record(pack.args)) else {
+            unreachable!()
+        };
+        Expr::DataPack(DataPack::new(class, pack.connector, args))
+    }
+
+    fn desugar_list(mut desugar: impl FnMut(Expr) -> Expr, list: List) -> Expr {
+        match list {
+            List::Normal(lis) => {
+                let (elems, ..) = lis.elems.deconstruct();
+                let elems = elems
+                    .into_iter()
+                    .map(|elem| PosArg::new(desugar(elem.expr)))
+                    .collect();
+                let elems = Args::pos_only(elems, None);
+                let lis = NormalList::new(lis.l_sqbr, lis.r_sqbr, elems);
+                Expr::List(List::Normal(lis))
+            }
+            List::WithLength(lis) => {
+                let elem = PosArg::new(desugar(lis.elem.expr));
+                let len = desugar(*lis.len);
+                let lis = ListWithLength::new(lis.l_sqbr, lis.r_sqbr, elem, len);
+                Expr::List(List::WithLength(lis))
+            }
+            List::Comprehension(lis) => {
+                let layout = lis.layout.map(|ex| desugar(*ex));
+                let generators = lis
+                    .generators
+                    .into_iter()
+                    .map(|(ident, generator)| (ident, desugar(generator)))
+                    .collect();
+                let guard = lis.guard.map(|ex| desugar(*ex));
+                let lis = ListComprehension::new(lis.l_sqbr, lis.r_sqbr, layout, generators, guard);
+                Expr::List(List::Comprehension(lis))
+            }
+        }
+    }
+
+    fn desugar_tuple(mut desugar: impl FnMut(Expr) -> Expr, tuple: Tuple) -> Expr {
+        match tuple {
+            Tuple::Normal(tup) => {
+                let (elems, _, _, _, paren) = tup.elems.deconstruct();
+                let elems = elems
+                    .into_iter()
+                    .map(|elem| PosArg::new(desugar(elem.expr)))
+                    .collect();
+                let new_tup = Args::pos_only(elems, paren);
+                let tup = NormalTuple::new(new_tup);
+                Expr::Tuple(Tuple::Normal(tup))
+            }
+            Tuple::Comprehension(tup) => {
+                let layout = tup.layout.map(|ex| desugar(*ex));
+                let generators = tup
+                    .generators
+                    .into_iter()
+                    .map(|(ident, generator)| (ident, desugar(generator)))
+                    .collect();
+                let guard = tup.guard.map(|ex| desugar(*ex));
+                let tup =
+                    TupleComprehension::new(tup.l_paren, tup.r_paren, layout, generators, guard);
+                Expr::Tuple(Tuple::Comprehension(tup))
+            }
+        }
+    }
+
+    fn desugar_set(mut desugar: impl FnMut(Expr) -> Expr, set: astSet) -> Expr {
+        match set {
+            astSet::Normal(set) => {
+                let (elems, ..) = set.elems.deconstruct();
+                let elems = elems
+                    .into_iter()
+                    .map(|elem| PosArg::new(desugar(elem.expr)))
+                    .collect();
+                let elems = Args::pos_only(elems, None);
+                let set = NormalSet::new(set.l_brace, set.r_brace, elems);
+                Expr::Set(astSet::Normal(set))
+            }
+            astSet::WithLength(set) => {
+                let elem = PosArg::new(desugar(set.elem.expr));
+                let len = desugar(*set.len);
+                let set = SetWithLength::new(set.l_brace, set.r_brace, elem, len);
+                Expr::Set(astSet::WithLength(set))
+            }
+            astSet::Comprehension(set) => {
+                let elem = set.layout.map(|ex| desugar(*ex));
+                let mut new_generators = vec![];
+                for (ident, generator) in set.generators.into_iter() {
+                    new_generators.push((ident, desugar(generator)));
+                }
+                let new_guard = set.guard.map(|ex| desugar(*ex));
+                let set = SetComprehension::new(
+                    set.l_brace,
+                    set.r_brace,
+                    elem,
+                    new_generators,
+                    new_guard,
+                );
+                Expr::Set(astSet::Comprehension(set))
+            }
+            astSet::Refinement(set) => {
+                let typ = desugar(*set.typ);
+                let pred = desugar(*set.pred);
+                let set = RefinementSet::new(set.l_brace, set.r_brace, set.var, typ, pred);
+                Expr::Set(astSet::Refinement(set))
+            }
+        }
+    }
+
+    fn desugar_dict(mut desugar: impl FnMut(Expr) -> Expr, dict: Dict) -> Expr {
+        match dict {
+            Dict::Normal(dic) => {
+                let new_kvs = dic
+                    .kvs
+                    .into_iter()
+                    .map(|elem| {
+                        let key = desugar(elem.key);
+                        let value = desugar(elem.value);
+                        KeyValue::new(key, value)
+                    })
+                    .collect();
+                let tup = NormalDict::new(dic.l_brace, dic.r_brace, new_kvs);
+                Expr::Dict(Dict::Normal(tup))
+            }
+            Dict::Comprehension(dic) => {
+                let key = desugar(dic.kv.key);
+                let value = desugar(dic.kv.value);
+                let mut new_generators = vec![];
+                for (ident, generator) in dic.generators.into_iter() {
+                    new_generators.push((ident, desugar(generator)));
+                }
+                let new_guard = dic.guard.map(|ex| desugar(*ex));
+                let dic = DictComprehension::new(
+                    dic.l_brace,
+                    dic.r_brace,
+                    KeyValue::new(key, value),
+                    new_generators,
+                    new_guard,
+                );
+                Expr::Dict(Dict::Comprehension(dic))
+            }
+        }
+    }
+
+    fn desugar_bin_op(mut desugar: impl FnMut(Expr) -> Expr, binop: BinOp) -> Expr {
+        let mut args = binop.args.into_iter();
+        let lhs = desugar(*args.next().unwrap());
+        let rhs = desugar(*args.next().unwrap());
+        Expr::BinOp(BinOp::new(binop.op, lhs, rhs))
+    }
+
+    fn desugar_unary_op(mut desugar: impl FnMut(Expr) -> Expr, unaryop: UnaryOp) -> Expr {
+        let mut args = unaryop.args.into_iter();
+        let expr = desugar(*args.next().unwrap());
+        Expr::UnaryOp(UnaryOp::new(unaryop.op, expr))
+    }
+
+    fn desugar_call(mut desugar: impl FnMut(Expr) -> Expr, call: Call) -> Expr {
+        let obj = desugar(*call.obj);
+        let args = Self::desugar_args(desugar, call.args);
+        Expr::Call(Call::new(obj, call.attr_name, args))
+    }
+
+    fn desugar_def(mut desugar: impl FnMut(Expr) -> Expr, mut def: Def) -> Expr {
+        let mut chunks = vec![];
+        for chunk in def.body.block.into_iter() {
+            chunks.push(desugar(chunk));
+        }
+        if let Some(t_op) = def.sig.t_spec_op_mut() {
+            // move the boxed expr out instead of deep-cloning it: the original
+            // is overwritten right after, so the clone was pure waste.
+            let t_spec_as_expr = std::mem::replace(
+                t_op.t_spec_as_expr.as_mut(),
+                Expr::Dummy(Dummy::new(None, Vec::new())),
+            );
+            *t_op.t_spec_as_expr = desugar(t_spec_as_expr);
+        }
+        if let Signature::Subr(mut subr) = def.sig {
+            subr.params = Self::perform_desugar_params(desugar, subr.params);
+            def.sig = Signature::Subr(subr);
+        }
+        let body = DefBody::new(def.body.op, Block::new(chunks), def.body.id);
+        Expr::Def(Self::desugar_open_poly_type_def(Def::new(def.sig, body)))
+    }
+
+    fn desugar_class_def(mut desugar: impl FnMut(Expr) -> Expr, class_def: ClassDef) -> Expr {
+        let Expr::Def(def) = desugar(Expr::Def(class_def.def)) else {
+            unreachable!()
+        };
+        let methods = class_def
+            .methods_list
+            .into_iter()
+            .map(|method| enum_unwrap!(desugar(Expr::Methods(method)), Expr::Methods))
+            .collect();
+        Expr::ClassDef(ClassDef::new(def, methods))
+    }
+
+    fn desugar_patch_def(mut desugar: impl FnMut(Expr) -> Expr, class_def: PatchDef) -> Expr {
+        let Expr::Def(def) = desugar(Expr::Def(class_def.def)) else {
+            unreachable!()
+        };
+        let methods = class_def
+            .methods_list
+            .into_iter()
+            .map(|method| enum_unwrap!(desugar(Expr::Methods(method)), Expr::Methods))
+            .collect();
+        Expr::PatchDef(PatchDef::new(def, methods))
+    }
+
+    fn desugar_re_def(mut desugar: impl FnMut(Expr) -> Expr, mut redef: ReDef) -> Expr {
+        let expr = desugar(*redef.expr);
+        if let Some(t_op) = &mut redef.t_spec {
+            // move the boxed expr out instead of deep-cloning it: the original
+            // is overwritten right after, so the clone was pure waste.
+            let t_spec_as_expr = std::mem::replace(
+                t_op.t_spec_as_expr.as_mut(),
+                Expr::Dummy(Dummy::new(None, Vec::new())),
+            );
+            *t_op.t_spec_as_expr = desugar(t_spec_as_expr);
+        }
+        let attr = Self::perform_desugar_acc(desugar, redef.attr);
+        Expr::ReDef(ReDef::new(attr, redef.t_spec.map(|x| *x), expr))
+    }
+
+    fn desugar_lambda(mut desugar: impl FnMut(Expr) -> Expr, mut lambda: Lambda) -> Expr {
+        let mut chunks = vec![];
+        for chunk in lambda.body.into_iter() {
+            chunks.push(desugar(chunk));
+        }
+        if let Some(t_op) = &mut lambda.sig.return_t_spec {
+            // move the boxed expr out instead of deep-cloning it: the original
+            // is overwritten right after, so the clone was pure waste.
+            let t_spec_as_expr = std::mem::replace(
+                t_op.t_spec_as_expr.as_mut(),
+                Expr::Dummy(Dummy::new(None, Vec::new())),
+            );
+            *t_op.t_spec_as_expr = desugar(t_spec_as_expr);
+        }
+        lambda.sig.params = Self::perform_desugar_params(desugar, lambda.sig.params);
+        let body = Block::new(chunks);
+        Expr::Lambda(Lambda::new(lambda.sig, lambda.op, body, lambda.id))
+    }
+
+    fn desugar_type_ascription(
+        mut desugar: impl FnMut(Expr) -> Expr,
+        tasc: TypeAscription,
+    ) -> Expr {
+        let expr = desugar(*tasc.expr);
+        let t_spec_as_expr = desugar(*tasc.t_spec.t_spec_as_expr);
+        let t_spec = TypeSpecWithOp::new(tasc.t_spec.op, tasc.t_spec.t_spec, t_spec_as_expr);
+        Expr::TypeAscription(expr.type_asc(t_spec).with_decorators(tasc.decorators))
+    }
+
+    fn desugar_methods(mut desugar: impl FnMut(Expr) -> Expr, method_defs: Methods) -> Expr {
+        let mut new_attrs = vec![];
+        for attr in method_defs.attrs.into_iter() {
+            match attr {
+                ClassAttr::Def(def) => {
+                    let mut chunks = vec![];
+                    for chunk in def.body.block.into_iter() {
+                        chunks.push(desugar(chunk));
+                    }
+                    let body = DefBody::new(def.body.op, Block::new(chunks), def.body.id);
+                    new_attrs.push(ClassAttr::Def(Def::new(def.sig, body)));
+                }
+                ClassAttr::Decl(decl) => {
+                    let expr = desugar(*decl.expr);
+                    let t_spec_as_expr = desugar(*decl.t_spec.t_spec_as_expr);
+                    let t_spec =
+                        TypeSpecWithOp::new(decl.t_spec.op, decl.t_spec.t_spec, t_spec_as_expr);
+                    let decl = expr.type_asc(t_spec).with_decorators(decl.decorators);
+                    new_attrs.push(ClassAttr::Decl(decl));
+                }
+                ClassAttr::Doc(doc) => {
+                    new_attrs.push(ClassAttr::Doc(doc));
+                }
+            }
+        }
+        let new_attrs = ClassAttrs::from(new_attrs);
+        Expr::Methods(Methods::new(
+            method_defs.id,
+            method_defs.class,
+            *method_defs.class_as_expr,
+            method_defs.vis,
+            new_attrs,
+        ))
+    }
+
+    fn desugar_compound(mut desugar: impl FnMut(Expr) -> Expr, exprs: Compound) -> Expr {
+        let mut chunks = vec![];
+        for chunk in exprs.into_iter() {
+            chunks.push(desugar(chunk));
+        }
+        Expr::Compound(Compound::new(chunks))
+    }
+
+    fn desugar_inline_module(mut desugar: impl FnMut(Expr) -> Expr, inline: InlineModule) -> Expr {
+        let mut chunks = vec![];
+        for chunk in inline.ast.module.into_iter() {
+            chunks.push(desugar(chunk));
+        }
+        let ast = AST::new(inline.ast.name, Module::new(chunks));
+        Expr::InlineModule(InlineModule::new(inline.input, ast, inline.import))
+    }
+
+    fn desugar_dummy(mut desugar: impl FnMut(Expr) -> Expr, exprs: Dummy) -> Expr {
+        let loc = exprs.loc;
+        let mut chunks = vec![];
+        for chunk in exprs.into_iter() {
+            chunks.push(desugar(chunk));
+        }
+        Expr::Dummy(Dummy::new(loc, chunks))
     }
 
     fn perform_desugar_params(mut desugar: impl FnMut(Expr) -> Expr, mut params: Params) -> Params {

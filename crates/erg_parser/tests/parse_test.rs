@@ -466,3 +466,26 @@ mod regression_tests {
         assert!(ast.contains("\"}\""), "AST: {ast}");
     }
 }
+
+/// A debug build must not need more than the 2 MiB a thread has by default for these: the
+/// functions that recurse for each level have to keep their frames small.
+#[test]
+fn deep_nesting() {
+    let sources = [
+        format!("x = {}\n", ["1"; 50].join(" + ")),
+        format!("x = 1{}\n", ".succ()".repeat(50)),
+        format!("x = {}1{}\n", "(".repeat(30), ")".repeat(30)),
+        format!("x = {}1{}\n", "[".repeat(20), "]".repeat(20)),
+        format!("f x = x\ny = {}1{}\n", "f(".repeat(16), ")".repeat(16)),
+        format!("f = {}1\n", "x -> ".repeat(35)),
+    ];
+    for src in sources {
+        let is_ok = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || erg_parser::parse::SimpleParser::parse(src).is_ok())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(is_ok);
+    }
+}

@@ -81,9 +81,10 @@
     __call__: (iterable: Iterable(T)) -> .Pairwise(T)
 .pairwise: |T|(iterable: Iterable(T)) -> .Pairwise(T)
 
-# .Startmap = 'startmap': ClassType
-# .Startmap.
-#     __call__: |T|(function: (T) -> T, iterable: Iterable T) -> Iterable T
+.starmap: |A, B, R|(function: (A, B) -> R, iterable: Iterable((A, B),)) -> Iterable(R)
+
+@since("3.12")
+.batched: |T|(iterable: Iterable(T), n: Nat) -> Iterable([T; _])
 
 .Takewhile = 'takewhile': (T: Type) -> ClassType
 .Takewhile(T) <: Output T

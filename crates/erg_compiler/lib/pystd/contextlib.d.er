@@ -1,5 +1,11 @@
 .contextmanager: |F <: GenericCallable|(F) -> F
-.closing!: |T|(thing: Structural { .close = (self: T) -> Obj }) => NoneType
+.asynccontextmanager: |F <: GenericCallable|(F) -> F
+.closing!: (thing: Structural { .close! = (self: Never) => Obj }) => ContextManager
+.nullcontext: (enter_result := Obj) -> ContextManager
+.suppress: (*exceptions: ClassType) -> ContextManager
+.redirect_stdout!: (new_target: Obj) => ContextManager
+.redirect_stderr!: (new_target: Obj) => ContextManager
+.chdir!: (path: PathLike) => ContextManager
 
 .ExitStack!: ClassType
 .ExitStack! <: ContextManager

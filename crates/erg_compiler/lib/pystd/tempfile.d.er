@@ -2,6 +2,7 @@ io = pyimport "io"
 
 ._TemporaryFileWrapper!: ClassType
 ._TemporaryFileWrapper! <: FileLike!
+._TemporaryFileWrapper! <: ContextManager
 ._TemporaryFileWrapper!.
     name: Str
     delete: Bool
@@ -16,7 +17,7 @@ io = pyimport "io"
     suffix := Str,
     prefix := Str,
     dir := Str,
-) -> ._TemporaryFileWrapper!
+) => ._TemporaryFileWrapper!
 
 .NamedTemporaryFile!: (
     mode := Str,
@@ -27,15 +28,35 @@ io = pyimport "io"
     prefix := Str,
     dir := Str,
     delete := Bool,
-) -> ._TemporaryFileWrapper!
+) => ._TemporaryFileWrapper!
+
+.TMP_MAX: Nat
+
+.SpooledTemporaryFile!: ClassType
+.SpooledTemporaryFile! <: FileLike!
+.SpooledTemporaryFile! <: ContextManager
+.SpooledTemporaryFile!.
+    __call__: (
+        max_size := Nat,
+        mode := Str,
+        buffering := Int,
+        encoding := Str,
+        newline := Str,
+        suffix := Str,
+        prefix := Str,
+        dir := Str,
+    ) -> .SpooledTemporaryFile!
+    rollover!: (self: .SpooledTemporaryFile!) => NoneType
 
 .TemporaryDirectory!: ClassType
+.TemporaryDirectory! <: ContextManager
 .TemporaryDirectory!.
     name: Str
     __call__: (
         suffix := Str,
         prefix := Str,
         dir := Str,
+        ignore_cleanup_errors := Bool,
     ) -> .TemporaryDirectory!
     cleanup!: (self: .TemporaryDirectory!) => NoneType
 
@@ -44,12 +65,12 @@ io = pyimport "io"
     prefix := Str,
     dir := Str,
     text := Bool,
-) -> (Nat, Str)
+) => (Nat, Str)
 .mkdtemp!: (
     suffix := Str,
     prefix := Str,
     dir := Str,
-) -> Str
+) => Str
 
 .gettempdir!: () => Str
 .gettempdirb!: () => Bytes

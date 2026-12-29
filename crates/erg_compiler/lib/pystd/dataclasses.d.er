@@ -27,3 +27,23 @@
 ) -> (Obj -> Obj)
 
 .Field: ClassType
+.Field.
+    name: Str
+    type: Obj
+    default: Obj
+    default_factory: Obj
+    init: Bool
+    repr: Bool
+    hash: Bool or NoneType
+    compare: Bool
+    kw_only: Bool
+
+.InitVar: ClassType
+.FrozenInstanceError: ClassType
+.FrozenInstanceError <: AttributeError
+
+.fields: (class_or_instance: Obj) -> HomogenousTuple(.Field)
+.asdict: (obj: Obj, dict_factory := GenericCallable) -> {Str: Obj}
+.astuple: (obj: Obj, tuple_factory := GenericCallable) -> HomogenousTuple(Obj)
+.replace: |T: Type|(obj: T, **changes: Obj) -> T
+.make_dataclass: (cls_name: Str, fields: Iterable(Obj)) -> ((*args: Obj, **kwargs: Obj) -> Obj)

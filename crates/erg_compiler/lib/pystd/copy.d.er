@@ -1,3 +1,6 @@
 .copy: |T: Type|(x: T) -> T
 .deepcopy: |T: Type|(x: T) -> T
 .Error: ClassType
+.Error <: Exception
+@since("3.13")
+.replace: |T: Type|(obj: T, **changes: Obj) -> T

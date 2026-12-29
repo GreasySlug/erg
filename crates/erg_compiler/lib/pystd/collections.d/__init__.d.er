@@ -9,23 +9,23 @@
     ) -> (*Obj, **Obj) -> NamedTuple
 .Deque! = 'deque': ClassType
 .Deque!|<: Sized|.
-    __len__: (self: Ref .Deque!) -> Nat
+    __len__: (self: Ref(.Deque!)) -> Nat
 .Deque!.
     maxlen: Nat or NoneType
     __call__: (iterable := Iterable(Obj)) -> Deque!
     append!: (self: RefMut(.Deque!), x: Obj) => NoneType
     appendleft!: (self: RefMut(.Deque!), x: Obj) => NoneType
-    clear!: (self: RefMut .Deque!) => NoneType
-    copy: (self: Ref .Deque!) -> Deque!
+    clear!: (self: RefMut(.Deque!)) => NoneType
+    copy: (self: Ref(.Deque!)) -> Deque!
     count: (self: Ref(.Deque!), x: Obj) -> Nat
     extend!: (self: RefMut(.Deque!), iterable: Iterable(Obj)) => NoneType
     extendleft!: (self: RefMut(.Deque!), iterable: Iterable(Obj)) => NoneType
     index: (self: Ref(.Deque!), x: Obj, start := Nat, stop := Nat) -> Nat
     insert!: (self: RefMut(.Deque!), i: Nat, x: Obj) => NoneType
     pop!: (self: RefMut(.Deque!), i := Nat) -> Obj
-    popleft!: (self: RefMut .Deque!) -> Obj
+    popleft!: (self: RefMut(.Deque!)) -> Obj
     remove!: (self: RefMut(.Deque!), value: Obj) => NoneType
-    reverse!: (self: RefMut .Deque!) => NoneType
+    reverse!: (self: RefMut(.Deque!)) => NoneType
     rotate!: (self: RefMut(.Deque!), n := Int) => NoneType
 
 .ChainMap: ClassType
@@ -39,7 +39,7 @@
 .Counter! <: Dict! {Obj: Int}
 .Counter!.
     __call__: (iterable_or_mapping := Iterable(Obj) or Mapping(Obj, Obj), **kwargs: Obj) -> Counter!
-    elements: (self: Ref Counter!) -> Iterable(Obj)
+    elements: (self: Ref(Counter!)) -> Iterable(Obj)
     most_common: (self: Ref(Counter!), n := Nat or NoneType) -> List((Obj, Int))
     subtract!: (
         self: RefMut(Counter!), iterable_or_mapping := Iterable(Obj) or Mapping(Obj, Obj)

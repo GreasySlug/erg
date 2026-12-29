@@ -1,6 +1,22 @@
 .b64encode: (s: Bytes, altchars := Bytes) -> Bytes
-.b64decode: (s: Bytes, altchars := Bytes, validate := Bool) -> Bytes
+.b64decode: (s: Bytes or Str, altchars := Bytes, validate := Bool) -> Bytes
 .b32encode: (s: Bytes) -> Bytes
-.b32decode: (s: Bytes, casefold := Bool, map01 := { Str: Str }) -> Bytes
+.b32decode: (s: Bytes or Str, casefold := Bool, map01 := Bytes or Str or NoneType) -> Bytes
 .b16encode: (s: Bytes) -> Bytes
-.b16decode: (s: Bytes, casefold := Bool) -> Bytes
+.b16decode: (s: Bytes or Str, casefold := Bool) -> Bytes
+.standard_b64encode: (s: Bytes) -> Bytes
+.standard_b64decode: (s: Bytes or Str) -> Bytes
+.urlsafe_b64encode: (s: Bytes) -> Bytes
+.urlsafe_b64decode: (s: Bytes or Str) -> Bytes
+.b32hexencode: (s: Bytes) -> Bytes
+.b32hexdecode: (s: Bytes or Str, casefold := Bool) -> Bytes
+.a85encode: (b: Bytes, foldspaces := Bool, wrapcol := Nat, pad := Bool, adobe := Bool) -> Bytes
+.a85decode: (b: Bytes or Str, foldspaces := Bool, adobe := Bool, ignorechars := Bytes) -> Bytes
+.b85encode: (b: Bytes, pad := Bool) -> Bytes
+.b85decode: (b: Bytes or Str) -> Bytes
+@since("3.13")
+.z85encode: (s: Bytes) -> Bytes
+@since("3.13")
+.z85decode: (s: Bytes or Str) -> Bytes
+.encodebytes: (s: Bytes) -> Bytes
+.decodebytes: (s: Bytes) -> Bytes

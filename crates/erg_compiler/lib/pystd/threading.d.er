@@ -4,21 +4,107 @@
     daemon: Bool
     ident: Nat or NoneType # TODO: Pos or NoneType
     native_id: Nat or NoneType
+    __call__: (
+        group := NoneType,
+        target := GenericCallable or NoneType,
+        name := Str or NoneType,
+        args := Iterable(Obj),
+        kwargs := {Str: Obj} or NoneType,
+        daemon := Bool or NoneType,
+    ) -> .Thread!
     start!: (self: .Thread!) => NoneType
     run!: (self: .Thread!) => NoneType
-    join!: (self: .Thread!, timeout := Nat or NoneType) => NoneType
+    join!: (self: .Thread!, timeout := Int or Float or NoneType) => NoneType
     is_alive: (self: .Thread!) -> Bool
 
 .Local! = 'local': ClassType
+.Local!.
+    __call__: () -> .Local!
 
 .Lock!: ClassType
+.Lock! <: ContextManager
+.Lock!.
+    __call__: () -> .Lock!
+    acquire!: (self: .Lock!, blocking := Bool, timeout := Int or Float) => Bool
+    release!: (self: .Lock!) => NoneType
+    locked!: (self: .Lock!) => Bool
 .RLock!: ClassType
+.RLock! <: ContextManager
+.RLock!.
+    __call__: () -> .RLock!
+    acquire!: (self: .RLock!, blocking := Bool, timeout := Int or Float) => Bool
+    release!: (self: .RLock!) => NoneType
 .Condition!: ClassType
+.Condition! <: ContextManager
+.Condition!.
+    __call__: (lock := .Lock! or .RLock! or NoneType) -> .Condition!
+    acquire!: (self: .Condition!, blocking := Bool, timeout := Int or Float) => Bool
+    release!: (self: .Condition!) => NoneType
+    wait!: (self: .Condition!, timeout := Int or Float or NoneType) => Bool
+    wait_for!: (
+        self: .Condition!, predicate: () => Bool, timeout := Int or Float or NoneType
+    ) => Bool
+    notify!: (self: .Condition!, n := Nat) => NoneType
+    notify_all!: (self: .Condition!) => NoneType
 .Semaphore!: ClassType
+.Semaphore! <: ContextManager
+.Semaphore!.
+    __call__: (value := Nat) -> .Semaphore!
+    acquire!: (self: .Semaphore!, blocking := Bool, timeout := Int or Float or NoneType) => Bool
+    release!: (self: .Semaphore!, n := Nat) => NoneType
 .BoundedSemaphore!: ClassType
+.BoundedSemaphore! <: .Semaphore!
+.BoundedSemaphore!.
+    __call__: (value := Nat) -> .BoundedSemaphore!
 .Event!: ClassType
+.Event!.
+    __call__: () -> .Event!
+    is_set!: (self: .Event!) => Bool
+    set!: (self: .Event!) => NoneType
+    clear!: (self: .Event!) => NoneType
+    wait!: (self: .Event!, timeout := Int or Float or NoneType) => Bool
 .Timer!: ClassType
+.Timer! <: .Thread!
+.Timer!.
+    __call__: (
+        interval: Int or Float,
+        function: GenericCallable,
+        args := Iterable(Obj) or NoneType,
+        kwargs := {Str: Obj} or NoneType,
+    ) -> .Timer!
+    cancel!: (self: .Timer!) => NoneType
 .Barrier!: ClassType
+.Barrier!.
+    parties: Nat
+    n_waiting: Nat
+    broken: Bool
+    __call__: (
+        parties: Nat, action := GenericCallable or NoneType, timeout := Int or Float or NoneType
+    ) -> .Barrier!
+    wait!: (self: .Barrier!, timeout := Int or Float or NoneType) => Nat
+    reset!: (self: .Barrier!) => NoneType
+    abort!: (self: .Barrier!) => NoneType
 .BrokenBarrierError: ClassType
+.BrokenBarrierError <: Exception
+.ThreadError: ClassType
+.ThreadError <: Exception
+.ExceptHookArgs: ClassType
+
+.TIMEOUT_MAX: Float
 
 .active_count!: () => Nat
+.current_thread!: () => .Thread!
+.main_thread!: () => .Thread!
+.enumerate!: () => [.Thread!; _]
+.get_ident!: () => Nat
+.get_native_id!: () => Nat
+.stack_size!: (size := Nat) => Nat
+.settrace!: (func: GenericCallable or NoneType) => NoneType
+.setprofile!: (func: GenericCallable or NoneType) => NoneType
+.gettrace!: () => GenericCallable or NoneType
+.getprofile!: () => GenericCallable or NoneType
+@since("3.12")
+.settrace_all_threads!: (func: GenericCallable or NoneType) => NoneType
+@since("3.12")
+.setprofile_all_threads!: (func: GenericCallable or NoneType) => NoneType
+.excepthook!: (args: .ExceptHookArgs) => NoneType

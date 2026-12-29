@@ -1,6 +1,8 @@
 .heappush!: |T: Type|(heap: Iterable(T), item: T) => NoneType # TODO: Push!
 .heappop!: |T: Type|(heap: Iterable(T)) => T # TODO: Pop!
 .heappushpop!: |T: Type|(heap: Iterable(T), item: T) => T # TODO: Push! and Pop!
+.heapreplace!: |T: Type|(heap: Iterable(T), item: T) => T # TODO: Pop! and Push!
 .heapify!: (heap: List(Obj, _)) => NoneType
-.nlargest: |T: Type|(n: Int, iterable: Iterable(T)) -> [T; _]
-.nsmallest: |T: Type|(n: Int, iterable: Iterable(T)) -> [T; _]
+.nlargest: |T: Type|(n: Int, iterable: Iterable(T), key := T -> Obj) -> [T; _]
+.merge: |T: Type|(*iterables: Iterable(T), key := T -> Obj, reverse := Bool) -> Iterator(T)
+.nsmallest: |T: Type|(n: Int, iterable: Iterable(T), key := T -> Obj) -> [T; _]

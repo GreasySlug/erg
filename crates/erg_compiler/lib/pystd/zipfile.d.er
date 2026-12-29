@@ -1,18 +1,74 @@
+.ZIP_STORED: Nat
+.ZIP_DEFLATED: Nat
+.ZIP_BZIP2: Nat
+.ZIP_LZMA: Nat
+
+.BadZipFile: ClassType
+.BadZipFile <: Exception
+.LargeZipFile: ClassType
+.LargeZipFile <: Exception
+
+.ZipInfo: ClassType
+.ZipInfo.
+    __call__: (filename := Str, date_time := (Nat, Nat, Nat, Nat, Nat, Nat)) -> .ZipInfo
+    filename: Str
+    date_time: (Nat, Nat, Nat, Nat, Nat, Nat)
+    compress_type: Nat
+    comment: Bytes
+    file_size: Nat
+    compress_size: Nat
+    CRC: Nat
+    is_dir: (self: .ZipInfo) -> Bool
+
 .ZipFile!: ClassType
-.ZipFile! <: FileLike!
-
+.ZipFile! <: ContextManager
 .ZipFile!.
-    __call__: (path: PathLike or FileLike!, mode := Str) => .ZipFile!
-    open!: (name: PathLike, mode := Str) => .ZipFile!
-    add!: (
-        self: RefMut(.ZipFile!), name: PathLike, arcname: PathLike or NoneType := NoneType,
-        recursive := Bool
+    filename: Str or NoneType
+    comment: Bytes
+    __call__: (
+        file: PathLike or FileLike!,
+        mode := Str,
+        compression := Nat,
+        allowZip64 := Bool,
+        compresslevel := Int or NoneType,
+    ) => .ZipFile!
+    open!: (
+        self: RefMut(.ZipFile!), name: Str or .ZipInfo, mode := Str, pwd := Bytes or NoneType
+    ) => File!
+    read!: (self: Ref(.ZipFile!), name: Str or .ZipInfo, pwd := Bytes or NoneType) => Bytes
+    write!: (
+        self: RefMut(.ZipFile!),
+        filename: PathLike,
+        arcname := PathLike or NoneType,
+        compress_type := Nat or NoneType,
+        compresslevel := Int or NoneType,
     ) => NoneType
-    close!: (self: .ZipFile!,) => NoneType
+    writestr!: (
+        self: RefMut(.ZipFile!),
+        zinfo_or_arcname: Str or .ZipInfo,
+        data: Str or Bytes,
+        compress_type := Nat or NoneType,
+        compresslevel := Int or NoneType,
+    ) => NoneType
+    mkdir!: (self: RefMut(.ZipFile!), zinfo_or_directory: Str or .ZipInfo, mode := Nat) => NoneType
+    close!: (self: RefMut(.ZipFile!)) => NoneType
+    extract!: (
+        self: Ref(.ZipFile!),
+        member: Str or .ZipInfo,
+        path := PathLike or NoneType,
+        pwd := Bytes or NoneType,
+    ) => Str
     extractall!: (
-        self: RefMut(.ZipFile!), path := PathLike, members: [Str; _] or NoneType := NoneType,
-        numeric_owner := Bool
+        self: Ref(.ZipFile!),
+        path := PathLike or NoneType,
+        members := Iterable(Str) or NoneType,
+        pwd := Bytes or NoneType,
     ) => NoneType
-    namelist: (self: Ref(.ZipFile!),) -> [Str; _]
+    getinfo: (self: Ref(.ZipFile!), name: Str) -> .ZipInfo
+    infolist: (self: Ref(.ZipFile!)) -> [.ZipInfo; _]
+    namelist: (self: Ref(.ZipFile!)) -> [Str; _]
+    printdir!: (self: Ref(.ZipFile!)) => NoneType
+    setpassword!: (self: RefMut(.ZipFile!), pwd: Bytes) => NoneType
+    testzip!: (self: Ref(.ZipFile!)) => Str or NoneType
 
-.is_zipfile: (name: Str or File!,) -> Bool
+.is_zipfile!: (filename: PathLike or FileLike!) => Bool

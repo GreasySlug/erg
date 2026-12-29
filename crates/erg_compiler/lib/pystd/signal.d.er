@@ -5,6 +5,23 @@
 .SIGALRM: .Signals
 .SIGBREAK: .Signals
 .SIGBUS: .Signals
+.SIGABRT: .Signals
+.SIGEMT: .Signals
+.SIGINFO: .Signals
+.SIGIO: .Signals
+.SIGIOT: .Signals
+.SIGPROF: .Signals
+.SIGQUIT: .Signals
+.SIGSTOP: .Signals
+.SIGSYS: .Signals
+.SIGTRAP: .Signals
+.SIGTSTP: .Signals
+.SIGTTIN: .Signals
+.SIGTTOU: .Signals
+.SIGURG: .Signals
+.SIGVTALRM: .Signals
+.SIGXCPU: .Signals
+.SIGXFSZ: .Signals
 .SIGCHLD: .Signals
 .SIGCLD: .Signals
 .SIGCONT: .Signals
@@ -44,3 +61,9 @@
 .strsignal: (signal: .Signals) -> Str
 .pause!: () => NoneType
 .signal!: (signal: .Signals, handler: GenericCallable) => .Handlers
+.raise_signal!: (signalnum: .Signals) => NoneType
+.setitimer!: (which: Int, seconds: Int or Float, interval := Int or Float) => (Float, Float)
+.getitimer!: (which: Int) => (Float, Float)
+.siginterrupt!: (signalnum: .Signals, flag: Bool) => NoneType
+.default_int_handler!: (signalnum: Int, frame: Obj) => Never
+.valid_signals: () -> {.Signals; _}

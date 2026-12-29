@@ -1994,6 +1994,16 @@ fn exec_cmp_narrowing_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_pystd_classes() -> Result<(), ()> {
+    expect_success("tests/should_ok/pystd_classes.er", 0)
+}
+
+#[test]
+fn exec_pystd_classes_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/pystd_classes.er", 0, 5)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

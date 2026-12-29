@@ -1,15 +1,112 @@
-._StoreAction: ClassType
+.Action: ClassType
+.Action.
+    dest: Str
+    required: Bool
+    help: Str or NoneType
 
-.ArgumentParser!: ClassType
-.new = 'ArgumentParser': (description := Str, prog := Str) -> .ArgumentParser!
-.ArgumentParser!.
+.HelpFormatter: ClassType
+.RawDescriptionHelpFormatter: ClassType
+.RawDescriptionHelpFormatter <: .HelpFormatter
+.RawTextHelpFormatter: ClassType
+.RawTextHelpFormatter <: .RawDescriptionHelpFormatter
+.ArgumentDefaultsHelpFormatter: ClassType
+.ArgumentDefaultsHelpFormatter <: .HelpFormatter
+.MetavarTypeHelpFormatter: ClassType
+.MetavarTypeHelpFormatter <: .HelpFormatter
+
+.ArgumentError: ClassType
+.ArgumentError <: Exception
+.ArgumentTypeError: ClassType
+.ArgumentTypeError <: Exception
+
+.BooleanOptionalAction: ClassType
+.BooleanOptionalAction <: .Action
+
+.ONE_OR_MORE: Str
+.OPTIONAL: Str
+.PARSER: Str
+.REMAINDER: Str
+.SUPPRESS: Str
+.ZERO_OR_MORE: Str
+
+# an argument group is one as well
+._ActionsContainer!: ClassType
+._ActionsContainer!.
     add_argument!: (
-        name: Str, # TODO: var-args
-        action := Str or NoneType,
-        default := Obj or NoneType,
-        type := Type,
+        self: RefMut(._ActionsContainer!),
+        *name_or_flags: Str,
+        action := Str or ClassType,
+        nargs := Nat or Str or NoneType,
+        const := Obj,
+        default := Obj,
+        type := GenericCallable or Type,
+        choices := Obj,
         required := Bool,
         help := Str or NoneType,
-        choices := Obj or NoneType,
-    ) => ._StoreAction
-    .parse_args!: (args := Str or [Str; _] or NoneType,) => Obj # TODO: type with dependent types
+        metavar := Str or [Str; _] or NoneType,
+        dest := Str or NoneType,
+        version := Str,
+    ) => .Action
+    add_argument_group!: (
+        self: RefMut(._ActionsContainer!), title := Str or NoneType, description := Str or NoneType
+    ) => ._ActionsContainer!
+    add_mutually_exclusive_group!: (
+        self: RefMut(._ActionsContainer!), required := Bool
+    ) => ._ActionsContainer!
+    set_defaults!: (self: RefMut(._ActionsContainer!), **kwargs: Obj) => NoneType
+    get_default: (self: Ref(._ActionsContainer!), dest: Str) -> Obj
+
+.ArgumentParser!: ClassType
+.ArgumentParser! <: ._ActionsContainer!
+.new = 'ArgumentParser': (description := Str, prog := Str) -> .ArgumentParser!
+.ArgumentParser!.
+    prog: Str
+    usage: Str or NoneType
+    description: Str or NoneType
+    epilog: Str or NoneType
+    __call__: (
+        prog := Str or NoneType,
+        usage := Str or NoneType,
+        description := Str or NoneType,
+        epilog := Str or NoneType,
+        parents := [.ArgumentParser!; _],
+        formatter_class := ClassType,
+        prefix_chars := Str,
+        fromfile_prefix_chars := Str or NoneType,
+        argument_default := Obj,
+        conflict_handler := Str,
+        add_help := Bool,
+        allow_abbrev := Bool,
+        exit_on_error := Bool,
+    ) -> .ArgumentParser!
+    # The attributes of what is returned depend on the arguments that were added
+    # TODO: type with dependent types
+    parse_args!: (self: Ref(.ArgumentParser!), args := [Str; _] or NoneType) => Obj
+    parse_known_args!: (
+        self: Ref(.ArgumentParser!), args := [Str; _] or NoneType
+    ) => (Obj, [Str; _])
+    add_subparsers!: (
+        self: RefMut(.ArgumentParser!),
+        title := Str,
+        description := Str or NoneType,
+        dest := Str or NoneType,
+        required := Bool,
+        help := Str or NoneType,
+        metavar := Str or NoneType,
+    ) => ._SubParsersAction!
+    print_help!: (self: Ref(.ArgumentParser!)) => NoneType
+    print_usage!: (self: Ref(.ArgumentParser!)) => NoneType
+    format_help: (self: Ref(.ArgumentParser!)) -> Str
+    format_usage: (self: Ref(.ArgumentParser!)) -> Str
+    error!: (self: Ref(.ArgumentParser!), message: Str) => Never
+    exit!: (self: Ref(.ArgumentParser!), status := Int, message := Str or NoneType) => Never
+
+._SubParsersAction!: ClassType
+._SubParsersAction!.
+    add_parser!: (
+        self: RefMut(._SubParsersAction!),
+        name: Str,
+        help := Str or NoneType,
+        aliases := [Str; _],
+        description := Str or NoneType,
+    ) => .ArgumentParser!

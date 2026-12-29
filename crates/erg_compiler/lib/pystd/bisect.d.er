@@ -1,3 +1,6 @@
-.bisect: |T|(a: [T; _], x: T) -> Nat
-.bisect_left: |T|(a: [T; _], x: T) -> Nat
-.bisect_right: |T|(a: [T; _], x: T) -> Nat
+.bisect: |T|(a: [T; _], x: T, lo := Nat, hi := Nat or NoneType) -> Nat
+.bisect_left: |T|(a: [T; _], x: T, lo := Nat, hi := Nat or NoneType) -> Nat
+.bisect_right: |T|(a: [T; _], x: T, lo := Nat, hi := Nat or NoneType) -> Nat
+.insort!: |T|(a: RefMut(List!(T, _)), x: T, lo := Nat, hi := Nat or NoneType) => NoneType
+.insort_left!: |T|(a: RefMut(List!(T, _)), x: T, lo := Nat, hi := Nat or NoneType) => NoneType
+.insort_right!: |T|(a: RefMut(List!(T, _)), x: T, lo := Nat, hi := Nat or NoneType) => NoneType

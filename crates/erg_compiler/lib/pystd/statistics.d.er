@@ -1,21 +1,49 @@
-# TODO: Real
-.mean: |T <: Float|(data: Iterable(T)) -> T
-.fmean: (data: Iterable(Float), weights := Iterable(Float)) -> Float
-.geometric_mean: (data: Iterable(Float)) -> Float
-.harmonic_mean: (data: Iterable(Float), weights := Iterable(Float)) -> Float
-.median: (data: Iterable(Float)) -> Float
-.median_low: (data: Iterable(Float)) -> Float
-.median_high: (data: Iterable(Float)) -> Float
-.median_grouped: (data: Iterable(Float), interval: Float) -> Float
-.mode: (data: Iterable(Float)) -> Float
-.multimode: (data: Iterable(Float)) -> Iterable(Float)
-.pstdev: (data: Iterable(Float), mu := Float) -> Float
-.pvariance: (data: Iterable(Float), mu := Float) -> Float
-.stdev: (data: Iterable(Float), xbar := Float) -> Float
-.variance: (data: Iterable(Float), xbar := Float) -> Float
-.quantiles: (data: Iterable(Float), n := Nat, method := Str) -> [Float; _]
-.covariance: (x: Iterable(Float), y: Iterable(Float)) -> Float
-.correlation: (x: Iterable(Float), y: Iterable(Float), method := Str) -> Float
+# The result for integers is an integer where it is a whole number.
+# TODO: Ratio
+.mean: ((data: Iterable(Int)) -> Int or Float) \
+    and ((data: Iterable(Float)) -> Float)
+.fmean: (data: Iterable(Int or Float), weights := Iterable(Int or Float)) -> Float
+.geometric_mean: (data: Iterable(Int or Float)) -> Float
+.harmonic_mean: ((data: Iterable(Int), weights := Iterable(Int or Float)) -> Int or Float) \
+    and ((data: Iterable(Float), weights := Iterable(Int or Float)) -> Float)
+.median: ((data: Iterable(Int)) -> Int or Float) \
+    and ((data: Iterable(Float)) -> Float)
+.median_low: ((data: Iterable(Int)) -> Int) \
+    and ((data: Iterable(Float)) -> Float)
+.median_high: ((data: Iterable(Int)) -> Int) \
+    and ((data: Iterable(Float)) -> Float)
+.median_grouped: (data: Iterable(Int or Float), interval := Int or Float) -> Float
+.mode: |T: Type|(data: Iterable(T)) -> T
+.multimode: |T: Type|(data: Iterable(T)) -> [T; _]
+.pstdev: (data: Iterable(Int or Float), mu := Int or Float) -> Float
+.pvariance: ((data: Iterable(Int), mu := Int or Float) -> Int or Float) \
+    and ((data: Iterable(Float), mu := Int or Float) -> Float)
+.stdev: (data: Iterable(Int or Float), xbar := Int or Float) -> Float
+.variance: ((data: Iterable(Int), xbar := Int or Float) -> Int or Float) \
+    and ((data: Iterable(Float), xbar := Int or Float) -> Float)
+.quantiles: (data: Iterable(Int or Float), n := Nat, method := Str) -> [Float; _]
+.covariance: (x: Iterable(Int or Float), y: Iterable(Int or Float)) -> Float
+.correlation: (x: Iterable(Int or Float), y: Iterable(Int or Float), method := Str) -> Float
 .linear_regression: (
-    x: Iterable(Float), y: Iterable(Float), proportional := Bool
-) -> NamedTuple { .slope = Float; intercept = Float }
+    x: Iterable(Int or Float), y: Iterable(Int or Float), proportional := Bool
+) -> NamedTuple { .slope = Float; .intercept = Float }
+
+.StatisticsError: ClassType
+.StatisticsError <: Exception
+
+.NormalDist: ClassType
+.NormalDist.
+    __call__: (mu := Int or Float, sigma := Int or Float) -> .NormalDist
+    from_samples: (data: Iterable(Int or Float)) -> .NormalDist
+    mean: Float
+    median: Float
+    mode: Float
+    stdev: Float
+    variance: Float
+    samples!: (self: .NormalDist, n: Nat, seed := Obj) => [Float; _]
+    pdf: (self: .NormalDist, x: Int or Float) -> Float
+    cdf: (self: .NormalDist, x: Int or Float) -> Float
+    inv_cdf: (self: .NormalDist, p: Float) -> Float
+    overlap: (self: .NormalDist, other: .NormalDist) -> Float
+    quantiles: (self: .NormalDist, n := Nat) -> [Float; _]
+    zscore: (self: .NormalDist, x: Int or Float) -> Float

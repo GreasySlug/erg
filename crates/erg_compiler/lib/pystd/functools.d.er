@@ -4,7 +4,9 @@
 .lru_cache: (|T <: Proc|(user_function: T) -> T) and |T <: Proc|(maxsize := Int, typed := Bool) -> (T -> T)
 .total_ordering: (cls: ClassType) -> ClassType
 .reduce: |T: Type|(function: (T, T) -> T, iterable: Iterable(T), initializer := T) -> T
-.partial: |T: Type|(func!: T => T, *args: T, **kwargs: T) -> T
+# TODO: the parameters that are left and the return type. An overload that says them for
+# `partial(f, x)` is never chosen beside this one, which keyword arguments need
+.partial: (func: GenericCallable, *args: Obj, **kwargs: Obj) -> ((*args: Obj, **kwargs: Obj) -> Obj)
 .partialmethod: |T: Type|(func!: T => T, *args: T, **kwargs: T) -> T
 .singledispatch: |C <: GenericCallable|(function: C) -> C
 .singledispatchmethod: |C <: GenericCallable|(function: C) -> C
@@ -12,6 +14,5 @@
     wrapper: T, wrapped: T, assigned := Iterable(Str), updated := Iterable(Str)
 ) -> T
 .wraps: |T: Type|(wrapped: T, assigned := Iterable(Str), updated := Iterable(Str)) -> (T -> T)
-
-.Partial = 'partial': ClassType
-.PartialMethod = 'partialmethod': ClassType
+.WRAPPER_ASSIGNMENTS: GenericTuple
+.WRAPPER_UPDATES: GenericTuple

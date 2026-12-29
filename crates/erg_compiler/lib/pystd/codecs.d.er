@@ -13,27 +13,27 @@
 
 .StreamReader!: ClassType
 .StreamReader!.
-    read!: (self: RefMut StreamReader!, size := Int, chars := Int, firstline := Bool) => Bytes
-    readline!: (self: RefMut StreamReader!, size := Int, keepends := Bool) => Bytes
-    readlines!: (self: RefMut StreamReader!, sizehint := Int, keepends := Bool) => List Bytes
-    reset!: (self: RefMut StreamReader!) => NoneType
-    __iter__: (self: Ref StreamReader!) => Iterator Bytes
+    read!: (self: RefMut(StreamReader!), size := Int, chars := Int, firstline := Bool) => Bytes
+    readline!: (self: RefMut(StreamReader!), size := Int, keepends := Bool) => Bytes
+    readlines!: (self: RefMut(StreamReader!), sizehint := Int, keepends := Bool) => List Bytes
+    reset!: (self: RefMut(StreamReader!)) => NoneType
+    __iter__: (self: Ref(StreamReader!)) => Iterator Bytes
 
 .StreamWriter!: ClassType
 .StreamWriter!.
-    write!: (self: RefMut StreamWriter!, obj: Bytes) => Int
-    writelines!: (self: RefMut StreamWriter!, obj: List Bytes) => NoneType
-    reset!: (self: RefMut StreamWriter!) => NoneType
+    write!: (self: RefMut(StreamWriter!), obj: Bytes) => Int
+    writelines!: (self: RefMut(StreamWriter!), obj: List Bytes) => NoneType
+    reset!: (self: RefMut(StreamWriter!)) => NoneType
 
 .StreamReaderWriter!: ClassType
 .StreamReaderWriter!.
-    read!: (self: RefMut StreamReaderWriter!, size := Int, chars := Int, firstline := Bool) => Bytes
-    readline!: (self: RefMut StreamReaderWriter!, size := Int, keepends := Bool) => Bytes
-    readlines!: (self: RefMut StreamReaderWriter!, sizehint := Int, keepends := Bool) => List Bytes
-    write!: (self: RefMut StreamReaderWriter!, obj: Bytes) => Int
-    writelines!: (self: RefMut StreamReaderWriter!, obj: List Bytes) => NoneType
-    reset!: (self: RefMut StreamReaderWriter!) => NoneType
-    __iter__: (self: Ref StreamReaderWriter!) => Iterator Bytes
+    read!: (self: RefMut(StreamReaderWriter!), size := Int, chars := Int, firstline := Bool) => Bytes
+    readline!: (self: RefMut(StreamReaderWriter!), size := Int, keepends := Bool) => Bytes
+    readlines!: (self: RefMut(StreamReaderWriter!), sizehint := Int, keepends := Bool) => List Bytes
+    write!: (self: RefMut(StreamReaderWriter!), obj: Bytes) => Int
+    writelines!: (self: RefMut(StreamReaderWriter!), obj: List Bytes) => NoneType
+    reset!: (self: RefMut(StreamReaderWriter!)) => NoneType
+    __iter__: (self: Ref(StreamReaderWriter!)) => Iterator Bytes
 
 .Codec: ClassType
 .Codec.

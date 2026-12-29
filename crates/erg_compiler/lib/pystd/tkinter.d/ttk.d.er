@@ -4,7 +4,7 @@
 .Combobox! <: Widget!
 .Combobox!.
     __call__: (master := Obj, **kwargs: Obj) -> Combobox!
-    get: (self: Ref Combobox!) -> Str
+    get: (self: Ref(Combobox!)) -> Str
     set!: (self: RefMut(Combobox!), value: Str) => NoneType
 
 .Checkbutton!: ClassType

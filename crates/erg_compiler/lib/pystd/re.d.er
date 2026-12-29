@@ -11,8 +11,22 @@
 .NOFLAG: .RegexFlag
 .S: .RegexFlag
 .DOTALL: .RegexFlag
+.U: .RegexFlag
+.UNICODE: .RegexFlag
 .X: .RegexFlag
 .VERBOSE: .RegexFlag
+
+.error: ClassType
+.error <: Exception
+.error.
+    msg: Str
+    pattern: Str or Bytes or NoneType
+    pos: Nat or NoneType
+    lineno: Nat or NoneType
+    colno: Nat or NoneType
+@since("3.13")
+.PatternError: ClassType
+.PatternError <: Exception
 
 .Match: ClassType
 .Match.
@@ -23,7 +37,15 @@
     start: (self: .Match, group := Int or Str) -> Int
     end: (self: .Match, group := Int or Str) -> Int
     span: (self: .Match, group := Int or Str) -> (Int, Int)
-    groupdict: (self: .Match) -> {Str: Str or NoneType}
+    # the groups that took no part in the match are `default`
+    groups: (self: .Match, default := Str or NoneType) -> HomogenousTuple(Str or NoneType)
+    groupdict: (self: .Match, default := Str or NoneType) -> {Str: Str or NoneType}
+    string: Str
+    re: .Pattern
+    pos: Nat
+    endpos: Nat
+    lastindex: Nat or NoneType
+    lastgroup: Str or NoneType
 
 .Pattern: ClassType
 .Pattern.
@@ -34,8 +56,8 @@
     findall: (self: .Pattern, string: Str) -> [Str; _]
     # TODO: iterator
     finditer: (self: .Pattern, string: Str) -> [.Match; _]
-    sub: (self: .Pattern, repl: Str, string: Str, count := Nat) -> Str
-    subn: (self: .Pattern, repl: Str, string: Str, count := Nat) -> (Str, Nat)
+    sub: (self: .Pattern, repl: Str or (.Match -> Str), string: Str, count := Nat) -> Str
+    subn: (self: .Pattern, repl: Str or (.Match -> Str), string: Str, count := Nat) -> (Str, Nat)
     flags: Nat
     groups: Nat
     pattern: Str
@@ -48,9 +70,9 @@
 .findall: (pattern: Str, string: Str, flags := Nat or .RegexFlag) -> [Str; _]
 # TODO: iterator
 .finditer: (pattern: Str, string: Str, flags := Nat or .RegexFlag) -> [.Match; _]
-.sub: (pattern: Str, repl: Str, string: Str, count := Nat, flags := Nat or .RegexFlag) -> Str
+.sub: (pattern: Str, repl: Str or (.Match -> Str), string: Str, count := Nat, flags := Nat or .RegexFlag) -> Str
 .subn: (
-    pattern: Str, repl: Str, string: Str, count := Nat, flags := Nat or .RegexFlag
+    pattern: Str, repl: Str or (.Match -> Str), string: Str, count := Nat, flags := Nat or .RegexFlag
 ) -> (Str, Nat)
 .escape: (pattern: Str) -> Str
 .purge!: () => ()

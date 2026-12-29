@@ -295,6 +295,9 @@ the trait is known (`y: T` with `T <: Reverse`) the value has to say which funct
   module compiled later.
 - The patch whose base is closest to the class of the value wins, and an implementation in
   a subclass of the base wins over it.
+- A public glue patch of an imported module counts too (`imported_glue_patches`). `"a".rev()`
+  is then a member of the trait (`find_imported_glue_attrs`), not a call of the function,
+  which is in a module that may have no name here.
 - Operators (`Impl := Eq`) are set on the class, where Python looks for them, unless the
   class has the operator already.
 

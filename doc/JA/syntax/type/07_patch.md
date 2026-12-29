@@ -122,6 +122,23 @@ StrReverse.
 これは、仮に複数の接着パッチが同時に「見える」場合、どの実装を選択するか一意に決められなくなるからです。
 ただし、別のスコープ(モジュール)に移る際にパッチを入れ替えることはできます。
 
+公開された接着パッチは、それを定義したモジュールをインポートした側でも有効です。使うのに名前を指定する必要はありません。
+
+```python
+# rev.er
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.StrReverse = Patch Str, Impl := .Reverse
+.StrReverse.
+    rev self = ...
+.reversed|T <: .Reverse| x: T = x.rev()
+
+# main.er
+rev = import "rev"
+rev.reversed("abc")
+"abc".rev()
+```
+
+
 ```python
 NumericStr = Inherit Str
 NumericStr.

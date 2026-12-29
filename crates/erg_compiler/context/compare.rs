@@ -291,7 +291,8 @@ impl Context {
             return None;
         }
         let _guard = Guard;
-        for patch in self.all_patches().into_iter() {
+        let imported = self.imported_glue_patches();
+        for patch in self.all_patches().into_iter().chain(imported) {
             if let ContextKind::GluePatch(tr_impl) = &patch.kind
                 && self.subtype_of(sub, &tr_impl.sub_type)
                 && self.subtype_of(&tr_impl.sup_trait, sup)

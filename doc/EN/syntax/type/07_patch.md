@@ -121,6 +121,23 @@ Only one glue patch can be defined per type/trait pair.
 This is because if multiple glue patches were "visible" at the same time, it would not be possible to uniquely determine which implementation to choose.
 However, you can swap patches when moving to another scope (module).
 
+A public glue patch is also in effect in the modules that import its module: no name is needed to use it.
+
+```python
+# rev.er
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.StrReverse = Patch Str, Impl := .Reverse
+.StrReverse.
+    rev self = ...
+.reversed|T <: .Reverse| x: T = x.rev()
+
+# main.er
+rev = import "rev"
+rev.reversed("abc")
+"abc".rev()
+```
+
+
 ```python
 NumericStr = Inherit Str
 NumericStr.

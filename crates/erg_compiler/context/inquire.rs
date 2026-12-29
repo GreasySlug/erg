@@ -1061,6 +1061,10 @@ impl Context {
                 }
             }
         }
+        let mut imported = self.find_imported_glue_attrs(obj.ref_t(), ident, false);
+        if imported.len() == 1 {
+            return Triple::Ok(imported.remove(0).1);
+        }
         // `.unwrap`/`.unwrap_or`/... of a `T or E` value
         if let Some(vi) = self.get_unwrap_info(obj.ref_t(), ident) {
             return Triple::Ok(vi);
@@ -1707,13 +1711,16 @@ impl Context {
         input: &Input,
         namespace: &Context,
     ) -> SingleTyCheckResult<Option<VarInfo>> {
-        let mut found: Vec<(&Context, &VarInfo)> = vec![];
+        let mut found: Vec<(&Context, VarInfo)> = vec![];
         for patch in self.find_patches_of(t) {
             if let Some(vi) = Self::patch_attr(patch, &attr_name.name, callable_only)
                 && !found.iter().any(|(other, _)| other.name == patch.name)
             {
-                found.push((patch, vi));
+                found.push((patch, vi.clone()));
             }
+        }
+        if found.is_empty() {
+            found = self.find_imported_glue_attrs(t, attr_name, callable_only);
         }
         let base_of = |patch: &Context| match &patch.kind {
             ContextKind::Patch(base) => base.clone(),
@@ -1736,7 +1743,7 @@ impl Context {
             [] => Ok(self.get_unwrap_info(t, attr_name)),
             [(_, vi)] => {
                 self.validate_visibility(attr_name, vi, input, namespace)?;
-                Ok(Some((*vi).clone()))
+                Ok(Some(vi.clone()))
             }
             _ => {
                 let patches = candidates
@@ -4513,6 +4520,80 @@ impl Context {
         } else {
             current
         }
+    }
+
+    /// The glue patches of the modules that are imported here, and of what these
+    /// re-export. That a class implements a trait has no name to import it by: it is
+    /// true wherever the module that says so is known. A private patch is for its module.
+    pub(crate) fn imported_glue_patches(&self) -> Vec<&Context> {
+        let mut patches = vec![];
+        let mut visited = vec![PathBuf::from(self.module_path())];
+        let mut scope = Some(self);
+        while let Some(ctx) = scope {
+            self.collect_imported_glue_patches(ctx, false, &mut visited, &mut patches);
+            scope = ctx.get_outer_scope();
+        }
+        patches
+    }
+
+    fn collect_imported_glue_patches<'a>(
+        &'a self,
+        ctx: &'a Context,
+        public_only: bool,
+        visited: &mut Vec<PathBuf>,
+        patches: &mut Vec<&'a Context>,
+    ) {
+        for vi in ctx.locals.values() {
+            if !vi.t.is_erg_module() || (public_only && !vi.vis.is_public()) {
+                continue;
+            }
+            let Some(path) = vi.t.module_path().filter(|path| !visited.contains(path)) else {
+                continue;
+            };
+            let module = self.get_mod_with_path(&path);
+            visited.push(path);
+            let Some(module) = module else {
+                continue;
+            };
+            let glue_patches = module.patches.iter().filter(|(name, patch)| {
+                matches!(patch.kind, ContextKind::GluePatch(_))
+                    && module
+                        .get_current_scope_var(name)
+                        .is_some_and(|vi| vi.vis.is_public())
+            });
+            patches.extend(glue_patches.map(|(_, patch)| patch));
+            self.collect_imported_glue_patches(module, true, visited, patches);
+        }
+    }
+
+    /// The attributes that glue patches of other modules provide for `t`.
+    ///
+    /// What defines one is a function of a module that may have no name here, so it is
+    /// not called as such, but as a member of the trait: `HIRDesugarer` has it looked up
+    /// at run time.
+    fn find_imported_glue_attrs(
+        &self,
+        t: &Type,
+        attr_name: &Identifier,
+        callable_only: bool,
+    ) -> Vec<(&Context, VarInfo)> {
+        let mut found = vec![];
+        for patch in self.imported_glue_patches() {
+            let ContextKind::GluePatch(tr_impl) = &patch.kind else {
+                continue;
+            };
+            let Some(vi) = Self::patch_attr(patch, &attr_name.name, callable_only) else {
+                continue;
+            };
+            if self.supertype_of(&tr_impl.sub_type, t) {
+                let mut vi = vi.clone();
+                vi.ctx = ContextKind::Trait;
+                vi.py_name = None;
+                vi.vis.def_namespace = tr_impl.sup_trait.qual_name();
+                found.push((patch, vi));
+            }
+        }
+        found
     }
 
     pub(crate) fn all_patches(&self) -> Vec<&Context> {

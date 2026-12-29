@@ -1635,6 +1635,58 @@ print! m.f(C.new {.n = 3})
     assert_eq!(transpiled.as_deref(), Ok("C 3\n"));
 }
 
+/// A glue patch of an imported module relates its type and its trait here as well, also
+/// through a module that re-exports it.
+#[test]
+fn glue_patch_of_another_module() {
+    let (bytecode, transpiled) = package_outputs(
+        "glue_patch_module",
+        &[
+            (
+                "main.er",
+                "\
+m = import \"sub/rev\"
+mid = import \"mid\"
+print! m.f(\"a\"), \"b\".rev(), 1.label
+k(y: Str) = y.rev()
+g|T <: Eq| x: T, y: T = x == y
+print! k(\"c\"), [\"d\"].map(x -> x.rev()).to_list()
+c1 = mid.point.C.new {.n = 1}
+c2 = mid.point.C.new {.n = 1}
+print! c1 == c2, g(c1, c2)
+",
+            ),
+            (
+                "sub/rev.er",
+                "\
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.f|T <: .Reverse| y: T = y.rev()
+.StrRev = Patch Str, Impl := .Reverse
+.StrRev.
+    rev self = \"rev \" + self
+.Labeled = Trait {.label = Str}
+.IntLabeled = Patch Int, Impl := .Labeled
+.IntLabeled.
+    label = \"int\"
+",
+            ),
+            ("mid.er", ".point = import \"point\"\n"),
+            (
+                "point.er",
+                "\
+.C = Class {.n = Int}
+.CEq = Patch .C, Impl := Eq
+.CEq.
+    __eq__ self, other: .C = self.n == other.n
+",
+            ),
+        ],
+    );
+    let expected = "rev a rev b int\nrev c ['rev d']\nTrue True\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
 /// A method of a patch is a function of the module that defines the patch, and is
 /// looked for there.
 #[test]

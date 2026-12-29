@@ -111,7 +111,8 @@ def _find(obj, trait, name):
             continue
         # a patch may implement a subtrait of the one the member is declared in
         rank = (impl != trait, distance)
-        if best is None or rank < best[0]:
+        # the later one of two for the same class: a module replaces what it imports
+        if best is None or rank <= best[0]:
             best = (rank, (member,))
     if best is None:
         return None

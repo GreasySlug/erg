@@ -1,0 +1,3 @@
+# what is declared as no function cannot be defined as one
+f: Int
+f x = x # ERR

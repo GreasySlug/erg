@@ -1277,6 +1277,11 @@ fn exec_compare_failure_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_decl_not_function_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/decl_not_function.er", 0, 1)
+}
+
+#[test]
 fn exec_override_type_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/override_type.er", 10, 4)
 }

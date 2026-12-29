@@ -311,8 +311,25 @@ impl Context {
         {
             Some(Type::Subr(subr)) => Some(subr),
             Some(Type::FreeVar(fv)) if fv.is_unbound() => return Ok(Type::FreeVar(fv)),
+            // `f: Int` and then `f x = x`: what was declared is no function
             Some(other) => {
-                let err = TyCheckError::unreachable(self.cfg.input.clone(), fn_name!(), line!());
+                let err = TyCheckError::type_mismatch_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    sig.ident.loc(),
+                    self.caused_by(),
+                    sig.ident.inspect(),
+                    None,
+                    &other,
+                    &mono("GenericCallable"),
+                    None,
+                    Some(switch_lang!(
+                        "japanese" => format!("{}は関数として定義されていますが、関数ではない型で宣言されています", sig.ident.inspect()),
+                        "simplified_chinese" => format!("{}被定义为函数，但声明的类型不是函数", sig.ident.inspect()),
+                        "traditional_chinese" => format!("{}被定義為函數，但宣告的型別不是函數", sig.ident.inspect()),
+                        "english" => format!("{} is defined as a function, but was declared with a type that is not one", sig.ident.inspect()),
+                    )),
+                );
                 return Err((other, TyCheckErrors::from(err)));
             }
             None => None,

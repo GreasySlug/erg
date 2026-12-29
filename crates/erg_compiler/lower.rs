@@ -4452,7 +4452,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 // `Iterable(Int)` is no name: the type then, not the dump of the expression
                 let class = sup_class
                     .local_name()
-                    .map_or_else(|| sup_class.to_string_notype(), |name| name.to_string());
+                    .map_or_else(|| t.to_string(), |name| name.to_string());
                 let sub = sub_sig.ident().inspect();
                 let example = format!("{sub} = Class {{...}}, Impl := {class}");
                 let hint = switch_lang!(

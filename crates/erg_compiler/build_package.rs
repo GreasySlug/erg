@@ -1112,9 +1112,10 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
         } else if let Some(inliner) = self.inlines.get(path).cloned() {
             self.build_deps_and_module(&inliner, graph);
             self.shared.promises.mark_as_joined(path.clone());
-        } else {
-            unreachable!("{path} is not found in self.inlines and self.asts");
         }
+        // Otherwise nothing imports the module any more: the graph outlives a check in the
+        // language server, and so do the dependencies on a file that has been deleted.
+        // If the `import` is still there, lowering reports it.
     }
 
     fn start_analysis_process(&self, ast: AST, __name__: Str, path: NormalizedPathBuf) {

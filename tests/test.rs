@@ -443,6 +443,11 @@ fn exec_mut_dict_insert() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_max_min() -> Result<(), ()> {
+    expect_success("tests/should_ok/max_min.er", 0)
+}
+
+#[test]
 fn exec_mut_dict() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_dict.er", 0)
 }
@@ -1587,6 +1592,11 @@ fn exec_mut_list_err() -> Result<(), ()> {
 #[test]
 fn exec_mut_dict_insert_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/mut_dict_insert.er", 0, 6)
+}
+
+#[test]
+fn exec_max_min_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/max_min.er", 0, 8)
 }
 
 #[test]

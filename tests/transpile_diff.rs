@@ -339,6 +339,7 @@ f(1, 2, a := 4)
         include_str!("should_ok/match_collection.er"),
     ),
     ("method_value", include_str!("should_ok/method_value.er")),
+    ("max_min", include_str!("should_ok/max_min.er")),
     ("mut_pattern", include_str!("should_ok/mut_pattern.er")),
     ("poly_subsume", include_str!("should_ok/poly_subsume.er")),
     (

@@ -18,7 +18,8 @@ use crate::ty::typaram::{TyParam, TyParamOrdering};
 use crate::ty::value::ValueObj;
 use crate::ty::value::ValueObj::Inf;
 use crate::ty::{
-    Field, GuardType, Predicate, RefinementType, SubrKind, SubrType, Type, VisibilityModifier,
+    Field, GuardType, ParamTy, Predicate, RefinementType, SubrKind, SubrType, Type,
+    VisibilityModifier,
 };
 use Predicate as Pred;
 
@@ -480,28 +481,24 @@ impl Context {
                     .replace_params(rs.param_names(), ls.param_names());
                 let return_t_judge = || self.supertype_of(&ls.return_t, &rhs_ret); // covariant
                 let non_defaults_judge = || {
+                    let skipped = usize::from(!ls.is_method() && rs.is_method());
+                    let rs_params = rs.non_default_params.iter().skip(skipped);
+                    let judge = |(l, r): (&ParamTy, &ParamTy)| self.subtype_of(l.typ(), r.typ());
+                    // what is left after the fixed parameters goes to `*args`, if any
                     if let Some(r_var) = rs.var_params.as_deref() {
+                        // `*_: Never` takes nothing, not even what is of an unknown type
+                        if r_var.typ() == &Never && ls.non_default_params.len() > rs_params.len() {
+                            return false;
+                        }
                         ls.non_default_params
                             .iter()
-                            .zip(repeat(r_var))
-                            .all(|(l, r)| self.subtype_of(l.typ(), r.typ()))
+                            .zip(rs_params.chain(repeat(r_var)))
+                            .all(judge)
                     } else {
-                        let rs_params = if !ls.is_method() && rs.is_method() {
-                            rs.non_default_params
-                                .iter()
-                                .skip(1)
-                                .chain(&rs.default_params)
-                        } else {
-                            #[allow(clippy::iter_skip_zero)]
-                            rs.non_default_params
-                                .iter()
-                                .skip(0)
-                                .chain(&rs.default_params)
-                        };
                         ls.non_default_params
                             .iter()
-                            .zip(rs_params)
-                            .all(|(l, r)| self.subtype_of(l.typ(), r.typ()))
+                            .zip(rs_params.chain(&rs.default_params))
+                            .all(judge)
                     }
                 };
                 let var_params_judge = || {

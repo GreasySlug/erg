@@ -1,0 +1,27 @@
+# `default` is keyword-only, so two arguments are what is compared
+assert max(1, 2) == 2
+assert min(3, 1, 2) == 1
+assert max([1, 2]) == 2
+assert max([1, 2], default := 0) == 2
+assert max([], default := 3) == 3
+assert max("ab", "cd").upper() == "CD"
+assert max(![1, 2]) == 2
+
+larger x, y = max(x, y)
+assert larger(1, 2) == 2
+assert larger("a", "b") == "b"
+
+# what `key` returns is compared, not the elements
+assert max(["a", "bbb"], key := len) == "bbb"
+assert min("aaa", "b", key := len).upper() == "B"
+assert max([1, 3], key := x -> -x) == 1
+assert max([1, 3], key := (i: Int) -> str(i)) == 3
+
+X = max(1, 2)
+Y = min(["b", "a"])
+Z = max([], default := 3)
+assert X == 2 and Y == "a" and Z == 3
+
+# `Str` is a `Sequence(Str)`, and so a `Sequence(Obj)`
+id_seq|T <: Sequence(Obj)|(x: T): T = x
+assert id_seq("a").upper() == "A"

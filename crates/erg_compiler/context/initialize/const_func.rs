@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::fmt::Display;
 use std::mem;
 use std::num::IntErrorKind;
@@ -1706,74 +1707,57 @@ pub(crate) fn map_func(mut args: ValueArgs, ctx: &Context) -> EvalValueResult<Ty
     Ok(TyParam::List(mapped))
 }
 
-pub(crate) fn max_func(mut args: ValueArgs, _ctx: &Context) -> EvalValueResult<TyParam> {
-    let iterable = args
-        .remove_left_or_key("iterable")
-        .ok_or_else(|| not_passed("iterable"))?;
-    let arr = match iterable {
-        ValueObj::List(a) => a.to_vec(),
-        ValueObj::Tuple(t) => t.to_vec(),
-        ValueObj::Set(s) => s.into_iter().collect(),
-        _ => {
-            return Err(type_mismatch("Iterable(Ord)", iterable, "iterable"));
-        }
-    };
-    let mut max = ValueObj::NegInf;
-    if arr.is_empty() {
-        return Err(ErrorCore::new(
-            vec![SubMessage::only_loc(Location::Unknown)],
-            "max() arg is an empty sequence",
-            line!() as usize,
-            ErrorKind::ValueError,
-            Location::Unknown,
-        )
-        .into());
-    }
-    for v in arr.into_iter() {
-        if v.is_num() {
-            if max.clone().try_lt(v.clone()).is_some_and(|b| b.is_true()) {
-                max = v;
-            }
-        } else {
-            return Err(type_mismatch("Ord", v, "iterable.next()"));
-        }
-    }
-    Ok(max.into())
+pub(crate) fn max_func(args: ValueArgs, _ctx: &Context) -> EvalValueResult<TyParam> {
+    select_extremum("max", args, Ordering::Greater)
 }
 
-pub(crate) fn min_func(mut args: ValueArgs, _ctx: &Context) -> EvalValueResult<TyParam> {
-    let iterable = args
-        .remove_left_or_key("iterable")
-        .ok_or_else(|| not_passed("iterable"))?;
-    let arr = match iterable {
-        ValueObj::List(a) => a.to_vec(),
-        ValueObj::Tuple(t) => t.to_vec(),
-        ValueObj::Set(s) => s.into_iter().collect(),
-        _ => {
-            return Err(type_mismatch("Iterable(Ord)", iterable, "iterable"));
+pub(crate) fn min_func(args: ValueArgs, _ctx: &Context) -> EvalValueResult<TyParam> {
+    select_extremum("min", args, Ordering::Less)
+}
+
+/// `max(iterable, default := ...)` / `max(arg1, arg2, *args)`: the first of the values that
+/// compare as `wanted` to the others
+fn select_extremum(name: &str, mut args: ValueArgs, wanted: Ordering) -> EvalValueResult<TyParam> {
+    if args.kw_args.get("key").is_some() {
+        return Err(not_foldable(
+            format!("{name} with `key`"),
+            "`key` is only called at run time",
+        ));
+    }
+    let vals = if args.pos_args.len() > 1 {
+        args.pos_args
+    } else {
+        let iterable = args
+            .remove_left_or_key("iterable")
+            .ok_or_else(|| not_passed("iterable"))?;
+        match iterable {
+            ValueObj::List(a) => a.to_vec(),
+            ValueObj::Tuple(t) => t.to_vec(),
+            ValueObj::Set(s) => s.into_iter().collect(),
+            ValueObj::Str(s) => s
+                .chars()
+                .map(|c| ValueObj::Str(c.to_string().into()))
+                .collect(),
+            _ => {
+                return Err(type_mismatch("Iterable(Ord)", iterable, "iterable"));
+            }
         }
     };
-    let mut min = ValueObj::Inf;
-    if arr.is_empty() {
-        return Err(ErrorCore::new(
-            vec![SubMessage::only_loc(Location::Unknown)],
-            "min() arg is an empty sequence",
-            line!() as usize,
-            ErrorKind::ValueError,
-            Location::Unknown,
-        )
-        .into());
+    if let Some(val) = vals.iter().find(|v| !v.is_num() && !v.is_str()) {
+        return Err(type_mismatch("Ord", val, "iterable.next()"));
     }
-    for v in arr.into_iter() {
-        if v.is_num() {
-            if min.clone().try_gt(v.clone()).is_some_and(|b| b.is_true()) {
-                min = v;
-            }
-        } else {
-            return Err(type_mismatch("Ord", v, "iterable.next()"));
+    let mut vals = vals.into_iter();
+    let Some(mut selected) = vals.next().or_else(|| args.kw_args.remove("default")) else {
+        return Err(value_error(format!("{name}() arg is an empty sequence")));
+    };
+    for v in vals {
+        match v.try_cmp(&selected) {
+            Some(ord) if ord == wanted => selected = v,
+            Some(_) => {}
+            None => return Err(type_mismatch("Ord", v, "iterable.next()")),
         }
     }
-    Ok(min.into())
+    Ok(selected.into())
 }
 
 pub(crate) fn not_func(mut args: ValueArgs, _ctx: &Context) -> EvalValueResult<TyParam> {

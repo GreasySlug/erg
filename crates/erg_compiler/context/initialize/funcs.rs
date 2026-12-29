@@ -298,12 +298,14 @@ impl Context {
         )));
         let O = mono_q(TY_O, subtypeof(mono(ORD)));
         // TODO: iterable should be non-empty
+        let K = mono_q(TY_K, subtypeof(mono(ORD)));
+        // `default` is keyword-only: `max([1], 3)` compares `[1]` and `3`
         let t_max = func(
             vec![kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(O.clone())]))],
-            None,
+            Some(pos(Never)),
             vec![
                 kw(KW_DEFAULT, O.clone()),
-                kw(KW_KEY, func1(O.clone(), O.clone())),
+                kw(KW_KEY, func1(O.clone(), K.clone())),
             ],
             None,
             O.clone(),
@@ -312,11 +314,12 @@ impl Context {
             & func(
                 vec![kw(KW_ARG1, O.clone()), kw(KW_ARG2, O.clone())],
                 Some(kw(KW_ARGS, O.clone())),
-                vec![kw(KW_KEY, func1(O.clone(), O.clone()))],
+                vec![kw(KW_KEY, func1(O.clone(), K))],
                 None,
                 O.clone(),
             )
             .quantify();
+        let t_min = t_max.clone();
         let max = ValueObj::Subr(ConstSubr::Builtin(BuiltinConstSubr::new(
             FUNC_MAX,
             max_func,
@@ -331,25 +334,6 @@ impl Context {
             None,
             mono(MEMORYVIEW),
         );
-        let t_min = func(
-            vec![kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(O.clone())]))],
-            None,
-            vec![
-                kw(KW_DEFAULT, O.clone()),
-                kw(KW_KEY, func1(O.clone(), O.clone())),
-            ],
-            None,
-            O.clone(),
-        )
-        .quantify()
-            & func(
-                vec![kw(KW_ARG1, O.clone()), kw(KW_ARG2, O.clone())],
-                Some(kw(KW_ARGS, O.clone())),
-                vec![kw(KW_KEY, func1(O.clone(), O.clone()))],
-                None,
-                O,
-            )
-            .quantify();
         let min = ValueObj::Subr(ConstSubr::Builtin(BuiltinConstSubr::new(
             FUNC_MIN,
             min_func,

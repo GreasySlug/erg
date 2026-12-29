@@ -1508,11 +1508,29 @@ impl Context {
         if let Some(judge) = self.tuple_implements_ord(class, trait_) {
             return judge;
         }
-        if class.is_monomorphic() {
+        let exists = if class.is_monomorphic() {
             self.mono_class_trait_impl_exist(class, trait_)
         } else {
             self.poly_class_trait_impl_exists(class, trait_)
+        };
+        exists || self.subtrait_impl_exists(class, trait_)
+    }
+
+    /// `Str` implements `Sequence(Str)`, and so `Sequence(Obj)`
+    fn subtrait_impl_exists(&self, class: &Type, trait_: &Type) -> bool {
+        if let Type::And(traits, _) = trait_ {
+            return traits.iter().all(|t| self.trait_impl_exists(class, t));
         }
+        // Only of what elements are taken from: `Str` implements `Add(Str)`, but not
+        // `Add(Obj)`, although `Add` is declared to be covariant
+        let is_iterable = self.subtype_of(trait_, &poly("Iterable", vec![TyParam::t(Obj)]));
+        is_iterable
+            && !trait_.has_unbound_var()
+            && self.get_trait_impls(trait_).into_iter().any(|imp| {
+                !imp.sup_trait.has_qvar()
+                    && self.supertype_of(&imp.sub_type, class)
+                    && self.subtype_of(&imp.sup_trait, trait_)
+            })
     }
 
     fn mono_class_trait_impl_exist(&self, class: &Type, trait_: &Type) -> bool {

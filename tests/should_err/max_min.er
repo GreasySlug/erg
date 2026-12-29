@@ -1,0 +1,8 @@
+discard max([1], 3) # ERR
+discard min((1, 2), 3) # ERR
+discard max(!{"a": 1}, 1) # ERR
+discard max((1, 2), (1, "a")) # ERR
+discard max(1, "a") # ERR
+discard max([1, 2], key := x -> None) # ERR
+f(xs: List(Int, _), y: Int) = max(xs, y) # ERR
+X = max([1, 2], key := abs) # ERR

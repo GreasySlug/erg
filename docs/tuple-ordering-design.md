@@ -127,8 +127,6 @@ TypeError: the 2nd elements of the tuples cannot be compared: Nat and Str
   `f(x: (Int, Int), y: (Int, Int)) = x < y` に `(1, 2, "a")` と `(1, 2, 3)` を渡すと、見えない 3 番目で落ちる。
   塞ぐには部分型の規則を変えるか、引数どうしの比較を禁じることになるので、受け入れる。
 - **`x: Ord, y: Ord` の比較。** `f(1, "a")` は今も検査を通る。タプルが `Ord` になるので、タプルでも起きる。
-- **`max((1, 2), (1, "a"))`。** 1 つ目の引数を iterable、2 つ目を `default` とみなす多重定義が選ばれる。
-  `max([1], 3)` も同じ理由で今から落ちる。Python の `default` はキーワード専用なので、`max` の型の問題として別に直す。
 
 ## 対象外
 

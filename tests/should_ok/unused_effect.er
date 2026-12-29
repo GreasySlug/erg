@@ -1,0 +1,17 @@
+# a variable that is not used is still evaluated, if that has an effect
+l = ![1, 2, 3]
+x = l.pop!()
+assert l == [1, 2]
+for! [1], _ =>
+    y = l.pop!()
+    z = [l.pop!()]
+    print! "in loop"
+assert l == []
+p(x: Int): Int or Error = if x > 0, do x, do Error "bad"
+f!(): Int or Error =
+    unused = p(-1)?
+    0
+r = f!()
+assert r in Error
+u = 1 + 2
+print! "ok"

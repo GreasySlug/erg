@@ -571,53 +571,49 @@ impl<'c> SideEffectChecker<'c> {
         }
     }
 
+    /// Whether evaluating `expr` may do something besides giving its value, so that
+    /// it has to be evaluated even where the value is not used. In doubt it is.
     pub(crate) fn is_impure(expr: &Expr) -> bool {
+        let any_arg = |args: &crate::hir::Args| {
+            args.pos_args.iter().any(|arg| Self::is_impure(&arg.expr))
+                || args.var_args.iter().any(|arg| Self::is_impure(&arg.expr))
+                || args.kw_args.iter().any(|arg| Self::is_impure(&arg.expr))
+                || args.kw_var.iter().any(|arg| Self::is_impure(&arg.expr))
+        };
         match expr {
+            Expr::Literal(_) | Expr::Dummy(_) => false,
+            Expr::Accessor(crate::hir::Accessor::Ident(_)) => false,
+            Expr::Accessor(crate::hir::Accessor::Attr(attr)) => Self::is_impure(&attr.obj),
             Expr::Call(call) => {
-                call.ref_t().is_procedure()
+                // What is called, and not what it returns: `l.pop!()` is an `Int`
+                let is_proc = call.call_signature_t().is_procedure()
                     || call
-                        .args
-                        .pos_args
-                        .iter()
-                        .any(|parg| Self::is_impure(&parg.expr))
-                    || call
-                        .args
-                        .var_args
-                        .iter()
-                        .any(|varg| Self::is_impure(&varg.expr))
-                    || call
-                        .args
-                        .kw_args
-                        .iter()
-                        .any(|kwarg| Self::is_impure(&kwarg.expr))
+                        .attr_name
+                        .as_ref()
+                        .is_some_and(|name| name.is_procedural())
+                    || (call.attr_name.is_none()
+                        && call.obj.as_ident().is_some_and(|name| name.is_procedural()));
+                is_proc
+                    || call.additional_operation().is_some()
+                    || Self::is_impure(&call.obj)
+                    || any_arg(&call.args)
             }
             Expr::BinOp(bin) => Self::is_impure(&bin.lhs) || Self::is_impure(&bin.rhs),
-            Expr::UnaryOp(unary) => Self::is_impure(&unary.expr),
+            // `x?` returns from the function if `x` is an error
+            Expr::UnaryOp(unary) => unary.op.is(TokenKind::Try) || Self::is_impure(&unary.expr),
             Expr::List(lis) => match lis {
-                List::Normal(lis) => lis
-                    .elems
-                    .pos_args
-                    .iter()
-                    .any(|elem| Self::is_impure(&elem.expr)),
+                List::Normal(lis) => any_arg(&lis.elems),
                 List::WithLength(lis) => {
                     Self::is_impure(&lis.elem)
                         || lis.len.as_ref().is_some_and(|len| Self::is_impure(len))
                 }
-                _ => todo!(),
+                _ => true,
             },
             Expr::Tuple(tup) => match tup {
-                Tuple::Normal(tup) => tup
-                    .elems
-                    .pos_args
-                    .iter()
-                    .any(|elem| Self::is_impure(&elem.expr)),
+                Tuple::Normal(tup) => any_arg(&tup.elems),
             },
             Expr::Set(set) => match set {
-                Set::Normal(set) => set
-                    .elems
-                    .pos_args
-                    .iter()
-                    .any(|elem| Self::is_impure(&elem.expr)),
+                Set::Normal(set) => any_arg(&set.elems),
                 Set::WithLength(set) => Self::is_impure(&set.elem) || Self::is_impure(&set.len),
             },
             Expr::Dict(dict) => match dict {
@@ -625,21 +621,18 @@ impl<'c> SideEffectChecker<'c> {
                     .kvs
                     .iter()
                     .any(|kv| Self::is_impure(&kv.key) || Self::is_impure(&kv.value)),
-                _ => todo!(),
+                _ => true,
             },
+            Expr::Record(rec) => rec.attrs.iter().any(|attr| {
+                attr.sig.is_procedural() || attr.body.block.iter().any(Self::is_impure)
+            }),
+            Expr::TypeAsc(tasc) => Self::is_impure(&tasc.expr),
             Expr::Lambda(lambda) => {
                 lambda.op.is_procedural() || lambda.body.iter().any(Self::is_impure)
             }
             Expr::Def(def) => def.sig.is_procedural() || def.body.block.iter().any(Self::is_impure),
-            /*
-            Expr::ClassDef(class_def) => {
-                class_def.methods.iter().any(|def| Self::is_impure(def))
-            }
-            Expr::PatchDef(patch_def) => {
-                patch_def.methods.iter().any(|def| Self::is_impure(def))
-            }*/
             Expr::Code(block) | Expr::Compound(block) => block.iter().any(Self::is_impure),
-            _ => false,
+            _ => true,
         }
     }
 

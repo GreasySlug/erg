@@ -428,6 +428,11 @@ fn exec_loop_narrowing() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_unused_effect() -> Result<(), ()> {
+    expect_success("tests/should_ok/unused_effect.er", 5)
+}
+
+#[test]
 fn exec_recursive_branch() -> Result<(), ()> {
     expect_success("tests/should_ok/recursive_branch.er", 0)
 }

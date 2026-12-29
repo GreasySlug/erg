@@ -1,0 +1,3 @@
+# comparing what failed to check used to overflow the stack of the compiler
+x = nope # ERR
+print! x > x

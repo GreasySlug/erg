@@ -2600,6 +2600,11 @@ impl Context {
         rhs: &Type,
         loc: &impl Locational,
     ) -> Option<TyCheckResult<()>> {
+        // `Failure` stands for a tuple of any length, of which every element is a
+        // `Failure` again: there is no end to comparing two of them
+        if lhs.is_failure() || rhs.is_failure() {
+            return Some(Ok(()));
+        }
         let ls = self.convert_type_to_tuple_type(lhs.clone()).ok()?;
         let rs = self.convert_type_to_tuple_type(rhs.clone()).ok()?;
         for (i, (l, r)) in ls.iter().zip(rs.iter()).enumerate() {

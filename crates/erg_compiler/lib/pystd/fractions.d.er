@@ -4,6 +4,22 @@ decimal = pyimport "decimal"
 .Fraction <: Eq
 .Fraction <: Hash
 .Fraction <: Ord
+.Fraction <: PartialOrd
+.Fraction|<: FloorDiv(.Fraction or Int)|.
+    Output: {Int}
+    __floordiv__: (self: .Fraction, other: .Fraction or Int) -> Int
+.Fraction|<: Add(.Fraction or Int)|.
+    Output: {Fraction}
+    __add__: (self: .Fraction, other: .Fraction or Int) -> .Fraction
+.Fraction|<: Sub(.Fraction or Int)|.
+    Output: {Fraction}
+    __sub__: (self: .Fraction, other: .Fraction or Int) -> .Fraction
+.Fraction|<: Mul(.Fraction or Int)|.
+    Output: {Fraction}
+    __mul__: (self: .Fraction, other: .Fraction or Int) -> .Fraction
+.Fraction|<: Div(.Fraction or Int)|.
+    Output: {Fraction}
+    __div__: (self: .Fraction, other: .Fraction or Int) -> .Fraction
 .Fraction.
     numerator: Int
     denominator: Int

@@ -88,8 +88,24 @@
 .Decimal <: Eq
 .Decimal <: Hash
 .Decimal <: Ord
+.Decimal <: PartialOrd
+.Decimal|<: FloorDiv(.Decimal or Int)|.
+    Output: {Decimal}
+    __floordiv__: (self: .Decimal, other: .Decimal or Int) -> .Decimal
+.Decimal|<: Add(.Decimal or Int)|.
+    Output: {Decimal}
+    __add__: (self: .Decimal, other: .Decimal or Int) -> .Decimal
+.Decimal|<: Sub(.Decimal or Int)|.
+    Output: {Decimal}
+    __sub__: (self: .Decimal, other: .Decimal or Int) -> .Decimal
+.Decimal|<: Mul(.Decimal or Int)|.
+    Output: {Decimal}
+    __mul__: (self: .Decimal, other: .Decimal or Int) -> .Decimal
+.Decimal|<: Div(.Decimal or Int)|.
+    Output: {Decimal}
+    __div__: (self: .Decimal, other: .Decimal or Int) -> .Decimal
 .Decimal.
-    __call__: (value := Str or Float) -> .Decimal
+    __call__: (value := Str or Int or Float) -> .Decimal
     adjusted: (self: .Decimal) -> Int
     as_integer_ratio: (self: .Decimal) -> (Int, Int)
     # as_tuple: (self: .Decimal) -> (Int, Int, Int)

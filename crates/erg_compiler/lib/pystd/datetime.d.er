@@ -8,6 +8,7 @@
 .TimeDelta <: Eq
 .TimeDelta <: Hash
 .TimeDelta <: Ord
+.TimeDelta <: PartialOrd
 .TimeDelta|<: Add .TimeDelta|.
     Output: {TimeDelta}
     __add__: (self: .TimeDelta, other: .TimeDelta) -> .TimeDelta
@@ -25,6 +26,9 @@
     __le__: (self: .TimeDelta, other: .TimeDelta) -> Bool
     __gt__: (self: .TimeDelta, other: .TimeDelta) -> Bool
     __ge__: (self: .TimeDelta, other: .TimeDelta) -> Bool
+    days: Int
+    seconds: Nat
+    microseconds: Nat
     min: .TimeDelta
     max: .TimeDelta
     resolution: .TimeDelta
@@ -33,6 +37,7 @@
 .Date <: Eq
 .Date <: Hash
 .Date <: Ord
+.Date <: PartialOrd
 .Date|<: Add .TimeDelta|.
     Output: {Date}
     __add__: (self: .Date, other: .TimeDelta) -> .Date
@@ -44,6 +49,9 @@
     __sub__: (self: .Date, other: .Date) -> .TimeDelta
 .Date.
     __call__: (year: Nat, month: Nat, day: Nat) -> .Date
+    year: Nat
+    month: 1..12
+    day: 1..31
     __eq__: (self: .Date, other: .Date) -> Bool
     __ne__: (self: .Date, other: .Date) -> Bool
     __lt__: (self: .Date, other: .Date) -> Bool
@@ -77,11 +85,18 @@
 .Time <: Eq
 .Time <: Hash
 .Time <: Ord
+.Time <: PartialOrd
 .Time.
     __call__: (
         hour: 0..23, minute: 0..59, second := 0..59, microsecond := Nat,
         tzinfo := .TZInfo or NoneType
     ) -> .Time
+    hour: 0..23
+    minute: 0..59
+    second: 0..59
+    microsecond: Nat
+    tzinfo: .TZInfo or NoneType
+    fold: 0..1
     __eq__: (self: .Time, other: .Time) -> Bool
     __ne__: (self: .Time, other: .Time) -> Bool
     __lt__: (self: .Time, other: .Time) -> Bool
@@ -113,6 +128,12 @@
         year: 0..9999, month: 1..12, day: 1..31, hour := 0..23, minute := 0..59, second := 0..59,
         microsecond := Nat, tzinfo := .TZInfo or NoneType
     ) -> .DateTime
+    hour: 0..23
+    minute: 0..59
+    second: 0..59
+    microsecond: Nat
+    tzinfo: .TZInfo or NoneType
+    fold: 0..1
     __eq__: (self: .DateTime, other: .DateTime) -> Bool
     __ne__: (self: .DateTime, other: .DateTime) -> Bool
     __lt__: (self: .DateTime, other: .DateTime) -> Bool

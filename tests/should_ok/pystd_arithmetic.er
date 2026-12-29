@@ -1,0 +1,28 @@
+# arithmetic and comparison of `datetime`, `fractions` and `decimal`
+{Date; DateTime; TimeDelta;} = pyimport "datetime"
+{Fraction;} = pyimport "fractions"
+{Decimal;} = pyimport "decimal"
+d = Date 2024, 1, 2
+e = Date 2023, 1, 2
+t = DateTime 2024, 1, 2, 3, 4, 5
+print! d > e, d >= e, d < e, d <= e
+print! d - TimeDelta(days := 1)
+print! d + TimeDelta(days := 1)
+f = d - TimeDelta(days := 1)
+print! f.year
+print! t - TimeDelta(days := 1)
+print! t > t, t + TimeDelta(days := 1) > t
+print! d.year + 1, d.month, d.day, t.hour, t.minute, t.second, t.year
+print! TimeDelta(days := 1) < TimeDelta(days := 2), TimeDelta(days := 3).days
+a = Fraction 1, 2
+b = Fraction 1, 3
+print! a + b, a - b, a * b, a / b
+print! a + 1, a * 2, a / 2, a - 1
+print! a > b, a < b, a == b
+x = Decimal "1.5"
+y = Decimal 2
+print! x + y, x - y, x * y, x / y
+print! x + 1, x * 2
+print! x > y, x <= y, x == y
+print! max(a, b), sorted([y, x])
+print! a // b + 1, x // y

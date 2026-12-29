@@ -4401,13 +4401,21 @@ impl Context {
             }
             Type::And(tys, _) => {
                 let mut acc = vec![];
-                for ctxs in tys
-                    .iter()
+                // What is known first: of `?T and Nat` that is `Nat`, and `?T` is an `Obj`
+                let (vars, known): (Vec<_>, Vec<_>) = tys.iter().partition(|t| t.is_unbound_var());
+                for ctxs in known
+                    .into_iter()
+                    .chain(vars)
                     .filter_map(|t| self.get_nominal_super_type_ctxs(t))
                 {
                     acc.extend(ctxs);
                 }
                 if acc.is_empty() { None } else { Some(acc) }
+            }
+            // `{I: ?T and Nat | I >= 2}` is what `i` is below `if! i > 1` in a loop, where
+            // the type of `i` is yet to be determined. There is no type of that name
+            Type::Refinement(refine) if refine.t.is_intersection_type() => {
+                self.get_nominal_super_type_ctxs(&refine.t)
             }
             Type::Or(tys) => {
                 // `Panic` is uninhabited, so `T or Panic` has whatever `T` has

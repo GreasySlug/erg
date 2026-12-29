@@ -423,6 +423,11 @@ fn exec_str_methods() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_loop_narrowing() -> Result<(), ()> {
+    expect_success("tests/should_ok/loop_narrowing.er", 0)
+}
+
+#[test]
 fn exec_recursive_branch() -> Result<(), ()> {
     expect_success("tests/should_ok/recursive_branch.er", 0)
 }

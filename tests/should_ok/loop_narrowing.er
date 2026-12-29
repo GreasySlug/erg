@@ -1,0 +1,12 @@
+# the type of `i` is yet to be determined where the condition narrows it
+acc = ![]
+for! 1..3, i =>
+    if! i > 1, do!:
+        acc.push! i * 10
+for! [1, 2, 3], i =>
+    if! i >= 2, do!:
+        acc.push! i * 10 + i
+for! ["a", "bb"], s =>
+    if! s != "a", do!:
+        acc.push! len(s.upper())
+assert acc == [20, 30, 22, 33, 2]

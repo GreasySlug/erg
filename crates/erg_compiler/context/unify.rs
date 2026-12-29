@@ -1297,8 +1297,13 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
                         }
                     }
                     std::cmp::Ordering::Equal => {
-                        // choose named one
-                        if super_fv.is_named_unbound() {
+                        // choose named one, and of two named ones the older one: a variable
+                        // that is unified with a new one at every use (the `R` of `Add(R)`
+                        // for each `i + 1`) then stays the end of the links, and the links
+                        // do not get longer with every use
+                        let sub_is_older = sub_fv.is_named_unbound()
+                            && sub_fv.unbound_id() < super_fv.unbound_id();
+                        if super_fv.is_named_unbound() && !sub_is_older {
                             maybe_super.update_tyvar(sub_union, sup_intersec, self.undoable, false);
                             maybe_sub.link(maybe_super, self.undoable);
                         } else {

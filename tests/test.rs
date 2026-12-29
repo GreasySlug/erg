@@ -1949,6 +1949,11 @@ fn exec_pystd_signatures() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_loop_narrowing_many_uses() -> Result<(), ()> {
+    expect_success("tests/should_ok/loop_narrowing_many_uses.er", 0)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

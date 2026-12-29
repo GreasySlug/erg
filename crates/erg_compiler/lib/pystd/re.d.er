@@ -20,13 +20,17 @@
     # TODO: tuple
     group: (self: .Match, x := Int or Str) -> Str
     __getitem__: (self: .Match, x := Int or Str) -> Str
+    start: (self: .Match, group := Int or Str) -> Int
+    end: (self: .Match, group := Int or Str) -> Int
+    span: (self: .Match, group := Int or Str) -> (Int, Int)
+    groupdict: (self: .Match) -> {Str: Str or NoneType}
 
 .Pattern: ClassType
 .Pattern.
     search: (self: .Pattern, string: Str) -> .Match or NoneType
     match: (self: .Pattern, string: Str) -> .Match or NoneType
     fullmatch: (self: .Pattern, string: Str) -> .Match or NoneType
-    split: (self: .Pattern, string: Str, maxspilit := Nat) -> [Str; _]
+    split: (self: .Pattern, string: Str, maxsplit := Nat) -> [Str; _]
     findall: (self: .Pattern, string: Str) -> [Str; _]
     # TODO: iterator
     finditer: (self: .Pattern, string: Str) -> [.Match; _]
@@ -40,7 +44,7 @@
 .search: (pattern: Str, string: Str, flags := Nat or .RegexFlag) -> .Match or NoneType
 .match: (pattern: Str, string: Str, flags := Nat or .RegexFlag) -> .Match or NoneType
 .fullmatch: (pattern: Str, string: Str, flags := Nat or .RegexFlag) -> .Match or NoneType
-.split: (pattern: Str, string: Str, maxspilit := Nat, flags := Nat or .RegexFlag) -> [Str; _]
+.split: (pattern: Str, string: Str, maxsplit := Nat, flags := Nat or .RegexFlag) -> [Str; _]
 .findall: (pattern: Str, string: Str, flags := Nat or .RegexFlag) -> [Str; _]
 # TODO: iterator
 .finditer: (pattern: Str, string: Str, flags := Nat or .RegexFlag) -> [.Match; _]

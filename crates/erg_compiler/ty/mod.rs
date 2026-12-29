@@ -5676,7 +5676,7 @@ impl Type {
                 self.dereference();
             }
             Self::FreeVar(fv) if fv.is_generalized() => {
-                fv.update_init();
+                fv.publish();
             }
             Self::FreeVar(_) => {}
             // TODO: T(:> X, <: Y).dereference()
@@ -5703,6 +5703,12 @@ impl Type {
                 for d in sub.default_params.iter_mut() {
                     d.typ_mut().dereference();
                     if let Some(default) = d.default_typ_mut() {
+                        default.dereference();
+                    }
+                }
+                if let Some(kw_var) = sub.kw_var_params.as_mut() {
+                    kw_var.typ_mut().dereference();
+                    if let Some(default) = kw_var.default_typ_mut() {
                         default.dereference();
                     }
                 }

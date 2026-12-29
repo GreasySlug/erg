@@ -1822,7 +1822,7 @@ impl TyParam {
                 self.dereference();
             }
             Self::FreeVar(fv) if fv.is_generalized() => {
-                fv.update_init();
+                fv.publish();
             }
             Self::FreeVar(_) => {}
             Self::Type(t) => t.dereference(),

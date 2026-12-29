@@ -1650,3 +1650,62 @@ for! [1, 2], i =>
     assert_eq!(bytecode.as_deref(), Ok(expected));
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }
+
+/// The types of a module are inferred by a thread of its own: what is polymorphic there
+/// is polymorphic where the module is imported, and not fixed by its first use.
+#[test]
+fn polymorphism_of_another_module() {
+    let lib = "\
+.C = Class { .n = Int }
+.C.
+    idd self, x = self.n, x
+    st x = x
+    plus self, x, y = self.n, x + y
+.B|T: Type| = Class { .v = T }
+.B(T).
+    pair self, x = self.v, x
+    first(self): T = self.v
+.P = Patch Int
+.P.
+    dbl self = self * 2
+    with_ self, x = self, x
+.add x, y = x + y
+";
+    let main = "\
+l = import \"lib\"
+c = l.C.new { .n = 0 }
+print! c.idd(1), c.idd(\"a\")
+print! l.C.st(1), l.C.st(\"a\")
+print! c.plus(1, 2), c.plus(\"a\", \"b\")
+b = l.B.new { .v = 0 }
+print! b.pair(1), b.pair(\"a\"), b.first()
+print! l.P.dbl(3), l.P.dbl(-3), list(map(l.P.dbl, [1, 2]))
+print! l.P.with_(1, 2), l.P.with_(1, \"a\")
+print! l.add(1, 2), l.add(\"a\", \"b\")
+s: Str = l.C.st(\"s\")
+print! s
+";
+    let expected = "\
+(0, 1) (0, 'a')
+1 a
+(0, 3) (0, 'ab')
+(0, 1) (0, 'a') 0
+6 -6 [2, 4]
+(1, 2) (1, 'a')
+3 ab
+s
+";
+    let (bytecode, transpiled) =
+        package_outputs("polymorphism", &[("main.er", main), ("lib.er", lib)]);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+    // and the types are still checked
+    let wrong = "l = import \"lib\"\nn: Int = l.C.st(\"a\")\nprint! n\n";
+    let (bytecode, _) = package_outputs("polymorphism_err", &[("main.er", wrong), ("lib.er", lib)]);
+    let err = bytecode.unwrap_err();
+    // (the name between them is colored)
+    assert!(
+        err.contains("TypeError: the type of ") && err.contains(" is mismatched"),
+        "{err}"
+    );
+}

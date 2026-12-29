@@ -433,6 +433,11 @@ fn exec_mut_list() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_collection_eq() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_collection_eq.er", 0)
+}
+
+#[test]
 fn exec_mut_dict() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_dict.er", 0)
 }
@@ -1438,6 +1443,11 @@ fn exec_subtyping_err() -> Result<(), ()> {
 #[test]
 fn exec_tuple_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/tuple.er", 0, 2)
+}
+
+#[test]
+fn exec_list_add_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/list_add.er", 0, 4)
 }
 
 #[test]

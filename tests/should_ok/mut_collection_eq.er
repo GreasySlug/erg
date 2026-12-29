@@ -1,0 +1,15 @@
+# comparing a mutable collection with a value does not fix its elements
+d = !{"a": 1}
+assert d == {"a": 1}
+d.insert! "b", 2
+assert d == {"a": 1, "b": 2}
+d.insert! "c", 3
+
+s = !{1}
+assert s == {1}
+s.add! 2
+
+l = ![Int]
+assert l == [Int]
+l.push! Str
+print! d, s, l

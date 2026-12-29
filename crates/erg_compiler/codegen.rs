@@ -48,6 +48,7 @@ use crate::hir::{
     PatchDef, PosArg, ReDef, Record, Set, Signature, SubrSignature, Tuple, UnaryOp, VarSignature,
 };
 use crate::hir::{TypeAscription, mutable_cast_class};
+use crate::link_hir::IMPORT_LOCAL;
 use crate::ty::SubrType;
 use crate::ty::codeobj::{CodeObj, CodeObjFlags, MakeFunctionFlags};
 use crate::ty::value::{GenTypeObj, ValueObj};
@@ -1267,6 +1268,13 @@ impl PyCodeGenerator {
             }
             "convert_mut__" | "cell_as__" | "func_as__" | "set_type__" => {
                 self.load_type_ops();
+            }
+            // at each use, like `load_patch_ops`
+            IMPORT_LOCAL => {
+                self.emit_global_import_items(
+                    Identifier::static_public("_erg_import"),
+                    vec![(Identifier::static_public(IMPORT_LOCAL), None)],
+                );
             }
             "CodeType" => {
                 self.emit_global_import_items(
@@ -3307,7 +3315,7 @@ impl PyCodeGenerator {
             // A module name has to be a plain `str`: Python 3.13 aborts when a builtin
             // module (`gc`, `itertools`, ...) is first imported by an instance of a
             // subclass, which `Str` is.
-            "pyimport" | "py" | "__import__" => {
+            "pyimport" | "py" | "__import__" | IMPORT_LOCAL => {
                 self.emit_push_null();
                 self.emit_load_name_instr(local);
                 self.fixup_push_null_order();

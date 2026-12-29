@@ -813,7 +813,9 @@ impl PyCodeGenerator {
     #[allow(dead_code)]
     fn emit_print_expr(&mut self) {
         if self.opcode_set.features().call_intrinsic {
-            self.emit_op(Op::CALL_INTRINSIC_1, 1); // Intrinsic1::PrintExpr
+            // Intrinsic1::PrintExpr; unlike PRINT_EXPR, it leaves its result (None)
+            self.emit_op(Op::CALL_INTRINSIC_1, 1);
+            self.emit_op(Op::POP_TOP, 0);
         } else {
             self.emit_op(Op::PRINT_EXPR, 0);
         }

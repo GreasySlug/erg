@@ -387,6 +387,78 @@ mod regression_tests {
         }
     }
 
+    /// the errors as (line, column, message)
+    fn parse_errs(code: &'static str) -> Vec<(u32, u32, String)> {
+        exec_new_thread(
+            move || match SimpleParser::parse(code.to_string()) {
+                Ok(_) => vec![],
+                Err(iart) => iart
+                    .errors
+                    .iter()
+                    .map(|err| {
+                        let loc = err.core().loc;
+                        (
+                            loc.ln_begin().unwrap_or(0),
+                            loc.col_begin().unwrap_or(0),
+                            err.core().main_message.clone(),
+                        )
+                    })
+                    .collect(),
+            },
+            code,
+        )
+    }
+
+    /// a call whose `)` is missing used to be accepted; the error is at its `(`
+    #[test]
+    fn parse_unclosed_call() {
+        for (code, ln, col) in [
+            ("print!(1", 1, 6),
+            ("print!(1\n", 1, 6),
+            ("print!(", 1, 6),
+            ("print!(1,", 1, 6),
+            ("print!(1, 2", 1, 6),
+            ("print!(f(1)", 1, 6),
+            ("print!(k := 1", 1, 6),
+            ("f(1).g(2", 1, 6),
+            ("f(x = x", 1, 1),
+            ("[f(]", 1, 2),
+            // a newline is not a token inside parentheses
+            ("x = 1\nprint!(x\nprint!(2)\n", 2, 6),
+            ("print!(\n    1,\n    2\n", 1, 6),
+            ("if! True, do!:\n    print!(1\nprint! 2\n", 2, 10),
+        ] {
+            let errs = parse_errs(code);
+            assert_eq!(errs.len(), 1, "{code:?}: {errs:?}");
+            assert_eq!((errs[0].0, errs[0].1), (ln, col), "{code:?}: {errs:?}");
+            #[cfg(not(any(
+                feature = "japanese",
+                feature = "simplified_chinese",
+                feature = "traditional_chinese"
+            )))]
+            assert!(errs[0].2.contains("is not closed"), "{code:?}: {errs:?}");
+        }
+        for code in [
+            "print!()",
+            "print!(1)",
+            "print!(1,)",
+            "print!(\n    1,\n    2,\n)\n",
+            "print!(f(1), (2))",
+        ] {
+            assert!(parse_str(code).is_ok(), "{code:?}");
+        }
+    }
+
+    /// the `)` is there, but the arguments are not separated: the error is at the token
+    #[test]
+    fn parse_unseparated_args() {
+        for (code, col) in [("f(1 2)", 4), ("f(x = 1)", 4), ("f(1, 2 3)", 7)] {
+            let errs = parse_errs(code);
+            assert_eq!(errs.len(), 1, "{code:?}: {errs:?}");
+            assert_eq!(errs[0].1, col, "{code:?}: {errs:?}");
+        }
+    }
+
     /// a literal `}` right after an interpolation used to be dropped
     #[test]
     fn parse_str_interp_literal_brace() {

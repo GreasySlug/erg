@@ -1006,7 +1006,19 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
             }
             // A module without declarations is still a module (see `parse`): unless it is
             // registered, `resolve_decl_path` answers with the `.py` cached just above and
-            // there is no module to look its attributes up in
+            // there is no module to look its attributes up in.
+            // `./m` is beside the importing module: one found on `sys.path` or in the
+            // working directory instead is not what Python will import at run time
+            let relative = __name__.starts_with("./") || __name__.starts_with("../");
+            if relative
+                && self
+                    .cfg
+                    .input
+                    .resolve_local_py(Path::new(&__name__[..]))
+                    .is_err()
+            {
+                return Err(());
+            }
             return Ok(path);
         }
         Err(())

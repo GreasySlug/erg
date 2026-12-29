@@ -537,7 +537,7 @@ impl Input {
         Ok(normalize_path(path))
     }
 
-    fn resolve_local_py(&self, path: &Path) -> Result<PathBuf, std::io::Error> {
+    pub fn resolve_local_py(&self, path: &Path) -> Result<PathBuf, std::io::Error> {
         let mut dir = self.dir();
         dir.push(path);
         dir.set_extension("py");

@@ -21,19 +21,26 @@ Procedures defined in this way also cannot be used within a function, so side-ef
 Functions and procedures each can be methods. Functional methods can only take immutable references to `self`, while procedural methods can take mutable references to `self`.
 The `self` is a special parameter, which in the context of a method refers to the calling object itself. The reference `self` cannot be assigned to any other variable.
 
-```python,compile_fail
+> __Note__: The last rule is not checked yet.
+
+```python,checker_ignore
+C! = Class {.x = Int!}
 C!.
     method ref self =
         x = self # OwnershipError: cannot move out 'self'
         x
 ```
 
-Procedural methods can also take [ownership](./20_ownership.md) of `self`. Remove `ref` or `ref!` from the method definition.
+Methods can also take [ownership](./20_ownership.md) of `self`. Remove `ref` or `ref!` from the method definition.
+
+> __Note__: The compiler does not report the use of an object after such a method call yet. It does report it if the object was passed as an argument.
 
 ```python,compile_fail
-n = 1
-s = n.into(Str) # '1'
-n # ValueError: n was moved by .into (line 2)
+take(x: Int!) = x
+
+n = !1
+m = take n
+print! n # MoveError: n was moved in line 4
 ```
 
 Only one procedural methods can have a mutable reference at any given time. In addition, while a mutable reference is taken, no more mutable reference can be taken from the original object. In this sense, `ref!` causes a side-effect on `self`.
@@ -59,25 +66,30 @@ Until you can understand them, we recommend that you leave it to the compiler to
 However, for those who want to understand the exact specifications of the language, the following is a more detailed explanation of side-effects.
 
 First, it must be stated that the equivalence of return values is irrelevant with respect to side effects in Erg.
-There are procedures that for any given `x` will result in `p!(x) == p!(x)` (e.g. always return `None`), and there are functions that will result in `f(x) ! = f(x)`.
+There are procedures that for any given `x` will result in `p!(x) == p!(x)` (e.g. always return `None`), and there are functions that do not result in `f(x) == f(x)`.
 
 An example of the former is `print!`, and an example of the latter is the following function.
 
 ```python
-nan _ = Float.NaN
-assert nan(1) ! = nan(1)
+nan _ = float "nan"
+assert not nan(1).nearly_eq(nan(1))
 ```
 
-There are also objects, such as classes, for which equivalence determination itself is not possible.
+There are also objects that are different even if they have the same definition, such as classes, and objects for which equivalence determination itself is not possible, such as functions.
 
-```python,checker_ignore
-T = Structural {i = Int}
-U = Structural {i = Int}
+```python
+T = {.i = Int}
+U = {.i = Int}
 assert T == U
 
 C = Class {i = Int}
 D = Class {i = Int}
-assert C == D # TypeError: cannot compare classes
+assert C != D
+```
+
+```python,compile_fail
+f x = x
+f == f # TypeError: cannot compare functions
 ```
 
 Back to the point: the precise definition of "side-effect" in Erg is
@@ -88,13 +100,13 @@ Back to the point: the precise definition of "side-effect" in Erg is
 
 As an example, consider the `print!` procedure. At first glance, `print!` does not seem to rewrite any variables. But if it were a function, it could rewrite outer variables, for example, with code like this:
 
-```python
+```python,checker_ignore
 camera = import "some_camera_module"
 ocr = import "some_ocr_module"
 
 n = 0
 _ =
-    f x = print x # Suppose we could use print as a function
+    f x = print! x # Suppose we could use `print!` in a function
     f(3.141592)
 cam = camera.new() # camera faces PC display
 image = cam.shot!()
@@ -105,13 +117,14 @@ Think of the `camera` module as an external library providing an API for a certa
 The direct side-effect is caused by `cam.shot!()`, but obviously that information is leaked from `f`. Therefore, `print!` cannot be a function by nature.
 
 Nevertheless, there may be cases where you want to temporarily check a value in a function and do not want to add `!` in the related function just for that purpose. In such cases, the `log` function can be used.
-`log` prints the value after the entire code has been executed. In this way, side-effects are not propagated.
+`log` prints the value like `print!`, but it is treated as having no side-effect. In this way, side-effects are not propagated.
 
 ```python
-log "this will be printed after execution"
-print! "this will be printed immediately"
-# this will be printed immediately
-# this will be printed after execution
+double x: Int =
+    log "x = \{x}"
+    x * 2
+
+assert double(2) == 4 # prints "x = 2"
 ```
 
 If there is no feedback to the program, or in other words, if no external object can use the internal information, then the "leakage" of the information may be allowed. It is only necessary that the information not be "propagated".

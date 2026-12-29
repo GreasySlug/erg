@@ -7,6 +7,10 @@ Although in pure Erg semantics no difference can be found between objects with t
 `id!` returns a number representing this position.
 
 ```python
+i = !1
+j = !1
+assert i == j
+assert id!(i) != id!(j)
 ```
 
 <p align='center'>

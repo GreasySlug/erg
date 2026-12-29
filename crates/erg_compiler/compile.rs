@@ -230,9 +230,16 @@ impl Compiler {
         mode: &str,
     ) -> Result<CompileWarnings, ErrorArtifact> {
         let arti = self.compile(src, mode)?;
-        arti.object
-            .dump_as_pyc(pyc_path, self.cfg.py_magic_num)
-            .expect("failed to dump a .pyc file (maybe permission denied)");
+        // `--output-dir` may name a directory that is yet to be made
+        if let Some(dir) = pyc_path.as_ref().parent()
+            && !dir.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(err) = arti.object.dump_as_pyc(&pyc_path, self.cfg.py_magic_num) {
+            eprintln!("cannot write '{}': {err}", pyc_path.as_ref().display());
+            std::process::exit(err.raw_os_error().unwrap_or(1));
+        }
         Ok(arti.warns)
     }
 

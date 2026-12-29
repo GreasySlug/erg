@@ -75,3 +75,18 @@ fn byte_order_mark_is_not_a_part_of_the_program() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A user error, not a panic
+#[test]
+fn malformed_magic_number_is_reported() {
+    for args in [&["--hex-py-magic-num"][..], &["--hex-py-magic-num", "zz"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("failed to run erg");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(!stderr.contains("panicked"), "{stderr}");
+    }
+}

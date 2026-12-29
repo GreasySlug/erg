@@ -517,11 +517,20 @@ impl ErgConfig {
                     cfg.py_command = Some(Box::leak(py_command.into_boxed_str()));
                 }
                 "--hex-py-magic-num" | "--hex-python-magic-number" => {
-                    let s_hex_magic_num = args
-                        .next()
-                        .expect("the value of `--hex-py-magic-num` is not passed");
-                    let first_byte = u8::from_str_radix(&s_hex_magic_num[0..=1], 16).unwrap();
-                    let second_byte = u8::from_str_radix(&s_hex_magic_num[2..=3], 16).unwrap();
+                    let Some(s_hex_magic_num) = args.next() else {
+                        eprintln!("the value of `--hex-py-magic-num` is not passed");
+                        process::exit(2);
+                    };
+                    let byte = |range| {
+                        let digits = s_hex_magic_num.get(range)?;
+                        u8::from_str_radix(digits, 16).ok()
+                    };
+                    let (Some(first_byte), Some(second_byte)) = (byte(0..2), byte(2..4)) else {
+                        eprintln!(
+                            "the value of `--hex-py-magic-num` must begin with four hexadecimal digits, got `{s_hex_magic_num}`"
+                        );
+                        process::exit(2);
+                    };
                     let py_magic_num = get_magic_num_from_bytes(&[first_byte, second_byte, 0, 0]);
                     let version = opt_ver_from_magic_num(py_magic_num);
                     cfg.target_version = Some(supported_version(version, "--hex-py-magic-num"));

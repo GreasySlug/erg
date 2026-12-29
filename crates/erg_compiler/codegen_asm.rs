@@ -38,6 +38,47 @@ pub(crate) enum LabelState {
     Bound(usize),
 }
 
+/// The depth of the stack before the next instruction, as the stack effects of
+/// the instructions written so far give it (the generated table, from CPython).
+///
+/// The codegen counts the stack by hand (`stack_inc`/`stack_dec`), for
+/// `co_stacksize` and for its own decisions. This is what that count is checked
+/// against, in a debug build, as each instruction is written: see
+/// `PyCodeGenerator::check_depth`.
+#[derive(Debug, Clone)]
+pub(crate) struct Depth {
+    /// `None` after an instruction that execution does not go on from, until a
+    /// label says how the next one is reached; also after an instruction whose
+    /// effect the table does not give.
+    now: Option<i64>,
+    /// The deepest it has been.
+    max: i64,
+    /// The depth at each label, once a jump to it or its binding has told.
+    at_labels: Vec<Option<i64>>,
+}
+
+impl Default for Depth {
+    fn default() -> Self {
+        Self {
+            now: Some(0),
+            max: 0,
+            at_labels: vec![],
+        }
+    }
+}
+
+impl Depth {
+    fn at_label(&mut self, label: Label) -> &mut Option<i64> {
+        if self.at_labels.len() <= label.0 {
+            self.at_labels.resize(label.0 + 1, None);
+        }
+        &mut self.at_labels[label.0]
+    }
+}
+
+/// Whether the hand-kept count of the stack is checked against [`Depth`].
+const CHECK_DEPTH: bool = cfg!(debug_assertions);
+
 /// A jump whose target is not known yet.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct JumpSite {
@@ -94,10 +135,81 @@ impl PyCodeGenerator {
         if self.opcode_set.table().jumps(op) {
             self.crash(&format!("{op} is a jump: emit_jump"));
         }
+        self.track(op, arg, None);
         self.write_op(op);
         self.write_arg(arg);
         let cache = self.opcode_set.cache_entries(op) * 2;
         self.write_bytes(&vec![0; cache]);
+    }
+
+    /// Removes the `POP_TOP` that was written last, if it was: the value it
+    /// would have dropped stays on the stack.
+    pub(crate) fn take_back_pop_top(&mut self) -> bool {
+        let len = self.cur_block_codeobj().code.len();
+        if len < 2 || self.cur_block_codeobj().code[len - 2] != self.byte(Op::POP_TOP) {
+            return false;
+        }
+        self.mut_cur_block_codeobj().code.truncate(len - 2);
+        let unit = self.mut_cur_block();
+        unit.lasti -= 2;
+        if let Some(now) = unit.depth.now.as_mut() {
+            *now += 1;
+        }
+        true
+    }
+
+    /// The hand-kept count may run ahead of the stack (it is often raised for
+    /// several instructions at once, before or after them) but never behind:
+    /// `co_stacksize` is its maximum.
+    fn check_depth(&mut self, next: Op) {
+        if !CHECK_DEPTH {
+            return;
+        }
+        let counted = self.stack_len() as i64;
+        if let Some(now) = self.cur_block().depth.now
+            && counted < now
+        {
+            self.crash(&format!(
+                "before {next}: {now} on the stack, {counted} counted \
+                     (a stack_inc is missing, or a stack_dec came early)"
+            ));
+        }
+    }
+
+    /// Applies the stack effect of `op`; `label` is where it jumps to, if it does.
+    fn track(&mut self, op: Op, arg: usize, label: Option<Label>) {
+        self.check_depth(op);
+        let table = self.opcode_set.table();
+        let Some(now) = self.cur_block().depth.now else {
+            return;
+        };
+        if let Some(label) = label
+            && let Some(taken) = table.stack_effect_taken(op).of(arg)
+        {
+            let at_label = self.mut_cur_block().depth.at_label(label);
+            match *at_label {
+                Some(depth) if depth != now + taken && CHECK_DEPTH => {
+                    let reached = now + taken;
+                    self.crash(&format!(
+                        "{op} reaches its label with {reached} on the stack, \
+                             another way there with {depth}"
+                    ));
+                }
+                Some(_) => {}
+                None => *at_label = Some(now + taken),
+            }
+        }
+        let Some(effect) = table.stack_effect(op).of(arg) else {
+            self.mut_cur_block().depth.now = None;
+            return;
+        };
+        let after = now + effect;
+        if after < 0 && CHECK_DEPTH {
+            self.crash(&format!("{op} pops more than the stack holds"));
+        }
+        let depth = &mut self.mut_cur_block().depth;
+        depth.max = depth.max.max(after);
+        depth.now = if ends_block(op) { None } else { Some(after) };
     }
 
     /// returns: shift bytes
@@ -226,6 +338,17 @@ impl PyCodeGenerator {
 
     /// Places `label` at the next instruction, and fills in the jumps to it.
     pub(crate) fn bind(&mut self, label: Label) {
+        let at_label = *self.mut_cur_block().depth.at_label(label);
+        match (self.cur_block().depth.now, at_label) {
+            (Some(now), Some(depth)) if now != depth && CHECK_DEPTH => {
+                self.crash(&format!(
+                    "a label reached with {now} on the stack, and by a jump with {depth}"
+                ));
+            }
+            (Some(now), None) => *self.mut_cur_block().depth.at_label(label) = Some(now),
+            (None, Some(depth)) => self.mut_cur_block().depth.now = Some(depth),
+            _ => {}
+        }
         let here = self.lasti();
         let state = std::mem::replace(
             &mut self.mut_cur_block().labels[label.0],
@@ -274,6 +397,7 @@ impl PyCodeGenerator {
         if !self.opcode_set.table().jumps(op) {
             self.crash(&format!("{op} is not a jump"));
         }
+        self.track(op, 0, Some(label));
         let site = JumpSite {
             at: self.lasti(),
             wide,
@@ -325,12 +449,22 @@ impl PyCodeGenerator {
         }
     }
 
-    /// The code of a unit is complete: every jump has to have its target.
+    /// The code of a unit is complete: every jump has to have its target, and
+    /// `co_stacksize` has to hold the deepest the stack gets.
     pub(crate) fn check_labels(&mut self) {
         let unbound =
             |state: &LabelState| matches!(state, LabelState::Unbound(sites) if !sites.is_empty());
         if self.cur_block().labels.iter().any(unbound) {
             self.crash("a jump to a label that was never bound");
+        }
+        let (max, size) = (
+            self.cur_block().depth.max,
+            self.cur_block_codeobj().stacksize as i64,
+        );
+        if size < max && CHECK_DEPTH {
+            self.crash(&format!(
+                "the stack gets {max} deep, co_stacksize is {size}"
+            ));
         }
     }
 }

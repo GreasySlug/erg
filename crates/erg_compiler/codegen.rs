@@ -565,6 +565,9 @@ pub struct PyCodeGenUnit {
     pub(crate) exc_regions: Vec<ExcRegion>,
     /// Where the jumps of this unit go
     pub(crate) labels: Vec<LabelState>,
+    /// The depth of the stack as the stack effects of the instructions written
+    /// give it; see `codegen_asm.rs`
+    pub(crate) depth: crate::codegen_asm::Depth,
 }
 
 impl PartialEq for PyCodeGenUnit {
@@ -612,6 +615,7 @@ impl PyCodeGenUnit {
             open_withs: vec![],
             exc_regions: vec![],
             labels: vec![],
+            depth: Default::default(),
         }
     }
 }
@@ -1448,15 +1452,7 @@ impl PyCodeGenerator {
     }
 
     fn cancel_if_pop_top(&mut self) {
-        if self.cur_block_codeobj().code.len() < 2 {
-            return;
-        }
-        let lasop_t_idx = self.cur_block_codeobj().code.len() - 2;
-        let pop_top_byte = self.byte(Op::POP_TOP);
-        if self.cur_block_codeobj().code.get(lasop_t_idx) == Some(&pop_top_byte) {
-            self.mut_cur_block_codeobj().code.pop();
-            self.mut_cur_block_codeobj().code.pop();
-            self.mut_cur_block().lasti -= 2;
+        if self.take_back_pop_top() {
             self.stack_inc();
         }
     }

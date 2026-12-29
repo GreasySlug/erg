@@ -96,7 +96,7 @@
     debuglevel: Nat
     closed: Bool
     read!: (self: RefMut(.HTTPResponse),) => Bytes
-    readinto!: (self: RefMut(.HTTPResponse), b: RefMut ByteArray!) => Nat
+    readinto!: (self: RefMut(.HTTPResponse), b: RefMut(ByteArray!)) => Nat
     getheader: (self: Ref(.HTTPResponse), name: Str, default := Str) -> Str
     getheaders: (self: Ref(.HTTPResponse)) -> [(Str, Str); _]
     fileno: (self: Ref(.HTTPResponse)) -> Nat

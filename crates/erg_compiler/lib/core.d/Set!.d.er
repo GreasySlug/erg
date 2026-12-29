@@ -6,7 +6,7 @@
     s.add!(1)
     assert s2 == {}
     '''
-    copy: (self: Ref Set!) -> Set!
+    copy: (self: Ref(Set!)) -> Set!
     '''erg
     s = !{}
     s.add!(1)

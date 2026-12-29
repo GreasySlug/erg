@@ -15,7 +15,7 @@
         converters := {Str: Obj},
         allow_unnamed_section := Bool,
     ) -> ConfigParser!
-    defaults: (self: Ref ConfigParser!) -> {Str: Obj}
+    defaults: (self: Ref(ConfigParser!)) -> {Str: Obj}
     sections: (self: Ref(ConfigParser!), raw := Bool) -> [Str; _]
     add_section!: (self: RefMut(ConfigParser!), section: Str) => NoneType
     has_section: (self: Ref(ConfigParser!), section: Str) -> Bool

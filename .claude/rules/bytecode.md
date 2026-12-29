@@ -1,0 +1,72 @@
+---
+paths:
+  - "crates/erg_common/opcode*.rs"
+  - "crates/erg_common/serialize.rs"
+  - "crates/erg_common/python_util.rs"
+  - "crates/erg_compiler/codegen*.rs"
+  - "crates/erg_compiler/ty/codeobj.rs"
+  - "tests/bytecode/**"
+---
+
+# Python bytecode versioning
+
+To add a Python version, follow the `add-python-version` skill.
+
+The codegen targets multiple Python bytecode versions (3.11–3.15). Version-specific logic is split across:
+
+## Key Files
+
+| File | Role |
+| ---- | ---- |
+| `crates/erg_common/opcodeNNN.rs` | Opcode enums with raw numeric values per Python version |
+| `crates/erg_common/opcode.rs` | `CommonOpcode` enum — shared opcode names with 3.11/3.12 numeric values |
+| `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — dispatch layer: method per opcode, returns correct `u8` for target version |
+| `crates/erg_compiler/codegen.rs` | Main codegen — uses `CommonOpcode::*` and `self.opcode_set.*()` |
+| `crates/erg_common/serialize.rs` | Magic number, .pyc header format |
+
+## Two Opcode Write Paths (Critical for 3.13+)
+
+Python 3.13 renumbered ALL opcodes. The codegen has two write paths:
+
+```rust
+// 1. For CommonOpcode values — translates via opcode_set before writing
+self.write_opcode(LOAD_CONST);  // CommonOpcode → translate_common() → version-specific byte
+
+// 2. For opcode_set method results — already version-specific, no translation
+self.write_instr(self.opcode_set.call());  // u8, already correct for target version
+```
+
+**These cannot be merged**: 3.13 opcode values collide with CommonOpcode values (e.g. `END_FOR=11` vs `UNARY_NEGATIVE=11`).
+
+## Version-Specific Differences Summary
+
+| Change | 3.11 | 3.12 | 3.13 | 3.14 | 3.15 |
+| ------ | ---- | ---- | ---- | ---- | ---- |
+| PRECALL | yes | removed | removed | removed | removed |
+| LOAD_METHOD | separate opcode | merged into LOAD_ATTR | pseudo-op (=LOAD_ATTR) | pseudo-op | pseudo-op |
+| LOAD_CLOSURE | separate opcode | separate opcode | pseudo-op (=LOAD_FAST) | pseudo-op | pseudo-op |
+| KW_NAMES | yes | yes | removed → CALL_KW | removed | removed |
+| COMPARE_OP arg | raw cmp | `(cmp<<4)\|mask` | `(cmp<<5)\|mask` | `(cmp<<5)\|mask` | `(cmp<<5)\|mask` |
+| Opcode numbering | classic | classic | **completely renumbered** | renumbered (shifted from 3.13) | renumbered (shifted from 3.14) |
+| PUSH_NULL order | before callable | before callable | **after callable** | after callable | after callable |
+| TO_BOOL before conditional jumps | no | no | **required (3 CACHE)** | required (3 CACHE) | required (3 CACHE) |
+| POP_JUMP_IF_FALSE cache | 0 | 0 | 1 | 1 | 1 |
+| JUMP_BACKWARD cache | 0 | 0 | 1 | 1 | 1 |
+| BINARY_OP cache | 1 | 1 | 1 | **5** | 5 |
+| BINARY_SUBSCR | yes | yes | yes | **removed → BINARY_OP 26** | removed |
+| MAKE_FUNCTION | flags arg | flags arg | **no arg → SET_FUNCTION_ATTRIBUTE** | no arg → SET_FUNCTION_ATTRIBUTE | no arg → SET_FUNCTION_ATTRIBUTE |
+| FOR_ITER exhaustion | — | END_FOR (pops 2) | **END_FOR (pops 1) + POP_TOP** | END_FOR (pops 1) + POP_ITER | END_FOR (pops 1) + POP_ITER (**pops 2**) |
+| LOAD_ASSERTION_ERROR | yes | yes | yes | **removed → LOAD_COMMON_CONSTANT** | removed |
+| GET_ITER pushes | iterator | iterator | iterator | iterator | **iterator + index** |
+| IMPORT_NAME arg | namei | namei | namei | namei | **`namei<<2`** |
+| GET_ITER / RESUME / CALL_FUNCTION_EX cache | 0 | 0 | 0 | 0 | **1** |
+
+## Bytecode Test Suites
+
+```bash
+# Run the same programs with every supported Python installed, or with those given
+bash tests/bytecode/run_tests.sh [version or python_path]...
+
+# Compare Erg vs CPython bytecode
+bash tests/bytecode/compare_bytecode.sh <version or python_path> [test_name]
+```

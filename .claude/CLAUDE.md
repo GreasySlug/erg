@@ -371,6 +371,16 @@ directory of the main module, whichever module imports it (`HIRLinker::py_module
 Python has that directory on `sys.path` when it runs a script; `CodeObj::exec` puts it
 there for `erg main.er`. Never name one by the path it was opened with.
 
+### Names of modules
+
+The name of a module is a prefix of the names of its types (`sub/deep.C`) and of the functions
+of its patches, so a module has exactly one, and no other module has the same.
+`SharedModuleNames` (erg_compiler/module/names.rs) gives it when the module is first imported:
+its path from the directory of the main module (`sub/deep`; `sub/__init__.er` is `sub`), or what
+the `import` says if it is not in there, or the full path if that is taken. Never derive it from
+the text of an `import`: `"deep"` means different files in different directories, and
+`get_namespace_path` has to find the module from any of them.
+
 ### Names of patches
 
 A method of a patch is a function of the module that defines the patch (`::pat.Rev.twice`),

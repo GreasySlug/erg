@@ -1477,11 +1477,52 @@ impl Context {
                 _ => {}
             }
         }
+        // after all the types and constants that the signatures can refer to
+        for expr in block.iter() {
+            if let ast::Expr::PatchDef(patch_def) = expr
+                && let Err(errs) = self.register_patch_methods(patch_def)
+            {
+                total_errs.extend(errs);
+            }
+        }
         if total_errs.is_empty() {
             Ok(())
         } else {
             Err(total_errs)
         }
+    }
+
+    fn register_patch_methods(&mut self, patch_def: &ast::PatchDef) -> TyCheckResult<()> {
+        let mut errs = TyCheckErrors::empty();
+        let Some(ident) = patch_def.def.sig.ident() else {
+            return Ok(());
+        };
+        let base = match self.patches.get(&ident.name).map(|patch| &patch.kind) {
+            Some(ContextKind::Patch(base)) => base.clone(),
+            Some(ContextKind::GluePatch(tr_impl)) => tr_impl.sub_type.clone(),
+            _ => return Ok(()),
+        };
+        let vis = self
+            .instantiate_vis_modifier(patch_def.def.sig.vis())
+            .unwrap_or(VisibilityModifier::Public);
+        for methods in patch_def.methods_list.iter() {
+            let kind = ContextKind::PatchMethodDefs(base.clone());
+            self.grow(ident.inspect(), kind, vis.clone(), None);
+            for attr in methods.attrs.iter() {
+                let ClassAttr::Def(def) = attr else {
+                    continue;
+                };
+                let mut def = def.clone();
+                methods.publish(&mut def);
+                if let Err(es) = self.register_def(&def) {
+                    errs.extend(es);
+                }
+            }
+            let ctx = self.pop();
+            self.undefined_patch_methods
+                .push((ident.name.clone(), methods.id, ctx));
+        }
+        if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 
     fn register_control_defs(&mut self, call: &ast::Call) -> TyCheckResult<()> {

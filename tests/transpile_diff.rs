@@ -1687,6 +1687,47 @@ print! c1 == c2, g(c1, c2)
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }
 
+/// In a cycle, a module is checked while the patches of the other one are not defined yet
+#[test]
+fn patches_of_modules_in_a_cycle() {
+    let (bytecode, transpiled) = package_outputs(
+        "patch_cycle",
+        &[
+            (
+                "main.er",
+                "a = import \"a\"\nprint! a.g(), \"z\".rev(), a.f(\"y\")\n",
+            ),
+            (
+                "a.er",
+                "\
+b = import \"b\"
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.f|T <: .Reverse| y: T = y.rev()
+.StrRev = Patch Str, Impl := .Reverse
+.StrRev.
+    rev self = \"rev \" + self
+.Twice = Patch Str
+.Twice.
+    twice self = self + self
+.g() = b.h(\"q\")
+",
+            ),
+            (
+                "b.er",
+                "\
+c = import \"c\"
+a = import \"a\"
+.h(s: Str) = s.rev() + \", \" + a.f(s) + \", \" + c.k(s)
+",
+            ),
+            ("c.er", "a = import \"a\"\n.k(s: Str) = a.Twice.twice(s)\n"),
+        ],
+    );
+    let expected = "rev q, rev q, qq rev z rev y\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
 /// A method of a patch is a function of the module that defines the patch, and is
 /// looked for there.
 #[test]

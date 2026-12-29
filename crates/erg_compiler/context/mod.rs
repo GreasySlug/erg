@@ -713,6 +713,10 @@ pub struct Context {
     // patches can be accessed like normal records
     // but when used as a fallback to a type, values are traversed instead of accessing by keys
     pub(crate) patches: Dict<VarName, Context>,
+    /// The methods of the patches that are not lowered yet, with the names of the patches.
+    /// Only a module that is imported in a cycle sees them (`declare_patch_methods`): in
+    /// this one, a patch is not in effect before its definition.
+    pub(crate) undefined_patch_methods: Vec<(VarName, DefId, Context)>,
     pub(crate) shared: Option<SharedCompilerResource>,
     pub(crate) tv_cache: Option<TyVarCache>,
     pub(crate) higher_order_caller: Vec<Str>,
@@ -966,6 +970,7 @@ impl Context {
             shared,
             tv_cache: None,
             patches: Dict::default(),
+            undefined_patch_methods: vec![],
             higher_order_caller: vec![],
             guards: vec![],
             erg_to_py_names: Dict::default(),
@@ -1500,6 +1505,21 @@ impl Context {
         self.cfg = self.get_outer().unwrap().cfg.clone();
         self.shared = self.get_outer().unwrap().shared.clone();
         self.higher_order_caller = self.get_outer().unwrap().higher_order_caller.clone();
+    }
+
+    /// Makes the methods of the patches known that are defined further below
+    pub(crate) fn declare_patch_methods(&mut self) {
+        for (name, id, methods) in mem::take(&mut self.undefined_patch_methods) {
+            let Some(patch) = self.patches.get_mut(&name) else {
+                continue;
+            };
+            if let ContextKind::PatchMethodDefs(base) = &methods.kind {
+                let typ = ClassDefType::Simple(base.clone());
+                patch
+                    .methods_list
+                    .push(MethodContext::new(id, typ, methods));
+            }
+        }
     }
 
     pub(crate) fn clear_invalid_vars(&mut self) {

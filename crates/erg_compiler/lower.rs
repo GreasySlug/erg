@@ -3977,35 +3977,27 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let base = Self::get_require_or_sup_or_base(hir_def.body.block.remove(0)).unwrap();
         let mut hir_methods = hir::Block::empty();
         for mut methods in class_def.methods_list.into_iter() {
-            let kind = ContextKind::PatchMethodDefs(base_t.clone());
-            self.module.context.grow(
-                hir_def.sig.ident().inspect(),
-                kind,
-                hir_def.sig.vis().clone(),
-                None,
-            );
-            for attr in methods.attrs.iter_mut() {
-                match attr {
-                    ast::ClassAttr::Def(def) => {
-                        if methods.vis.is_public() {
-                            def.sig.ident_mut().unwrap().vis = VisModifierSpec::Public(
-                                Token::new(
-                                    TokenKind::Dot,
-                                    ".",
-                                    def.sig.ln_begin().unwrap_or(0),
-                                    def.sig.col_begin().unwrap_or(0),
-                                )
-                                .loc(),
-                            );
-                        }
-                        if let Err(es) = self.module.context.register_def(def) {
-                            errors.extend(es);
-                        }
-                    }
-                    ast::ClassAttr::Decl(_) | ast::ClassAttr::Doc(_) => {}
+            let mut attrs = std::mem::take(&mut methods.attrs);
+            for attr in attrs.iter_mut() {
+                if let ast::ClassAttr::Def(def) = attr {
+                    methods.publish(def);
                 }
             }
-            for attr in methods.attrs.into_iter() {
+            // registered in `register_defs`
+            let registered = &mut self.module.context.undefined_patch_methods;
+            if let Some(idx) = registered.iter().position(|(_, id, _)| *id == methods.id) {
+                let (_, _, ctx) = registered.remove(idx);
+                self.module.context.replace(ctx);
+            } else {
+                let kind = ContextKind::PatchMethodDefs(base_t.clone());
+                self.module.context.grow(
+                    hir_def.sig.ident().inspect(),
+                    kind,
+                    hir_def.sig.vis().clone(),
+                    None,
+                );
+            }
+            for attr in attrs.into_iter() {
                 match attr {
                     ast::ClassAttr::Def(def) => match self.lower_def(def, None) {
                         Ok(def) => {
@@ -5159,7 +5151,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         {
             return self.lower_call(inline.import, expect);
         }
-        let parent = self.get_mod_ctx().context.get_module().unwrap().clone();
+        let mut parent = self.get_mod_ctx().context.get_module().unwrap().clone();
+        parent.declare_patch_methods();
         let mod_ctx = ModuleContext::new(parent, dict! {});
         let mod_name = mod_name(&path);
         let mut builder = GenericHIRBuilder::<A>::new_submodule(mod_ctx, &mod_name);

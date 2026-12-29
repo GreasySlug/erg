@@ -6831,6 +6831,21 @@ pub struct Methods {
     pub attrs: ClassAttrs,
 }
 
+impl Methods {
+    /// `P. x = ...`: what a public block defines is public
+    pub fn publish(&self, def: &mut Def) {
+        if !self.vis.is_public() {
+            return;
+        }
+        let ln = def.sig.ln_begin().unwrap_or(0);
+        let col = def.sig.col_begin().unwrap_or(0);
+        if let Some(ident) = def.sig.ident_mut() {
+            let dot = Token::new(TokenKind::Dot, ".", ln, col);
+            ident.vis = VisModifierSpec::Public(dot.loc());
+        }
+    }
+}
+
 impl PartialEq for Methods {
     fn eq(&self, other: &Self) -> bool {
         self.class == other.class

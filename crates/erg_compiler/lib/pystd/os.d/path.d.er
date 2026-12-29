@@ -2,10 +2,11 @@
 .supports_unicode_filenames: Bool
 
 .abspath!: (path: PathLike,) => Str
-.basename!: (path: PathLike,) => Str
-.commonpath!: (paths: Sequence(PathLike)) => Str
-.commonprefix!: (list: Sequence(PathLike)) => Str
-.dirname!: (path: PathLike,) => Str
+# these look at the text of the path only
+.basename: (path: PathLike,) -> Str
+.commonpath: (paths: Sequence(PathLike)) -> Str
+.commonprefix: (list: Sequence(PathLike)) -> Str
+.dirname: (path: PathLike,) -> Str
 .exists!: (path: PathLike,) => Bool
 .lexists!: (path: PathLike,) => Bool
 .expanduser!: (path: PathLike,) => Str

@@ -418,6 +418,11 @@ fn exec_mut_type() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_recursive_branch() -> Result<(), ()> {
+    expect_success("tests/should_ok/recursive_branch.er", 0)
+}
+
+#[test]
 fn exec_cycle_ref() -> Result<(), ()> {
     expect_success("tests/should_ok/cycle_ref.er", 0)
 }

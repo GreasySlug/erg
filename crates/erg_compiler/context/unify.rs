@@ -1114,6 +1114,19 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
             log!(info "no-op:\nmaybe_sub: {maybe_sub}\nmaybe_super: {maybe_super}");
             return Ok(());
         }
+        // `(A or ?T) <: ?T` is `A <: ?T`. It is what the body of a recursive function says
+        // of the type it returns, if a call of itself is a branch of an `if` or an arm of
+        // a `match`: `f n = if n <= 0, do: 0, do: f(n - 1)`
+        if maybe_super.is_unbound_var() && maybe_sub.is_union_type() {
+            let members = maybe_sub.ors();
+            if members.iter().any(|t| t.addr_eq(maybe_super)) {
+                let rest = members
+                    .into_iter()
+                    .filter(|t| !t.addr_eq(maybe_super))
+                    .fold(Type::Never, |l, r| self.ctx.union(&l, &r));
+                return self.sub_unify(&rest, maybe_super);
+            }
+        }
         self.occur(maybe_sub, maybe_super)
             .inspect_err(|_e| log!(err "occur error: {maybe_sub} / {maybe_super}"))?;
         let maybe_sub_is_sub = self.ctx.subtype_of(maybe_sub, maybe_super);

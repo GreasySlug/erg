@@ -1,0 +1,21 @@
+gcd(a: Int, b: Int) =
+    if b == 0:
+        do: a
+        do: gcd(b, a % b)
+assert gcd(12, 8) == 4
+f(n: Int) = if n <= 0, do: 0, do: f(n - 1)
+assert f(3) == 0
+g(n: Int) =
+    match n:
+        0 -> "a"
+        _ -> g(n - 1)
+assert g(2) == "a"
+h n = if n <= 0, do: "a", do: h(n - 1)
+assert h(2) == "a"
+p!(n: Int) =
+    if! n <= 0:
+        do!: 0
+        do!: p!(n - 1)
+assert p!(2) == 0
+x: Int = gcd(1, 2)
+print! x

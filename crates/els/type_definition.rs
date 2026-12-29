@@ -26,7 +26,6 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
     fn make_type_definition(&self, uri: &NormalizedUrl, typ: &Type) -> Option<Location> {
         let path = typ.namespace();
         let module = self
-            .shared
             .get_module(Path::new(&path[..]))
             .map(|ent| MappedRwLockReadGuard::map(ent, |ent| &ent.module))
             .or_else(|| self.get_mod_ctx(uri))?;

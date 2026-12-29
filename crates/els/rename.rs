@@ -84,6 +84,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                     .editing
                     .borrow_mut()
                     .extend(dependencies.clone());
+                let check_lock = self.check_lock.clone();
+                let _guard = check_lock.lock().unwrap_or_else(|e| e.into_inner());
                 for uri in changes.keys() {
                     self.clear_cache(&NormalizedUrl::new(uri.clone()));
                 }
@@ -196,11 +198,13 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             crate::_log!(self, "err: {err}");
             return vec![];
         };
+        // Lock the graph once: with a thread waiting to write to it in between,
+        // locking it again would be a deadlock.
+        let graph = graph.ref_inner();
         let Some(self_node) = graph.get_node(&path) else {
             return vec![];
         };
         graph
-            .ref_inner()
             .iter()
             .filter(|node| node.id == path || self_node.depends_on(&node.id))
             .filter_map(|node| {
@@ -381,6 +385,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             let Some(entry) = self.steal_entry(&old_uri) else {
                 continue;
             };
+            self.previous
+                .remove(&NormalizedPathBuf::from(old_uri.to_file_path().unwrap()));
             self.shared.rename_path(
                 &old_uri.to_file_path().unwrap().into(),
                 new_uri.to_file_path().unwrap().into(),

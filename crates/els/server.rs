@@ -29,7 +29,7 @@ use erg_compiler::erg_parser::parse::{Parsable, SimpleParser};
 use erg_compiler::error::CompileWarning;
 use erg_compiler::hir::{Expr, HIR};
 use erg_compiler::lower::ASTLowerer;
-use erg_compiler::module::{IRs, ModuleEntry, SharedCompilerResource};
+use erg_compiler::module::{IRs, ModuleEntry, SharedCompilerResource, SharedModuleCache};
 use erg_compiler::ty::{HasType, Type};
 
 pub use molc::RedirectableStdout;
@@ -270,8 +270,9 @@ pub struct Flags {
     pub(crate) client_initialized: WaitableFlag,
     pub(crate) workspace_checked: WaitableFlag,
     pub(crate) builtin_modules_loaded: WaitableFlag,
-    /// Bumped on [`Server::restart`] so the health-check sender thread exits.
-    pub(crate) health_check_gen: Arc<AtomicU64>,
+    /// Bumped on [`Server::restart`] so the health-check threads and the auto-diagnostics
+    /// thread exit.
+    pub(crate) generation: Arc<AtomicU64>,
 }
 
 impl Flags {
@@ -299,6 +300,15 @@ pub struct Server<Checker: BuildRunnable = PackageBuilder, Parser: Parsable = Si
     pub(crate) comp_cache: CompletionCache,
     pub flags: Flags,
     pub(crate) shared: SharedCompilerResource,
+    /// The last version of the modules that have been checked again. A module is not in
+    /// `shared` while it is being checked, which the background check does at any time:
+    /// requests are answered from here in the meantime (see [`Server::get_module`]).
+    pub(crate) previous: SharedModuleCache,
+    /// Held during a check. Two checks of a file at once remove what the other has
+    /// registered, and report variables as unused that are not, for example.
+    /// To be locked by who calls [`Server::check_file`], before reading the code: otherwise
+    /// the result for an old text could replace that for a new one.
+    pub(crate) check_lock: Arc<Mutex<()>>,
     pub(crate) channels: Option<SendChannels>,
     pub(crate) stdout_redirect: Option<mpsc::Sender<Value>>,
     pub(crate) scheduler: Scheduler,
@@ -351,6 +361,8 @@ impl<C: BuildRunnable, P: Parsable> Clone for Server<C, P> {
             file_cache: self.file_cache.clone(),
             comp_cache: self.comp_cache.clone(),
             shared: self.shared.clone(),
+            previous: self.previous.clone(),
+            check_lock: self.check_lock.clone(),
             channels: self.channels.clone(),
             flags: self.flags.clone(),
             stdout_redirect: self.stdout_redirect.clone(),
@@ -396,6 +408,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 external_items,
             ),
             shared,
+            previous: SharedModuleCache::new(),
+            check_lock: Arc::new(Mutex::new(())),
             cfg,
             home: normalize_path(std::env::current_dir().unwrap_or_default()),
             erg_path: erg_path().clone(), // already normalized
@@ -900,7 +914,9 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 if !self.file_cache.is_open(&uri) {
                     self.file_cache.remove(&uri);
                 }
-                self.shared.clear_path(&NormalizedPathBuf::from(path));
+                let path = NormalizedPathBuf::from(path);
+                self.shared.clear_path(&path);
+                self.previous.remove(&path);
                 let mut gone = Set::new();
                 gone.insert(uri.clone());
                 self.send_empty_diagnostics(gone)?;
@@ -1074,7 +1090,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         // A dispatch that panicked (unwind) leaves `in_flight_since` set; clear it
         // on recovery so the watchdog does not flag the restarted server as stuck.
         self.in_flight_since.store(0, Ordering::Relaxed);
-        self.flags.health_check_gen.fetch_add(1, Ordering::Relaxed);
+        self.flags.generation.fetch_add(1, Ordering::Relaxed);
         // Not `clear()`: the process survives a restart, so the client will not
         // re-send `didOpen` and cleared entries would never come back. Re-reading
         // instead drops whatever the dead message loop left half-applied --
@@ -1083,13 +1099,29 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         // from that text (`magic_completion_items` pastes the receiver's source
         // verbatim) paste the stale text back into the document.
         self.file_cache.resync_from_disk();
-        self.comp_cache.clear();
         if let Some(chan) = self.channels.as_ref() {
             chan.close();
         }
-        self.shared.clear_all();
+        // Not `clear_all()`: other threads may be in the middle of a check (the standard
+        // library is loaded in one that takes seconds), and with the module graph and the
+        // promises gone they would panic or wait forever. They finish with the old ones.
+        self.shared = SharedCompilerResource::new(self.cfg.copy());
+        self.previous = SharedModuleCache::new();
+        // a check that does not end may be the reason for the restart
+        self.check_lock = Arc::new(Mutex::new(()));
+        self.flags.builtin_modules_loaded = WaitableFlag::default();
+        self.comp_cache = CompletionCache::new(
+            self.cfg.copy(),
+            self.flags.clone(),
+            self.shared.clone(),
+            !self
+                .disabled_features
+                .borrow()
+                .contains(&DefaultFeatures::DeepCompletion),
+        );
         self.start_language_services();
         self.start_workspace_diagnostics();
+        self.start_auto_diagnostics();
     }
 
     /// Copied and modified from RLS, https://github.com/rust-lang/rls/blob/master/rls/src/server/io.rs
@@ -1372,7 +1404,10 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 self.file_cache.mark_open(&uri);
                 let token = self.start_work_done_progress("checking files ...");
                 let mut checked = Set::new();
+                let check_lock = self.check_lock.clone();
+                let guard = check_lock.lock().unwrap_or_else(|e| e.into_inner());
                 let res = self.check_file(uri.clone(), code, &mut checked);
+                drop(guard);
                 // self.send_empty_diagnostics(checked)?;
                 self.stop_work_done_progress(token, "checking done");
                 res
@@ -1469,8 +1504,16 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         uri: &NormalizedUrl,
     ) -> Option<MappedRwLockReadGuard<'_, ModuleContext>> {
         let path = uri.to_file_path().ok()?;
-        let ent = self.shared.get_module(&path)?;
+        let ent = self.get_module(&path)?;
         Some(MappedRwLockReadGuard::map(ent, |ent| &ent.module))
+    }
+
+    /// The module as it was checked last: while it is being checked again, that is the
+    /// version before.
+    pub(crate) fn get_module(&self, path: &Path) -> Option<MappedRwLockReadGuard<'_, ModuleEntry>> {
+        self.shared
+            .get_module(path)
+            .or_else(|| self.previous.get(path))
     }
 
     pub(crate) fn get_raw_mod_ctx(
@@ -1479,15 +1522,24 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         timeout: std::time::Duration,
     ) -> Option<&ModuleContext> {
         let path = uri.to_file_path().ok()?;
-        self.shared.raw_ref_ctx_with_timeout(&path, timeout)
+        self.shared
+            .raw_ref_ctx_with_timeout(&path, timeout)
+            .or_else(|| {
+                self.previous
+                    .raw_ref_ctx_with_timeout(path.as_path(), timeout)
+            })
     }
 
     /// Inherited checker over the shared module cache.
-    /// Only this file is dropped from the cache (imported modules stay);
+    /// Only this file is dropped from the cache (imported modules stay), and kept in
+    /// `previous` until it is checked;
     /// dependents are rebuilt by [`Self::check_file`].
     pub(crate) fn get_checker(&self, path: PathBuf) -> Checker {
         let shared = self.shared.clone();
-        shared.clear_path(&NormalizedPathBuf::from(&path));
+        let mod_path = NormalizedPathBuf::from(&path);
+        shared.mod_cache.move_to(&self.previous, &mod_path);
+        shared.py_mod_cache.move_to(&self.previous, &mod_path);
+        shared.clear_path(&mod_path);
         Checker::inherit(self.cfg.inherit(path), shared)
     }
 
@@ -1568,7 +1620,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
 
     pub(crate) fn get_visitor(&self, uri: &NormalizedUrl) -> Option<HIRVisitor<'_>> {
         let path = uri.to_file_path().ok()?;
-        let Some(ent) = self.shared.get_module(&path) else {
+        let Some(ent) = self.get_module(&path) else {
             _log!(self, "module not found: {uri}");
             return None;
         };
@@ -1583,7 +1635,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         kind: ExprKind,
     ) -> Option<HIRVisitor<'_>> {
         let path = uri.to_file_path().ok()?;
-        let ent = self.shared.get_module(&path)?;
+        let ent = self.get_module(&path)?;
         ent.hir.as_ref()?;
         let hir = MappedRwLockReadGuard::map(ent, |ent| ent.hir.as_ref().unwrap());
         Some(HIRVisitor::new_searcher(
@@ -1675,47 +1727,66 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         }
     }
 
+    /// The type of the receiver of the attribute, and where its attributes are looked up.
+    ///
+    /// `x.` is a syntax error, and a check drops the chunk with the error. If the background
+    /// check was faster than the request, the receiver is only in the version before.
     pub(crate) fn get_receiver_and_ctxs(
         &self,
         uri: &NormalizedUrl,
         attr_marker_pos: Position,
     ) -> ELSResult<(Option<Type>, Vec<&Context>)> {
-        let Some(module) = self.get_raw_mod_ctx(uri, Duration::from_millis(100)) else {
+        let Some(token) = self.file_cache.get_receiver(uri, attr_marker_pos) else {
+            self.send_log("token not found")?;
             return Ok((None, vec![]));
         };
-        let maybe_token = self.file_cache.get_receiver(uri, attr_marker_pos);
-        if let Some(token) = maybe_token {
-            // _log!(self, "token: {token}");
-            let mut ctxs = vec![];
-            let expr = if let Some(visitor) = self.get_visitor(uri) {
-                if let Some(expr) = self
-                    .loc_to_pos(uri, token.loc())
-                    .and_then(|pos| visitor.get_min_expr(pos))
-                {
-                    let type_ctxs = module
-                        .context
-                        .get_nominal_super_type_ctxs(expr.ref_t())
-                        .unwrap_or(vec![]);
-                    ctxs.extend(type_ctxs.into_iter().map(|ctx| &ctx.ctx));
-                    if let Ok(singular_ctxs) = module
-                        .context
-                        .get_singular_ctxs_by_hir_expr(expr, &module.context)
-                    {
-                        ctxs.extend(singular_ctxs);
-                    }
-                    Some(expr.t())
-                } else {
-                    _log!(self, "expr not found: {token}");
-                    None
-                }
-            } else {
-                None
-            };
-            Ok((expr, ctxs))
-        } else {
-            self.send_log("token not found")?;
-            Ok((None, vec![]))
+        let Some(pos) = self.loc_to_pos(uri, token.loc()) else {
+            return Ok((None, vec![]));
+        };
+        if let (Some(module), Some(visitor)) = (
+            self.get_raw_mod_ctx(uri, Duration::from_millis(100)),
+            self.get_visitor(uri),
+        ) && let Some((t, ctxs)) = Self::receiver_in(module, &visitor, pos)
+        {
+            return Ok((Some(t), ctxs));
         }
+        _log!(self, "expr not found: {token}");
+        let Ok(path) = uri.to_file_path() else {
+            return Ok((None, vec![]));
+        };
+        let module = self
+            .previous
+            .raw_ref_ctx_with_timeout(path.as_path(), Duration::from_millis(100));
+        let hir = self
+            .previous
+            .get(path.as_path())
+            .and_then(|ent| MappedRwLockReadGuard::try_map(ent, |ent| ent.hir.as_ref()).ok());
+        if let (Some(module), Some(hir)) = (module, hir) {
+            let visitor = HIRVisitor::new(hir, &self.file_cache, uri.clone());
+            if let Some((t, ctxs)) = Self::receiver_in(module, &visitor, pos) {
+                return Ok((Some(t), ctxs));
+            }
+        }
+        Ok((None, vec![]))
+    }
+
+    fn receiver_in<'m>(
+        module: &'m ModuleContext,
+        visitor: &HIRVisitor,
+        pos: Position,
+    ) -> Option<(Type, Vec<&'m Context>)> {
+        let expr = visitor.get_min_expr(pos)?;
+        let context = &module.context;
+        let type_ctxs = context.get_nominal_super_type_ctxs(expr.ref_t());
+        let mut ctxs: Vec<_> = type_ctxs
+            .unwrap_or_default()
+            .into_iter()
+            .map(|ctx| &ctx.ctx)
+            .collect();
+        if let Ok(singular_ctxs) = context.get_singular_ctxs_by_hir_expr(expr, context) {
+            ctxs.extend(singular_ctxs);
+        }
+        Some((expr.t(), ctxs))
     }
 
     pub(crate) fn get_raw_builtin_module(&self) -> Option<&Context> {
@@ -1725,6 +1796,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
     pub(crate) fn clear_cache(&mut self, uri: &NormalizedUrl) {
         let path = NormalizedPathBuf::from(util::uri_to_path(uri));
         self.shared.clear(&path);
+        self.previous.remove(&path);
     }
 
     #[allow(unused)]
@@ -1746,7 +1818,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
 
     pub fn get_hir(&self, uri: &NormalizedUrl) -> Option<MappedRwLockReadGuard<'_, HIR>> {
         let path = uri.to_file_path().ok()?;
-        let ent = self.shared.get_module(&path)?;
+        let ent = self.get_module(&path)?;
         MappedRwLockReadGuard::try_map(ent, |ent| ent.hir.as_ref()).ok()
     }
 
@@ -1822,5 +1894,57 @@ mod settings_tests {
             *server.disabled_features.borrow(),
             vec![DefaultFeatures::Hover]
         );
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    /// A server that has checked `x = 1`
+    fn server(name: &str) -> (Server, mpsc::Receiver<Value>, NormalizedUrl) {
+        let (sender, receiver) = mpsc::channel();
+        let cfg = ErgConfig {
+            mode: ErgMode::LanguageServer,
+            ..Default::default()
+        };
+        let mut server = Server::new(cfg, Some(sender));
+        let path = std::env::temp_dir().join(format!("els_{}_{name}.er", std::process::id()));
+        let uri = NormalizedUrl::from_file_path(path).unwrap();
+        let code = "x = 1\n".to_string();
+        server.file_cache.update(&uri, code.clone(), Some(1));
+        server
+            .check_file(uri.clone(), code, &mut Set::new())
+            .unwrap();
+        (server, receiver, uri)
+    }
+
+    #[test]
+    fn requests_are_answered_during_a_check() {
+        let (server, _receiver, uri) = server("during_a_check");
+        let path = uri.to_file_path().unwrap();
+        // the module is being checked from here on
+        let _checker = server.get_checker(path.clone());
+        assert!(server.shared.get_module(&path).is_none());
+        assert!(server.get_mod_ctx(&uri).is_some());
+        assert!(server.get_raw_mod_ctx(&uri, Duration::ZERO).is_some());
+        assert!(server.get_visitor(&uri).is_some());
+        assert!(server.get_hir(&uri).is_some());
+    }
+
+    #[test]
+    fn restart_does_not_disturb_running_checks() {
+        let (mut server, _receiver, uri) = server("restart");
+        let path = NormalizedPathBuf::from(uri.to_file_path().unwrap());
+        // what a check in another thread holds
+        let shared = server.shared.clone();
+        shared.graph.add_node_if_none(&path);
+        shared.promises.mark_as_joined(path.clone());
+        server.restart();
+        assert!(shared.graph.get_node(&path).is_some());
+        assert!(shared.promises.is_joined(&path));
+        // and the server starts over
+        assert!(server.get_mod_ctx(&uri).is_none());
+        assert!(server.shared.raw_ref_builtins_ctx().is_some());
     }
 }

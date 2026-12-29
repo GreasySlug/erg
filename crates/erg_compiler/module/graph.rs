@@ -215,9 +215,10 @@ impl ModuleGraph {
         })
     }
 
+    /// If this fails, the graph is left as it is.
     #[allow(clippy::result_unit_err)]
     pub fn sort(&mut self) -> Result<(), TopoSortError> {
-        *self = std::mem::take(self).sorted()?;
+        *self = self.clone().sorted()?;
         Ok(())
     }
 

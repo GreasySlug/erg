@@ -21,7 +21,7 @@ use syn::{
 ///   fn f() -> Result<(), Box<dyn std::error::Error + Send>> {
 ///     {...}.map_err(|e| Box::new(error(e.to_string())) as _)
 ///   }
-///   exec_new_thread(f, "foo").map_err(|e| e as _)
+///   try_exec_new_thread(f, "foo").unwrap_or_else(|err| resume_unwind(err)).map_err(|e| e as _)
 /// }
 /// ```
 #[proc_macro_attribute]
@@ -51,7 +51,10 @@ pub fn exec_new_thread(_attr: TokenStream, item: TokenStream) -> TokenStream {
         fn f() -> Result<#t, Box<dyn std::error::Error + Send>> {
             _f().map_err(|e| Box::new(error(e.to_string())) as _)
         }
-        erg_common::spawn::exec_new_thread(f, #name).map_err(|e| e as _)
+        // a panic fails this test only, not the whole test binary
+        erg_common::spawn::try_exec_new_thread(f, #name)
+            .unwrap_or_else(|err| std::panic::resume_unwind(err))
+            .map_err(|e| e as _)
     }};
     item_fn.block = Box::new(block);
     let item = quote! { #item_fn };

@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use erg_common::spawn::safe_yield;
 use lsp_types::notification::{DidChangeConfiguration, DidChangeWatchedFiles};
@@ -53,6 +54,59 @@ use erg_proc_macros::exec_new_thread;
 use molc::{add_char, delete_line, oneline_range};
 use serde_json::json;
 
+/// The background check publishes too: what it sent before the last change, or the empty
+/// list that clears the previous diagnostics, may come first.
+fn wait_nonempty_diagnostics_for(
+    client: &mut molc::FakeClient<Server>,
+    uri: &NormalizedUrl,
+) -> Result<lsp_types::PublishDiagnosticsParams, Box<dyn std::error::Error>> {
+    loop {
+        let diags = wait_diagnostics_for(client, uri)?;
+        if !diags.diagnostics.is_empty() {
+            return Ok(diags);
+        }
+    }
+}
+
+/// The files of a test: a copy of `tests/`, removed when the test ends.
+struct Fixtures(PathBuf);
+
+impl Fixtures {
+    fn new() -> Self {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let id = COUNT.fetch_add(1, Ordering::Relaxed);
+        let root =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("els_{}_{id}", std::process::id()));
+        for dir in ["tests", "tests/sub"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|ext| ext == "er") {
+                    std::fs::copy(&path, root.join(&path)).unwrap();
+                }
+            }
+        }
+        Self(root)
+    }
+}
+
+impl Drop for Fixtures {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The copy of the file that belongs to the running test.
+///
+/// The servers of all tests are in one process and share the contents of the files (`VFS`):
+/// with the same files, a test would see what the others make of them.
+fn fixture(file: &str) -> PathBuf {
+    thread_local! {
+        static FIXTURES: Fixtures = Fixtures::new();
+    }
+    FIXTURES.with(|fixtures| fixtures.0.join(file))
+}
+
 fn wait_diagnostics_for(
     client: &mut molc::FakeClient<Server>,
     uri: &NormalizedUrl,
@@ -72,7 +126,7 @@ fn test_open() -> Result<(), Box<dyn std::error::Error>> {
     client.request_initialize()?;
     client.notify_initialized()?;
     client.wait_messages(3)?;
-    client.notify_open(FILE_A)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     // log, work-done, etc.
     client.wait_messages(6)?;
     assert!(client.responses.iter().any(|val| {
@@ -87,9 +141,9 @@ fn test_completion() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri_a = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    let uri_b = NormalizedUrl::from_file_path(Path::new(FILE_B).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri_a = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    let uri_b = NormalizedUrl::from_file_path(fixture(FILE_B).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     client.notify_change(uri_a.clone().raw(), add_char(2, 0, "x"))?;
     client.notify_change(uri_a.clone().raw(), add_char(2, 1, "."))?;
     let resp = client.request_completion(uri_a.raw(), 2, 2, ".")?;
@@ -99,7 +153,7 @@ fn test_completion() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         return Err(format!("{}: not items: {resp:?}", line!()).into());
     }
-    client.notify_open(FILE_B)?;
+    client.notify_open(&fixture(FILE_B).to_string_lossy())?;
     client.notify_change(uri_b.clone().raw(), add_char(6, 20, "."))?;
     let resp = client.request_completion(uri_b.raw(), 6, 21, ".")?;
     if let Some(CompletionResponse::Array(items)) = resp {
@@ -122,8 +176,8 @@ fn test_multibyte_edits_keep_the_buffer_in_sync() -> Result<(), Box<dyn std::err
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_IME).canonicalize()?)?;
-    client.notify_open(FILE_IME)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_IME).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_IME).to_string_lossy())?;
     client.notify_change(uri.clone().raw(), add_char(2, 0, "お"))?;
     // the keystroke after a multi-byte character at EOF
     client.notify_change(uri.clone().raw(), add_char(2, 1, "はよう"))?;
@@ -150,8 +204,8 @@ fn test_completion_item_resolve() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri_a = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri_a = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     client.notify_change(uri_a.clone().raw(), add_char(2, 0, "x"))?;
     client.notify_change(uri_a.clone().raw(), add_char(2, 1, "."))?;
     let resp = client.request_completion(uri_a.clone().raw(), 2, 2, ".")?;
@@ -176,9 +230,9 @@ fn test_neighbor_completion() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
-    client.notify_open(FILE_B)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
+    client.notify_open(&fixture(FILE_B).to_string_lossy())?;
     let resp = client.request_completion(uri.raw(), 2, 0, "n")?;
     if let Some(CompletionResponse::Array(items)) = resp {
         assert!(items.len() >= 40);
@@ -198,8 +252,8 @@ fn test_pymodule_completion() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     while !client.server.flags.builtin_modules_loaded() {
         safe_yield();
     }
@@ -223,8 +277,8 @@ fn test_completion_retrigger() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_RETRIGGER).canonicalize()?)?;
-    client.notify_open(FILE_RETRIGGER)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_RETRIGGER).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_RETRIGGER).to_string_lossy())?;
     let _ = client.wait_diagnostics()?;
     client.notify_change(uri.clone().raw(), add_char(2, 7, "n"))?;
     let resp = client.request_completion(uri.clone().raw(), 2, 7, "n")?;
@@ -251,8 +305,8 @@ fn test_tolerant_completion() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_TOLERANT_COMPLETION).canonicalize()?)?;
-    client.notify_open(FILE_TOLERANT_COMPLETION)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_TOLERANT_COMPLETION).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_TOLERANT_COMPLETION).to_string_lossy())?;
     let _ = client.wait_diagnostics()?;
     client.notify_change(uri.clone().raw(), add_char(5, 16, "."))?;
     let resp = client.request_completion(uri.clone().raw(), 5, 17, ".")?;
@@ -281,14 +335,41 @@ fn test_tolerant_completion() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+/// The background check may run between `math.` being typed and the completion being requested.
+/// `math.` is a syntax error, so what is checked then has no `math` in that place.
+#[test]
+fn test_completion_after_background_check() -> Result<(), Box<dyn std::error::Error>> {
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    let path = fixture(FILE_TOLERANT_COMPLETION).canonicalize()?;
+    let uri = NormalizedUrl::from_file_path(path)?;
+    client.notify_open(&fixture(FILE_TOLERANT_COMPLETION).to_string_lossy())?;
+    // the background check only looks at files that have changed since it saw them first
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    let _ = client.wait_diagnostics()?;
+    client.notify_change(uri.clone().raw(), add_char(2, 9, "."))?;
+    while !wait_diagnostics_for(&mut client, &uri)?
+        .diagnostics
+        .iter()
+        .any(|diag| diag.range.start.line == 2 && diag.message.contains("syntax"))
+    {}
+    let resp = client.request_completion(uri.raw(), 2, 10, ".")?;
+    let Some(CompletionResponse::Array(items)) = resp else {
+        return Err(format!("not items: {resp:?}").into());
+    };
+    assert!(items.iter().any(|item| item.label == "pi"), "{items:?}");
+    Ok(())
+}
+
 #[test]
 #[exec_new_thread]
 fn test_rename() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let edit = client
         .request_rename(uri.clone().raw(), 1, 5, "y")?
         .unwrap();
@@ -296,10 +377,10 @@ fn test_rename() -> Result<(), Box<dyn std::error::Error>> {
         edit.changes
             .is_some_and(|changes| changes.values().next().unwrap().len() == 2)
     );
-    client.notify_open(FILE_C)?;
-    client.notify_open(FILE_B)?;
-    let uri_b = NormalizedUrl::from_file_path(Path::new(FILE_B).canonicalize()?)?;
-    // let uri_c = NormalizedUrl::from_file_path(Path::new(FILE_C).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_C).to_string_lossy())?;
+    client.notify_open(&fixture(FILE_B).to_string_lossy())?;
+    let uri_b = NormalizedUrl::from_file_path(fixture(FILE_B).canonicalize()?)?;
+    // let uri_c = NormalizedUrl::from_file_path(fixture(FILE_C).canonicalize()?)?;
     let edit = client
         .request_rename(uri_b.clone().raw(), 2, 1, "y")?
         .unwrap();
@@ -328,8 +409,8 @@ fn test_signature_help() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     client.notify_change(uri.clone().raw(), add_char(2, 0, "assert"))?;
     client.notify_change(uri.clone().raw(), add_char(2, 6, "("))?;
     let help = client
@@ -350,12 +431,12 @@ fn test_restart() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     assert!(client.request_hover(uri.clone().raw(), 1, 4)?.is_some());
     client.server.restart();
     // the module cache is cleared by the restart; the file is checked again on open
-    client.notify_open(FILE_A)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     assert!(client.request_hover(uri.raw(), 1, 4)?.is_some());
     Ok(())
 }
@@ -366,16 +447,16 @@ fn test_multiple_restarts() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
     for i in 0..3 {
-        client.notify_open(FILE_A)?;
+        client.notify_open(&fixture(FILE_A).to_string_lossy())?;
         assert!(
             client.request_hover(uri.clone().raw(), 1, 4)?.is_some(),
             "hover should work before restart {i}"
         );
         client.server.restart();
     }
-    client.notify_open(FILE_A)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     assert!(
         client.request_hover(uri.raw(), 1, 4)?.is_some(),
         "hover should work after the restarts"
@@ -388,8 +469,8 @@ fn test_hover() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let hover = client.request_hover(uri.raw(), 1, 4)?.unwrap();
     let HoverContents::Array(contents) = hover.contents else {
         todo!()
@@ -398,10 +479,8 @@ fn test_hover() -> Result<(), Box<dyn std::error::Error>> {
     let MarkedString::LanguageString(content) = &contents[0] else {
         todo!()
     };
-    assert!(
-        content.value == "# tests/a.er, line 1\nx = 1"
-            || content.value == "# tests\\a.er, line 1\nx = 1"
-    );
+    let value = content.value.replace('\\', "/");
+    assert!(value.ends_with("tests/a.er, line 1\nx = 1"), "{value}");
     let MarkedString::LanguageString(content) = &contents[1] else {
         todo!()
     };
@@ -415,15 +494,15 @@ fn test_references() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let locations = client.request_references(uri.raw(), 1, 4)?.unwrap();
     assert_eq!(locations.len(), 1);
     assert_eq!(&locations[0].range, &oneline_range(1, 4, 5));
-    client.notify_open(FILE_C)?;
-    client.notify_open(FILE_B)?;
-    let uri_b = NormalizedUrl::from_file_path(Path::new(FILE_B).canonicalize()?)?;
-    let uri_c = NormalizedUrl::from_file_path(Path::new(FILE_C).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_C).to_string_lossy())?;
+    client.notify_open(&fixture(FILE_B).to_string_lossy())?;
+    let uri_b = NormalizedUrl::from_file_path(fixture(FILE_B).canonicalize()?)?;
+    let uri_c = NormalizedUrl::from_file_path(fixture(FILE_C).canonicalize()?)?;
     let locations = client.request_references(uri_b.raw(), 0, 2)?.unwrap();
     assert_eq!(locations.len(), 1);
     assert_eq!(NormalizedUrl::new(locations[0].uri.clone()), uri_c);
@@ -438,8 +517,8 @@ fn test_prepare_rename() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_PREPARE_RENAME).canonicalize()?)?;
-    client.notify_open(FILE_PREPARE_RENAME)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_PREPARE_RENAME).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_PREPARE_RENAME).to_string_lossy())?;
     // `x` defined on line 0 is renameable
     let params = TextDocumentPositionParams {
         text_document: TextDocumentIdentifier::new(uri.clone().raw()),
@@ -466,8 +545,8 @@ fn test_goto_definition() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let Some(GotoDefinitionResponse::Scalar(location)) =
         client.request_goto_definition(uri.raw(), 1, 4)?
     else {
@@ -486,8 +565,8 @@ fn test_goto_definition_in_list_with_length() -> Result<(), Box<dyn std::error::
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_WITH_LENGTH).canonicalize()?)?;
-    client.notify_open(FILE_WITH_LENGTH)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_WITH_LENGTH).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_WITH_LENGTH).to_string_lossy())?;
     // `m` (the element) used in `a = [m; n]` -> definition at line 0
     let Some(GotoDefinitionResponse::Scalar(location)) =
         client.request_goto_definition(uri.clone().raw(), 2, 5)?
@@ -511,8 +590,8 @@ fn test_folding_range() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_IMPORTS).canonicalize()?)?;
-    client.notify_open(FILE_IMPORTS)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_IMPORTS).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_IMPORTS).to_string_lossy())?;
     let ranges = client.request_folding_range(uri.raw())?.unwrap();
     assert_eq!(ranges.len(), 1);
     assert_eq!(
@@ -533,8 +612,8 @@ fn test_document_symbol() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let Some(DocumentSymbolResponse::Nested(symbols)) =
         client.request_document_symbols(uri.raw())?
     else {
@@ -555,10 +634,10 @@ fn test_did_close() -> Result<(), Box<dyn std::error::Error>> {
     client.request_initialize()?;
     client.notify_initialized()?;
     client.wait_messages(3)?;
-    client.notify_open(FILE_A)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     client.wait_messages(6)?;
     client.responses.clear();
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
     client.notify_close(uri.clone().raw())?;
     let diags = client.wait_diagnostics()?;
     assert_eq!(NormalizedUrl::new(diags.uri), uri);
@@ -578,8 +657,8 @@ fn test_call_hierarchy_outgoing() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_CALL_HIERARCHY).canonicalize()?)?;
-    client.notify_open(FILE_CALL_HIERARCHY)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_CALL_HIERARCHY).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_CALL_HIERARCHY).to_string_lossy())?;
     // prepare on `g` (line 1, col 0), which calls `f`
     let prep = CallHierarchyPrepareParams {
         text_document_position_params: TextDocumentPositionParams {
@@ -616,8 +695,8 @@ fn test_goto_implementation() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INHERIT_LENS).canonicalize()?)?;
-    client.notify_open(FILE_INHERIT_LENS)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INHERIT_LENS).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_INHERIT_LENS).to_string_lossy())?;
     // `C` (defined on line 1) is inherited by exactly one subclass `D`
     let params = GotoImplementationParams {
         text_document_position_params: TextDocumentPositionParams {
@@ -642,8 +721,8 @@ fn test_type_hierarchy() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INHERIT_LENS).canonicalize()?)?;
-    client.notify_open(FILE_INHERIT_LENS)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INHERIT_LENS).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_INHERIT_LENS).to_string_lossy())?;
 
     let c = client
         .request::<TypeHierarchyPrepare>(TypeHierarchyPrepareParams {
@@ -705,8 +784,8 @@ fn test_code_lens_inherits() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INHERIT_LENS).canonicalize()?)?;
-    client.notify_open(FILE_INHERIT_LENS)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INHERIT_LENS).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_INHERIT_LENS).to_string_lossy())?;
     let lenses = client.request_code_lens(uri.raw())?.unwrap();
     // class `C` is inherited by exactly one subclass `D`
     assert!(
@@ -724,8 +803,8 @@ fn test_inlay_hint() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let hints = client.request_inlay_hint(uri.raw())?.unwrap();
     assert_eq!(hints.len(), 2);
     let InlayHintLabel::String(label) = &hints[0].label else {
@@ -745,8 +824,8 @@ fn test_inlay_hint_derefines_singletons() -> Result<(), Box<dyn std::error::Erro
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INLAY_HINT).canonicalize()?)?;
-    client.notify_open(FILE_INLAY_HINT)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INLAY_HINT).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_INLAY_HINT).to_string_lossy())?;
     let hints = client.request_inlay_hint(uri.raw())?.unwrap();
     let labels: Vec<String> = hints
         .iter()
@@ -783,12 +862,12 @@ fn test_dependents_check() -> Result<(), Box<dyn std::error::Error>> {
     client.request_initialize()?;
     client.notify_initialized()?;
     client.wait_messages(3)?;
-    client.notify_open(FILE_B)?;
+    client.notify_open(&fixture(FILE_B).to_string_lossy())?;
     client.wait_messages(6)?;
-    client.notify_open(FILE_C)?;
+    client.notify_open(&fixture(FILE_C).to_string_lossy())?;
     client.wait_messages(6)?;
-    let uri_b = NormalizedUrl::from_file_path(Path::new(FILE_B).canonicalize()?)?;
-    let uri_c = NormalizedUrl::from_file_path(Path::new(FILE_C).canonicalize()?)?;
+    let uri_b = NormalizedUrl::from_file_path(fixture(FILE_B).canonicalize()?)?;
+    let uri_c = NormalizedUrl::from_file_path(fixture(FILE_C).canonicalize()?)?;
     // delete b.er:3, causing an error in c.er
     client.notify_change(uri_b.clone().raw(), delete_line(2))?;
     client.wait_messages(2)?;
@@ -796,7 +875,7 @@ fn test_dependents_check() -> Result<(), Box<dyn std::error::Error>> {
     client.notify_save(uri_b.clone().raw())?;
     let b_diags = wait_diagnostics_for(&mut client, &uri_b)?;
     assert!(b_diags.diagnostics.is_empty(), "{:?}", b_diags.diagnostics);
-    let c_diags = wait_diagnostics_for(&mut client, &uri_c)?;
+    let c_diags = wait_nonempty_diagnostics_for(&mut client, &uri_c)?;
     assert_eq!(
         c_diags.diagnostics.len(),
         1,
@@ -813,7 +892,7 @@ fn test_dependents_check() -> Result<(), Box<dyn std::error::Error>> {
     client.wait_messages(1)?;
     client.responses.clear();
     client.notify_save(uri_b.clone().raw())?;
-    let b_diags = wait_diagnostics_for(&mut client, &uri_b)?;
+    let b_diags = wait_nonempty_diagnostics_for(&mut client, &uri_b)?;
     assert_eq!(b_diags.diagnostics.len(), 1, "{:?}", b_diags.diagnostics,);
     let c_diags = wait_diagnostics_for(&mut client, &uri_c)?;
     assert!(
@@ -830,14 +909,14 @@ fn test_fix_error() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    client.notify_open(FILE_INVALID_SYNTAX)?;
+    client.notify_open(&fixture(FILE_INVALID_SYNTAX).to_string_lossy())?;
     let diags = client.wait_diagnostics()?;
     assert_eq!(diags.diagnostics.len(), 1);
     assert_eq!(
         diags.diagnostics[0].severity,
         Some(DiagnosticSeverity::ERROR)
     );
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INVALID_SYNTAX).canonicalize()?)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INVALID_SYNTAX).canonicalize()?)?;
     client.notify_change(uri.clone().raw(), add_char(0, 10, " 1"))?;
     client.notify_save(uri.clone().raw())?;
     let diags = client.wait_diagnostics()?;
@@ -864,8 +943,8 @@ fn test_formatting() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
 
     let edits = client.request::<Formatting>(formatting_params(uri.clone().raw()))?;
     assert_eq!(
@@ -925,8 +1004,8 @@ fn test_range_formatting() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
 
     // `x = 1` -> `x =   1`, in the buffer only
     client.notify_change(uri.clone().raw(), add_char(0, 3, "  "))?;
@@ -963,8 +1042,8 @@ fn test_goto_declaration() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let Some(GotoDefinitionResponse::Scalar(location)) =
         client.request::<GotoDeclaration>(goto_params(uri.clone().raw(), 1, 4))?
     else {
@@ -972,8 +1051,8 @@ fn test_goto_declaration() -> Result<(), Box<dyn std::error::Error>> {
     };
     assert_eq!(&location.range, &oneline_range(0, 0, 1));
 
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_IMPORTS).canonicalize()?)?;
-    client.notify_open(FILE_IMPORTS)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_IMPORTS).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_IMPORTS).to_string_lossy())?;
     // `glob` on the import line: declaration stays on the binding.
     let Some(GotoDefinitionResponse::Scalar(declaration)) =
         client.request::<GotoDeclaration>(goto_params(uri.clone().raw(), 0, 0))?
@@ -1000,8 +1079,8 @@ fn test_folding_range_blocks() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_FOLD).canonicalize()?)?;
-    client.notify_open(FILE_FOLD)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_FOLD).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_FOLD).to_string_lossy())?;
     let ranges = client.request_folding_range(uri.raw())?.unwrap();
     assert!(
         ranges.iter().any(|r| {
@@ -1038,8 +1117,8 @@ fn test_eliminate_unused_vars() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_UNUSED_VARS).canonicalize()?)?;
-    client.notify_open(FILE_UNUSED_VARS)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_UNUSED_VARS).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_UNUSED_VARS).to_string_lossy())?;
     client.request::<ExecuteCommand>(ExecuteCommandParams {
         command: "erg.eliminate_unused_vars".to_string(),
         arguments: vec![serde_json::to_value(uri.clone().raw())?],
@@ -1103,8 +1182,8 @@ fn test_code_action_inline_variable() -> Result<(), Box<dyn std::error::Error>> 
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INLINE_VAR).canonicalize()?)?;
-    client.notify_open(FILE_INLINE_VAR)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INLINE_VAR).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_INLINE_VAR).to_string_lossy())?;
     let action = code_action_titled(&mut client, &uri, 0, 0, "Inline variable")?;
     assert!(action.edit.is_none(), "the edit comes from resolve");
     let resolved = client.request_code_action_resolve(action)?;
@@ -1184,8 +1263,8 @@ fn test_code_action_extract_into_function() -> Result<(), Box<dyn std::error::Er
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INLINE_VAR).canonicalize()?)?;
-    client.notify_open(FILE_INLINE_VAR)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INLINE_VAR).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_INLINE_VAR).to_string_lossy())?;
     // select `x + 1` on the second line
     let selected = Range::new(Position::new(1, 4), Position::new(1, 9));
     let action = code_action_over(&mut client, &uri, selected, "Extract into function")?;
@@ -1214,8 +1293,8 @@ fn test_code_action_extract_takes_only_the_selection() -> Result<(), Box<dyn std
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_EXTRACT).canonicalize()?)?;
-    client.notify_open(FILE_EXTRACT)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_EXTRACT).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_EXTRACT).to_string_lossy())?;
     // the second `x` of `    xx`
     let selected = Range::new(Position::new(2, 5), Position::new(2, 6));
     let action = code_action_over(&mut client, &uri, selected, "Extract into function")?;
@@ -1243,7 +1322,7 @@ fn test_eliminate_unused_vars_needs_a_target() -> Result<(), Box<dyn std::error:
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    client.notify_open(FILE_UNUSED_VARS)?;
+    client.notify_open(&fixture(FILE_UNUSED_VARS).to_string_lossy())?;
     client.request::<ExecuteCommand>(ExecuteCommandParams {
         command: "erg.eliminate_unused_vars".to_string(),
         arguments: vec![],
@@ -1265,8 +1344,8 @@ fn test_completion_in_multiline_comment() -> Result<(), Box<dyn std::error::Erro
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_COMMENTS).canonicalize()?)?;
-    client.notify_open(FILE_COMMENTS)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_COMMENTS).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_COMMENTS).to_string_lossy())?;
     let inside_block = client.request_completion(uri.clone().raw(), 2, 0, "h")?;
     assert!(
         inside_block.is_none()
@@ -1293,8 +1372,8 @@ fn test_signature_help_vbar() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_QUANTIFIED).canonicalize()?)?;
-    client.notify_open(FILE_QUANTIFIED)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_QUANTIFIED).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_QUANTIFIED).to_string_lossy())?;
     client.notify_change(uri.clone().raw(), add_char(1, 6, "|"))?;
     let help = client
         .request_signature_help(uri.clone().raw(), 1, 7, "|")?
@@ -1328,6 +1407,8 @@ fn test_workspace_symbol_container_name() -> Result<(), Box<dyn std::error::Erro
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
+    // Not a copy: the request is about the files in the directory of the project.
+    // This test does not change the file, and the others use copies.
     client.notify_open(FILE_INHERIT_LENS)?;
     let symbols = client
         .request::<WorkspaceSymbol>(WorkspaceSymbolParams {
@@ -1363,13 +1444,13 @@ fn test_will_rename_multipath_import() -> Result<(), Box<dyn std::error::Error>>
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    client.notify_open(FILE_MULTI_IMPORT)?;
-    client.notify_open(FILE_SUB_MOD)?;
-    let old = NormalizedUrl::from_file_path(Path::new(FILE_SUB_MOD).canonicalize()?)?;
-    let mut new_path = Path::new(FILE_SUB_MOD).canonicalize()?;
+    client.notify_open(&fixture(FILE_MULTI_IMPORT).to_string_lossy())?;
+    client.notify_open(&fixture(FILE_SUB_MOD).to_string_lossy())?;
+    let old = NormalizedUrl::from_file_path(fixture(FILE_SUB_MOD).canonicalize()?)?;
+    let mut new_path = fixture(FILE_SUB_MOD).canonicalize()?;
     new_path.set_file_name("renamed.er");
     let new = NormalizedUrl::from_file_path(&new_path)?;
-    let importer = NormalizedUrl::from_file_path(Path::new(FILE_MULTI_IMPORT).canonicalize()?)?;
+    let importer = NormalizedUrl::from_file_path(fixture(FILE_MULTI_IMPORT).canonicalize()?)?;
     let importer_uri = importer.raw();
     let edit = client
         .request::<WillRenameFiles>(RenameFilesParams {
@@ -1409,9 +1490,9 @@ fn test_cancel_request() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    client.notify_open(FILE_A)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let _ = client.wait_diagnostics()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
     const ID: i64 = 9999;
     // Mark cancelled before the worker registers the request so the response
     // is deterministically `-32800` (no race with a finished handler).
@@ -1464,10 +1545,10 @@ fn test_did_change_watched_files_deleted() -> Result<(), Box<dyn std::error::Err
     client.request_initialize()?;
     client.notify_initialized()?;
     client.wait_messages(3)?;
-    client.notify_open(FILE_A)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     client.wait_messages(6)?;
     client.responses.clear();
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
     client.notify::<DidChangeWatchedFiles>(DidChangeWatchedFilesParams {
         changes: vec![FileEvent::new(uri.clone().raw(), FileChangeType::DELETED)],
     })?;
@@ -1498,11 +1579,11 @@ fn test_pull_diagnostics() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    client.notify_open(FILE_INVALID_SYNTAX)?;
+    client.notify_open(&fixture(FILE_INVALID_SYNTAX).to_string_lossy())?;
     let published = client.wait_diagnostics()?;
     assert_eq!(published.diagnostics.len(), 1);
 
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INVALID_SYNTAX).canonicalize()?)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INVALID_SYNTAX).canonicalize()?)?;
     let report = client.request::<DocumentDiagnostic>(DocumentDiagnosticParams {
         text_document: TextDocumentIdentifier::new(uri.clone().raw()),
         identifier: None,
@@ -1552,7 +1633,7 @@ fn test_pull_diagnostics_without_opening() -> Result<(), Box<dyn std::error::Err
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_INVALID_SYNTAX).canonicalize()?)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_INVALID_SYNTAX).canonicalize()?)?;
     let report = client.request::<DocumentDiagnostic>(DocumentDiagnosticParams {
         text_document: TextDocumentIdentifier::new(uri.clone().raw()),
         identifier: None,
@@ -1579,8 +1660,8 @@ fn test_linked_editing_range() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let ranges = client
         .request::<LinkedEditingRange>(LinkedEditingRangeParams {
             text_document_position_params: pos_params(uri.raw(), 1, 4),
@@ -1601,8 +1682,8 @@ fn test_moniker() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     let monikers = client
         .request::<MonikerRequest>(MonikerParams {
             text_document_position_params: pos_params(uri.raw(), 0, 0),
@@ -1626,8 +1707,8 @@ fn test_on_type_formatting() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_A).canonicalize()?)?;
-    client.notify_open(FILE_A)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_A).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_A).to_string_lossy())?;
     client.notify_change(uri.clone().raw(), add_char(0, 3, "  "))?;
     let edits = client
         .request::<OnTypeFormatting>(DocumentOnTypeFormattingParams {
@@ -1650,8 +1731,8 @@ fn test_astral_char_definition_and_references() -> Result<(), Box<dyn std::error
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_ASTRAL).canonicalize()?)?;
-    client.notify_open(FILE_ASTRAL)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_ASTRAL).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_ASTRAL).to_string_lossy())?;
     // the cursor on `y` after the `𝒳`
     let resp = client.request_goto_definition(uri.clone().raw(), 1, 14)?;
     let Some(GotoDefinitionResponse::Scalar(location)) = resp else {
@@ -1672,8 +1753,8 @@ fn test_astral_char_hover_and_rename() -> Result<(), Box<dyn std::error::Error>>
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_ASTRAL).canonicalize()?)?;
-    client.notify_open(FILE_ASTRAL)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_ASTRAL).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_ASTRAL).to_string_lossy())?;
     let hover = client.request_hover(uri.clone().raw(), 1, 14)?.unwrap();
     let HoverContents::Array(contents) = hover.contents else {
         return Err("not an array".into());
@@ -1704,8 +1785,8 @@ fn test_astral_char_completion_and_symbols() -> Result<(), Box<dyn std::error::E
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_ASTRAL).canonicalize()?)?;
-    client.notify_open(FILE_ASTRAL)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_ASTRAL).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_ASTRAL).to_string_lossy())?;
     let resp = client.request_document_symbols(uri.clone().raw())?;
     let Some(DocumentSymbolResponse::Nested(symbols)) = resp else {
         return Err(format!("not nested symbols: {resp:?}").into());
@@ -1731,8 +1812,8 @@ fn test_astral_char_diagnostics() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = Server::bind_fake_client();
     client.request_initialize()?;
     client.notify_initialized()?;
-    let uri = NormalizedUrl::from_file_path(Path::new(FILE_ASTRAL_ERR).canonicalize()?)?;
-    client.notify_open(FILE_ASTRAL_ERR)?;
+    let uri = NormalizedUrl::from_file_path(fixture(FILE_ASTRAL_ERR).canonicalize()?)?;
+    client.notify_open(&fixture(FILE_ASTRAL_ERR).to_string_lossy())?;
     // `w = ("𝒳", undefined_name)`: the name is char 10-24, LSP 11-25
     let diags = wait_diagnostics_for(&mut client, &uri)?;
     let ranges = diags

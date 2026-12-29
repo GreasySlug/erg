@@ -601,10 +601,6 @@ impl CompletionCache {
         self.cache.borrow_mut().insert(namespace, items);
     }
 
-    pub fn clear(&self) {
-        self.cache.borrow_mut().clear();
-    }
-
     pub fn _append(&self, cache: Dict<String, Vec<CompletionItem>>) {
         for (k, v) in cache {
             if let Some(comps) = self.cache.borrow_mut().get_mut(&k) {

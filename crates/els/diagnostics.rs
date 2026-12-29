@@ -2,6 +2,7 @@ use std::env::current_dir;
 use std::ffi::OsStr;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::TryLockError;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::thread::sleep;
@@ -124,6 +125,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         uri: NormalizedUrl,
         code: impl Into<String>,
     ) -> ELSResult<()> {
+        let check_lock = self.check_lock.clone();
+        let _guard = check_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.change_kind(&uri).is_no_change() {
             _log!(self, "no changes: {uri}");
             return Ok(());
@@ -265,6 +268,16 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             _log!(self, "skipped: {uri}");
             return Ok(());
         }
+        // This is done at a keystroke, so it does not wait for a running check.
+        let check_lock = self.check_lock.clone();
+        let _guard = match check_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                _log!(self, "skipped (being checked): {uri}");
+                return Ok(());
+            }
+        };
         let Some(old) = self.get_ast(&uri) else {
             crate::_log!(self, "AST not found: {uri}");
             return Ok(());
@@ -363,6 +376,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         let Ok(path) = uri.to_file_path() else {
             return Ok(());
         };
+        let check_lock = self.check_lock.clone();
+        let _guard = check_lock.lock().unwrap_or_else(|e| e.into_inner());
         if self.shared.get_module(&path).is_some() {
             return Ok(());
         }
@@ -490,11 +505,16 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
     /// This is necessary to perform reactive error highlighting in editors such as Vim, where no action is taken until the buffer is saved.
     pub(crate) fn start_auto_diagnostics(&mut self) {
         let mut _self = self.clone();
+        let my_gen = self.flags.generation.load(Ordering::Relaxed);
         spawn_new_thread(
             move || {
                 _self.flags.client_initialized.wait();
                 let mut file_vers = Dict::<NormalizedUrl, i32>::new();
                 loop {
+                    if _self.flags.generation.load(Ordering::Relaxed) != my_gen {
+                        // the server has been restarted, and has another thread for this
+                        break;
+                    }
                     if _self
                         .client_answers
                         .borrow()
@@ -508,6 +528,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                         break;
                     }
                     for uri in _self.file_cache.entries() {
+                        let check_lock = _self.check_lock.clone();
+                        let _guard = check_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let Some(latest_ver) = _self.file_cache.get_ver(&uri) else {
                             continue;
                         };
@@ -520,7 +542,10 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                         {
                             let mut checked = Set::new();
                             let _ = _self.check_file(uri.clone(), code, &mut checked);
-                            _self.send_empty_diagnostics(checked).unwrap();
+                            if _self.send_empty_diagnostics(checked).is_err() {
+                                // the client is gone
+                                return;
+                            }
                             file_vers.insert(uri, latest_ver);
                         }
                     }
@@ -566,13 +591,12 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                             token: $token.clone(),
                             value: ProgressParamsValue::WorkDone(WorkDoneProgress::End(progress_end)),
                         };
-                        _self
+                        let _ = _self
                             .send_stdout(&json!({
                                 "jsonrpc": "2.0",
                                 "method": "$/progress",
                                 "params": params,
-                            }))
-                            .unwrap();
+                            }));
                         _self.flags.workspace_checked.set();
                         return;
                     }};
@@ -584,13 +608,12 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                             token: $token.clone(),
                             value: ProgressParamsValue::WorkDone(WorkDoneProgress::End(progress_end)),
                         };
-                        _self
+                        let _ = _self
                             .send_stdout(&json!({
                                 "jsonrpc": "2.0",
                                 "method": "$/progress",
                                 "params": params,
-                            }))
-                            .unwrap();
+                            }));
                         _self.flags.workspace_checked.set();
                         return;
                     }};
@@ -629,18 +652,19 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                     token: token.clone(),
                     value: ProgressParamsValue::WorkDone(WorkDoneProgress::Begin(progress_begin)),
                 };
-                _self
-                    .send_stdout(&json!({
-                        "jsonrpc": "2.0",
-                        "method": "$/progress",
-                        "params": params,
-                    }))
-                    .unwrap();
+                let _ = _self.send_stdout(&json!({
+                    "jsonrpc": "2.0",
+                    "method": "$/progress",
+                    "params": params,
+                }));
+                let check_lock = _self.check_lock.clone();
+                let guard = check_lock.lock().unwrap_or_else(|e| e.into_inner());
                 if let Ok(code) = _self.file_cache.get_entire_code(&main_uri) {
                     let mut checked = Set::new();
                     let _ = _self.check_file(main_uri.clone(), code, &mut checked);
-                    _self.send_empty_diagnostics(checked).unwrap();
+                    let _ = _self.send_empty_diagnostics(checked);
                 }
+                drop(guard);
                 work_done!(token, uris);
             },
             fn_name!(),
@@ -659,14 +683,14 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             return;
         };
         let _self = self.clone();
-        let health_check_gen = self.flags.health_check_gen.clone();
-        let recv_gen = health_check_gen.clone();
-        let my_gen = health_check_gen.load(Ordering::Relaxed);
+        let generation = self.flags.generation.clone();
+        let recv_gen = generation.clone();
+        let my_gen = generation.load(Ordering::Relaxed);
         spawn_new_thread(
             move || {
                 _self.flags.client_initialized.wait();
                 loop {
-                    if health_check_gen.load(Ordering::Relaxed) != my_gen {
+                    if generation.load(Ordering::Relaxed) != my_gen {
                         break;
                     }
                     // self.send_log("checking client health").unwrap();

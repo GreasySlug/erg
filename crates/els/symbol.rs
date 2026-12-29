@@ -41,9 +41,11 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
     ) -> ELSResult<Option<Vec<SymbolInformation>>> {
         _log!(self, "workspace symbol requested: {params:?}");
         let project_root = project_entry_dir_of(&self.home).unwrap_or(self.home.clone());
-        let uris: Vec<_> = self
+        // a module that is being checked is in `previous` only
+        let uris: HashSet<_> = self
             .shared
             .raw_path_and_modules()
+            .chain(self.previous.raw_iter())
             .filter(|(path, _)| path.starts_with(&project_root))
             .filter_map(|(path, _)| NormalizedUrl::from_file_path(path.as_path()).ok())
             .collect();

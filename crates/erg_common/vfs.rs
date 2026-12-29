@@ -52,7 +52,12 @@ impl VirtualFileSystem {
         if let Some(cache) = self.cache.borrow().get(&path) {
             return Ok(cache.clone());
         }
-        let contents = std::fs::read_to_string(&path)?;
+        let mut contents = std::fs::read_to_string(&path)?;
+        // A byte order mark (editors on Windows write one) is not a part of the text.
+        // The lexer took it for an invalid character.
+        if contents.starts_with('\u{feff}') {
+            contents.drain(..'\u{feff}'.len_utf8());
+        }
         self.cache
             .borrow_mut()
             .insert(path.clone(), contents.clone());

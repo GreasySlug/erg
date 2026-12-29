@@ -60,3 +60,18 @@ fn script_arguments_are_passed_as_they_are() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Editors on Windows begin a file with a byte order mark
+#[test]
+fn byte_order_mark_is_not_a_part_of_the_program() {
+    let dir = scratch_dir("bom");
+    let file = dir.join("bom.er");
+    std::fs::write(&file, "\u{feff}print! 1\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+        .arg(&file)
+        .stdin(Stdio::null())
+        .output()
+        .expect("failed to run erg");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+    let _ = std::fs::remove_dir_all(dir);
+}

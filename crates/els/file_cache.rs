@@ -31,6 +31,10 @@ fn _get_code_from_uri(uri: &Url) -> ELSResult<String> {
         .map_err(|_| format!("invalid file path: {uri}"))?;
     let mut code = String::new();
     File::open(path.as_path())?.read_to_string(&mut code)?;
+    // a byte order mark is not a part of the text (the compiler drops it as well)
+    if code.starts_with('\u{feff}') {
+        code.drain(..'\u{feff}'.len_utf8());
+    }
     Ok(code)
 }
 

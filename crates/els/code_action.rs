@@ -51,7 +51,13 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 continue;
             };
             match visitor.get_min_expr(pos) {
-                Some(Expr::Def(def)) => {
+                // A parameter is inside the definition of its function too: only a
+                // warning about the name being defined is about the definition.
+                Some(Expr::Def(def))
+                    if def.sig.ident().raw.name.loc().ln_begin() == warn.core.loc.ln_begin()
+                        && def.sig.ident().raw.name.loc().col_begin()
+                            == warn.core.loc.col_begin() =>
+                {
                     let Some(mut range) = self.loc_to_range(&uri, def.loc()) else {
                         self.send_log("range not found")?;
                         continue;

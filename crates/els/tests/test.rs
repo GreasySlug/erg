@@ -4,20 +4,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use erg_common::spawn::safe_yield;
 use lsp_types::notification::{DidChangeConfiguration, DidChangeWatchedFiles};
 use lsp_types::request::{
-    CallHierarchyOutgoingCalls, CallHierarchyPrepare, CodeActionRequest, ExecuteCommand,
-    Formatting, GotoDeclaration, GotoImplementation, GotoImplementationParams, LinkedEditingRange,
-    MonikerRequest, OnTypeFormatting, PrepareRenameRequest, RangeFormatting, WillRenameFiles,
-    WorkspaceSymbol,
+    CallHierarchyOutgoingCalls, CallHierarchyPrepare, CodeActionRequest, DocumentLinkRequest,
+    ExecuteCommand, Formatting, GotoDeclaration, GotoImplementation, GotoImplementationParams,
+    HoverRequest, LinkedEditingRange, MonikerRequest, OnTypeFormatting, PrepareRenameRequest,
+    RangeFormatting, WillRenameFiles, WorkspaceSymbol,
 };
 use lsp_types::{
     ApplyWorkspaceEditParams, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
     CodeActionContext, CodeActionOrCommand, CodeActionParams, CompletionResponse,
     DiagnosticSeverity, DidChangeConfigurationParams, DidChangeWatchedFilesParams, DocumentChanges,
-    DocumentFormattingParams, DocumentOnTypeFormattingParams, DocumentRangeFormattingParams,
-    DocumentSymbolResponse, ExecuteCommandParams, FileChangeType, FileEvent, FileRename,
-    FoldingRange, FoldingRangeKind, FormattingOptions, GotoDefinitionParams,
-    GotoDefinitionResponse, HoverContents, InlayHintLabel, LinkedEditingRangeParams, MarkedString,
-    MonikerParams, Position, PrepareRenameResponse, Range, RenameFilesParams,
+    DocumentFormattingParams, DocumentLinkParams, DocumentOnTypeFormattingParams,
+    DocumentRangeFormattingParams, DocumentSymbolResponse, ExecuteCommandParams, FileChangeType,
+    FileEvent, FileRename, FoldingRange, FoldingRangeKind, FormattingOptions, GotoDefinitionParams,
+    GotoDefinitionResponse, HoverContents, HoverParams, InlayHintLabel, LinkedEditingRangeParams,
+    MarkedString, MonikerParams, Position, PrepareRenameResponse, Range, RenameFilesParams,
     TextDocumentIdentifier, TextDocumentPositionParams, TextEdit, WorkspaceSymbolParams,
 };
 const FILE_A: &str = "tests/a.er";
@@ -1858,6 +1858,53 @@ fn test_astral_char_diagnostics() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         ranges.contains(&oneline_range(0, 11, 25)),
         "no diagnostic on `undefined_name`: {ranges:?}"
+    );
+    Ok(())
+}
+
+/// Writes `code` to a file of the running test and returns it with its URI.
+fn scratch_file(
+    name: &str,
+    code: &str,
+) -> Result<(PathBuf, NormalizedUrl), Box<dyn std::error::Error>> {
+    let path = fixture("tests/a.er").with_file_name(name);
+    std::fs::write(&path, code)?;
+    let uri = NormalizedUrl::from_file_path(path.canonicalize()?)?;
+    Ok((path, uri))
+}
+
+/// The position of an unused parameter is inside the definition of its function,
+/// which is used and must not be deleted.
+#[test]
+#[exec_new_thread]
+fn test_eliminate_unused_parameter_keeps_the_function() -> Result<(), Box<dyn std::error::Error>> {
+    let (path, uri) = scratch_file("unused_param.er", "f x, y = x\nprint! f(1, 2)\n")?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify_open(&path.to_string_lossy())?;
+    let diags = wait_nonempty_diagnostics_for(&mut client, &uri)?;
+    let params = CodeActionParams {
+        text_document: TextDocumentIdentifier::new(uri.clone().raw()),
+        range: diags.diagnostics[0].range,
+        context: CodeActionContext {
+            diagnostics: diags.diagnostics.clone(),
+            only: Some(vec![lsp_types::CodeActionKind::QUICKFIX]),
+        },
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    };
+    let actions = client
+        .request::<CodeActionRequest>(params)?
+        .ok_or("no code actions")?;
+    let Some(CodeActionOrCommand::CodeAction(action)) = actions.into_iter().next() else {
+        return Err("no quickfix".into());
+    };
+    let changes = action.edit.and_then(|e| e.changes).ok_or("no edit")?;
+    let edits = changes.get(&uri.raw()).ok_or("no edits")?;
+    assert_eq!(
+        edits,
+        &vec![TextEdit::new(oneline_range(0, 5, 6), "_".to_string())]
     );
     Ok(())
 }

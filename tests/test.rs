@@ -453,6 +453,11 @@ fn exec_method_through_class() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_sum_sorted() -> Result<(), ()> {
+    expect_success("tests/should_ok/sum_sorted.er", 2)
+}
+
+#[test]
 fn exec_closure_over_params_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/closure_over_params.er", 0, 1)
 }
@@ -465,6 +470,11 @@ fn exec_method_through_class_err() -> Result<(), ()> {
 #[test]
 fn exec_method_without_self_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/method_without_self.er", 0, 3)
+}
+
+#[test]
+fn exec_sum_sorted_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/sum_sorted.er", 0, 4)
 }
 
 #[test]

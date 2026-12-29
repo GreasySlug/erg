@@ -417,12 +417,26 @@ impl Context {
             vec![kw(KW_STOP, Int | NoneType), kw(KW_STEP, Int | NoneType)],
             mono(SLICE),
         );
-        let t_sorted = nd_func(
-            vec![kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(T.clone())]))],
+        // The elements are compared with `<`, as those of `max` are. An overload for
+        // lists, which have it too though they are not declared `Ord`.
+        let SO = mono_q(TY_O, subtypeof(mono(ORD)));
+        let elem_list_t = list_t(T.clone(), TyParam::erased(Nat));
+        let t_sorted = (nd_func(
+            vec![kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(SO.clone())]))],
             None,
-            out_list_t(T.clone(), TyParam::erased(Nat)),
+            out_list_t(SO, TyParam::erased(Nat)),
         )
-        .quantify();
+        .quantify()
+            & nd_func(
+                vec![kw(
+                    KW_ITERABLE,
+                    poly(ITERABLE, vec![ty_tp(elem_list_t.clone())]),
+                )],
+                None,
+                out_list_t(elem_list_t, TyParam::erased(Nat)),
+            )
+            .quantify())
+        .with_default_intersec_index(0);
         let t_staticmethod = nd_func(vec![kw(KW_FUNC, F.clone())], None, F.clone()).quantify();
         let t_str = nd_func(vec![kw(KW_OBJECT, ref_(Obj))], None, Str)
             & no_var_func(
@@ -438,12 +452,24 @@ impl Context {
         )));
         let A = mono_q(TY_A, Constraint::Uninited);
         let A = mono_q(TY_A, subtypeof(poly(ADD, vec![ty_tp(A)])));
-        let t_sum = no_var_func(
-            vec![kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(A.clone())]))],
-            vec![kw_default(KW_START, or(A.clone(), Int), Int)],
-            A,
+        // Without `start` the first addition is `0 + x`, so only numbers can be summed
+        let N = mono_q(TY_N, subtypeof(mono(NUM)));
+        let t_sum = (no_var_func(
+            vec![kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(N.clone())]))],
+            vec![kw_default(KW_START, or(N.clone(), Int), Int)],
+            N,
         )
-        .quantify();
+        .quantify()
+            & nd_func(
+                vec![
+                    kw(KW_ITERABLE, poly(ITERABLE, vec![ty_tp(A.clone())])),
+                    kw(KW_START, or(A.clone(), Int)),
+                ],
+                None,
+                A,
+            )
+            .quantify())
+        .with_default_intersec_index(0);
         let sum = ValueObj::Subr(ConstSubr::Builtin(BuiltinConstSubr::new(
             FUNC_SUM,
             sum_func,

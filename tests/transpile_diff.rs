@@ -579,6 +579,17 @@ print! k(1), k(-1)
 ",
     ),
     (
+        "if in a clause of another if",
+        "\
+m(x: Int): Int or NoneType = if x > 0, do (if x > 5, do 5), do x
+print! m(9), m(1), m(-7)
+n(x: Int): Int = if x > 0, do (if x > 5, do 5, do 6), do x
+print! n(9), n(1), n(-7)
+g(b: Bool, c: Bool) = if((if b, do c, do True), do \"t\", do \"f\")
+print! g(True, True), g(True, False), g(False, False)
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2

@@ -913,10 +913,13 @@ impl Context {
             // Int or Str :> Str or Int == (Int :> Str && Str :> Int) || (Int :> Int && Str :> Str) == true
             // Int or Str or NoneType :> Str or Int
             // Int or Str or NoneType :> Str or NoneType or Nat
-            (Or(l), Or(r)) => r
-                .iter()
-                .filter(|r| !r.is_panic())
-                .all(|r| l.iter().any(|l| self.supertype_of(l, r))),
+            // Int or NoneType :> ?T(:> {1} or {None}) or Nat
+            // A variable may itself stand for a union (the type of a nested `if`), which
+            // no single member of the left side has to contain.
+            (Or(l), Or(r)) => r.iter().filter(|r| !r.is_panic()).all(|r| {
+                l.iter().any(|l| self.supertype_of(l, r))
+                    || (matches!(r, FreeVar(_) | Or(_)) && self.supertype_of(lhs, r))
+            }),
             // not Nat :> not Int == true
             (Not(l), Not(r)) => self.subtype_of(l, r),
             // (Int or Str) :> Nat == Int :> Nat || Str :> Nat == true

@@ -1262,7 +1262,7 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
 
 #[test]
 fn exec_if_union_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/if_union.er", 0, 3)
+    expect_compile_failure("tests/should_err/if_union.er", 0, 5)
 }
 
 #[test]

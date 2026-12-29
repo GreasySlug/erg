@@ -1414,6 +1414,9 @@ impl PyScriptGenerator {
         let mut then_block = Self::branch_block(call.args.remove(0));
         let else_block = call.args.try_remove(0).map(Self::branch_block);
         if then_block.len() == 1 && else_block.as_ref().is_none_or(|blk| blk.len() == 1) {
+            // in parentheses, because the clauses may be conditional expressions too:
+            // `a if b else c if d else e` is `a if b else (c if d else e)`
+            out.push('(');
             self.write_raw_expr(then_block.remove(0), out);
             out.push_str(" if ");
             out.push_str(&cond);
@@ -1423,6 +1426,7 @@ impl PyScriptGenerator {
             } else {
                 out.push_str("None");
             }
+            out.push(')');
             return;
         }
         let tmp = Str::from(format!("if_tmp_{}__", self.fresh_var_n));

@@ -4,3 +4,5 @@ g(x: Int): Int or NoneType = if x > 0, do x, do "a" # ERR
 h(x: Int or NoneType): Int or NoneType =
     y = if x == None, do None, do 1
     y + 1 # ERR
+m(x: Int): Int or NoneType = if x > 0, do x, do (if x == 0, do "a", do None) # ERR
+n(x: Int): Int = if x > 0, do x, do (if x == 0, do 1, do None) # ERR

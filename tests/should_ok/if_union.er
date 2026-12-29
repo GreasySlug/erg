@@ -24,3 +24,22 @@ assert k(-1) == None
 
 z: Int or NoneType = if f(-1) == None, do None, do 1
 assert z == None
+
+# an `if` in a branch of another
+m(x: Int): Int or NoneType = if x > 0, do x, do (if x == 0, do 5, do None)
+assert m(1) == 1
+assert m(0) == 5
+assert m(-1) == None
+
+n(x: Int): Int or NoneType = if x > 0, do (if x > 5, do 5), do x
+assert n(9) == 5
+assert n(1) == None
+assert n(-7) == -7
+
+s(x: Int): Int or Str or NoneType =
+    y = if x > 0, do x, do (if x == 0, do "zero", do (if x == -1, do None, do -5))
+    y
+assert s(1) == 1
+assert s(0) == "zero"
+assert s(-1) == None
+assert s(-2) == -5

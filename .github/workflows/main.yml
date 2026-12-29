@@ -80,6 +80,11 @@ jobs:
           cargo test --features backtrace --all --exclude els \
             --exclude erg_parser --exclude erg_fmt --exclude erg_pydecl \
             --lib --bins "${targets[@]}" --verbose -- --include-ignored --nocapture
+      # The tables of instructions are what this interpreter says they are: a
+      # pre-release that renumbered, or a table edited by hand, fails here.
+      - name: opcode tables
+        if: runner.os == 'Linux'
+        run: python crates/erg_common/opcodes/generate.py --check
       # The version matters here and the OS does not. The compiler is the one that
       # `cargo test` has built.
       - name: bytecode tests

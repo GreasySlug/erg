@@ -1,20 +1,79 @@
+.TarError: ClassType
+.TarError <: Exception
+.ReadError: ClassType
+.ReadError <: .TarError
+.CompressionError: ClassType
+.CompressionError <: .TarError
+.StreamError: ClassType
+.StreamError <: .TarError
+.ExtractError: ClassType
+.ExtractError <: .TarError
+.HeaderError: ClassType
+.HeaderError <: .TarError
+.FilterError: ClassType
+.FilterError <: .TarError
+
+.USTAR_FORMAT: Nat
+.GNU_FORMAT: Nat
+.PAX_FORMAT: Nat
+.DEFAULT_FORMAT: Nat
+.ENCODING: Str
+
+.TarInfo: ClassType
+.TarInfo.
+    __call__: (name := Str) -> .TarInfo
+    name: Str
+    size: Nat
+    mtime: Int or Float
+    mode: Nat
+    linkname: Str
+    uid: Nat
+    gid: Nat
+    uname: Str
+    gname: Str
+    isfile: (self: .TarInfo) -> Bool
+    isdir: (self: .TarInfo) -> Bool
+    issym: (self: .TarInfo) -> Bool
+    islnk: (self: .TarInfo) -> Bool
+
 .TarFile!: ClassType
-.TarFile! <: FileLike!
+.TarFile! <: ContextManager
+.TarFile! <: Iterable(.TarInfo)
 .TarFile!.
-    open!: (path: PathLike or NoneType := NoneType, mode := Str) => .TarFile!
+    open!: (
+        name := PathLike or NoneType, mode := Str, fileobj := FileLike! or NoneType
+    ) => .TarFile!
     add!: (
-        self: RefMut(.TarFile!), name: PathLike, arcname: PathLike or NoneType := NoneType,
-        recursive := Bool
+        self: RefMut(.TarFile!),
+        name: PathLike,
+        arcname := PathLike or NoneType,
+        recursive := Bool,
+        filter := (.TarInfo -> .TarInfo or NoneType) or NoneType,
     ) => NoneType
-    close!: (self: .TarFile!,) => NoneType
+    addfile!: (
+        self: RefMut(.TarFile!), tarinfo: .TarInfo, fileobj := FileLike! or NoneType
+    ) => NoneType
+    gettarinfo!: (
+        self: Ref(.TarFile!), name := PathLike or NoneType, arcname := PathLike or NoneType
+    ) => .TarInfo
+    close!: (self: RefMut(.TarFile!)) => NoneType
+    extract!: (
+        self: Ref(.TarFile!), member: Str or .TarInfo, path := PathLike, filter := Str
+    ) => NoneType
     extractall!: (
-        self: RefMut(.TarFile!), path := PathLike, members: [Str; _] or NoneType := NoneType,
-        numeric_owner := Bool
+        self: Ref(.TarFile!),
+        path := PathLike,
+        members := Iterable(.TarInfo) or NoneType,
+        numeric_owner := Bool,
+        filter := Str,
     ) => NoneType
-    getnames: (self: Ref(.TarFile!),) -> [Str; _]
-    list: (self: Ref(.TarFile!), verbose := Bool) -> [Str; _]
+    extractfile!: (self: Ref(.TarFile!), member: Str or .TarInfo) => File! or NoneType
+    getmember: (self: Ref(.TarFile!), name: Str) -> .TarInfo
+    getmembers: (self: Ref(.TarFile!)) -> [.TarInfo; _]
+    getnames: (self: Ref(.TarFile!)) -> [Str; _]
+    list!: (self: Ref(.TarFile!), verbose := Bool) => NoneType
 
 .open!: (
-    path: PathLike or NoneType := NoneType, mode := Str, fileobj: FileLike! or NoneType := NoneType
+    name := PathLike or NoneType, mode := Str, fileobj := FileLike! or NoneType
 ) => .TarFile!
-.is_tarfile: (name: Str or File!,) -> Bool
+.is_tarfile!: (name: PathLike or FileLike!) => Bool

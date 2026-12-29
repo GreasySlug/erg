@@ -448,8 +448,18 @@ fn exec_closure_over_params() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_method_through_class() -> Result<(), ()> {
+    expect_success("tests/should_ok/method_through_class.er", 2)
+}
+
+#[test]
 fn exec_closure_over_params_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/closure_over_params.er", 0, 1)
+}
+
+#[test]
+fn exec_method_through_class_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/method_through_class.er", 0, 2)
 }
 
 #[test]

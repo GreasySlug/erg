@@ -2381,6 +2381,19 @@ impl Context {
         if sub_self.is_patch() || sub_self.is_module() || sub_self.is_subr() {
             return Ok(());
         }
+        // So is a class: in `C.f(c)`, `self` is `c`, not `C`
+        if sub_self.is_singleton_refinement_type() {
+            let bound = super_self.get_super().unwrap_or_else(|| super_self.clone());
+            let is_namespace = sub_self.refinement_values().is_some_and(|values| {
+                values.into_iter().any(|value| {
+                    self.convert_tp_into_type(value.clone())
+                        .is_ok_and(|class| self.subtype_of(&class, &bound))
+                })
+            });
+            if is_namespace {
+                return Ok(());
+            }
+        }
         let unifier = Unifier::new(self, loc, None, false, param_name.cloned());
         unifier.sub_unify(sub_self, super_self)?;
         let super_self = match super_self {

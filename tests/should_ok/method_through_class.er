@@ -1,0 +1,16 @@
+C = Class {.v = Int}
+C.
+    g self = self
+    h self = self.v
+    k(self, x) = self
+    m(self: Self, x) = x
+    eq self, other = self.v == other.v
+c = C.new {.v = 1}
+d = C.g(c)
+assert d.v == 1
+assert C.h(c) == 1
+assert C.k(c, 2).v == 1
+assert C.m(c, 2) == 2
+assert C.eq(c, d)
+assert c.g().v == 1
+assert Int.abs(-1) == 1

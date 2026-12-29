@@ -1,0 +1,6 @@
+C = Class {.v = Int}
+C.
+    g self = self
+D = Class {.w = Int}
+print! C.g(D.new {.w = 1}) # ERR
+print! C.g(1) # ERR

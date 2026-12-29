@@ -175,3 +175,26 @@ fn test_builder() -> Result<(), ()> {
     let _res = checker.build(src, "exec");
     Ok(())
 }
+
+/// The files a program needs besides itself are not written, but handed over.
+#[test]
+fn test_transpiler_modules() -> Result<(), ()> {
+    let mut trans = Transpiler::default();
+    let res = trans
+        .transpile("print! 1".into(), "exec")
+        .map_err(|es| es.errors.write_all_stderr())?;
+    assert!(res.object.modules().is_empty());
+    let mut trans = Transpiler::default();
+    let src = "ac = import \"ansicolor\"\nprint! ac.RED";
+    let res = trans
+        .transpile(src.into(), "exec")
+        .map_err(|es| es.errors.write_all_stderr())?;
+    let names = res
+        .object
+        .modules()
+        .iter()
+        .map(|module| module.path.file_name().unwrap().to_string_lossy())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["ansicolor.py", "_runtime.py"]);
+    Ok(())
+}

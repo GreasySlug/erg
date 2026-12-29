@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
-use std::fs::File;
+use std::fs::{File, create_dir_all};
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use erg_common::Str;
@@ -28,7 +29,7 @@ use crate::hir::{
     Identifier, Lambda, List, Literal, NonDefaultParamSignature, Params, PatchDef, ReDef, Record,
     Set, Signature, Tuple, UnaryOp,
 };
-use crate::link_hir::HIRLinker;
+use crate::link_hir::{HIRLinker, IMPORT_MODULE, RUNTIME_MODULE, SeparateModule};
 use crate::module::SharedCompilerResource;
 use crate::ty::typaram::OpKind;
 use crate::ty::value::{GenTypeObj, ValueObj};
@@ -328,6 +329,14 @@ impl TranspiledFile {
         }
     }
 
+    /// The files the program needs besides itself.
+    pub fn modules(&self) -> &[PyModule] {
+        match self {
+            Self::PyScript(script) => &script.modules,
+            Self::Json(_) => &[],
+        }
+    }
+
     pub fn extension(&self) -> &str {
         match self {
             Self::PyScript(_) => "py",
@@ -339,6 +348,17 @@ impl TranspiledFile {
 #[derive(Debug, Clone)]
 pub struct PyScript {
     pub filename: Str,
+    pub code: String,
+    /// The Erg modules the program imports, and the runtime they share with it.
+    /// Empty if it imports none: the runtime is then a part of `code`.
+    pub modules: Vec<PyModule>,
+}
+
+/// A Python file that a transpiled program imports.
+#[derive(Debug, Clone)]
+pub struct PyModule {
+    /// Relative to the directory of the program
+    pub path: PathBuf,
     pub code: String,
 }
 
@@ -411,8 +431,17 @@ impl Runnable for Transpiler {
         })?;
         artifact.warns.write_all_stderr();
         path.set_extension(artifact.object.extension());
+        let dir = path.parent().map(PathBuf::from).unwrap_or_default();
         let mut f = File::create(path).unwrap();
         f.write_all(artifact.object.code().as_bytes()).unwrap();
+        for module in artifact.object.modules() {
+            let path = dir.join(&module.path);
+            if let Some(parent) = path.parent() {
+                create_dir_all(parent).unwrap();
+            }
+            let mut f = File::create(path).unwrap();
+            f.write_all(module.code.as_bytes()).unwrap();
+        }
         Ok(ExitStatus::compile_passed(artifact.warns.len()))
     }
 
@@ -498,7 +527,7 @@ impl Transpiler {
         mode: &str,
     ) -> Result<CompleteArtifact<TranspiledFile>, ErrorArtifact> {
         log!(info "the transpiling process has started.");
-        let artifact = self.build_link_desugar(src, mode)?;
+        let artifact = self.builder.build(src, mode)?;
         let file = self.lower(artifact.object)?;
         log!(info "code:\n{}", file.code());
         log!(info "the transpiling process has completed");
@@ -521,13 +550,19 @@ impl Transpiler {
     fn lower(&mut self, hir: HIR) -> CompileResult<TranspiledFile> {
         match self.cfg.transpile_target {
             Some(TranspileTarget::Json) => {
-                let mut json_gen = JsonGenerator::new(self.cfg.copy());
-                Ok(TranspiledFile::Json(json_gen.transpile(hir)?))
+                let linker = HIRLinker::new(&self.cfg, &self.shared.mod_cache);
+                let hir = HIRDesugarer::desugar(linker.link(hir));
+                let mut generator = JsonGenerator::new(self.cfg.copy());
+                Ok(TranspiledFile::Json(generator.transpile(hir)?))
             }
             _ => {
+                let linker = HIRLinker::new(&self.cfg, &self.shared.mod_cache);
+                let (hir, package, modules) = linker.link_separately(hir);
+                let hir = HIRDesugarer::desugar(hir);
                 self.script_generator.filename = self.cfg.input.enclosed_name().to_string();
                 Ok(TranspiledFile::PyScript(
-                    self.script_generator.transpile(hir),
+                    self.script_generator
+                        .transpile_package(hir, package, modules),
                 ))
             }
         }
@@ -536,25 +571,6 @@ impl Transpiler {
     pub fn transpile_module(&mut self) -> Result<CompleteArtifact<TranspiledFile>, ErrorArtifact> {
         let src = self.cfg.input.read();
         self.transpile(src, "exec")
-    }
-
-    fn build_link_desugar(
-        &mut self,
-        src: String,
-        mode: &str,
-    ) -> Result<CompleteArtifact, ErrorArtifact> {
-        let artifact = self.builder.build(src, mode)?;
-        self.link_desugar(artifact)
-    }
-
-    fn link_desugar(
-        &mut self,
-        artifact: CompleteArtifact,
-    ) -> Result<CompleteArtifact, ErrorArtifact> {
-        let linker = HIRLinker::new(&self.cfg, &self.shared.mod_cache);
-        let hir = linker.link(artifact.object);
-        let desugared = HIRDesugarer::desugar(hir);
-        Ok(CompleteArtifact::new(desugared, artifact.warns))
     }
 
     pub fn pop_mod_ctx(&mut self) -> Option<ModuleContext> {
@@ -577,6 +593,9 @@ impl Transpiler {
 #[derive(Debug, Default)]
 pub struct PyScriptGenerator {
     loaded_mods: HashSet<&'static str>,
+    /// The package of the modules the program imports, which holds the runtime then.
+    /// `None` if it imports none: the runtime goes into the prelude.
+    package: Option<Str>,
     level: usize,
     fresh_var_n: usize,
     namedtuple_loaded: bool,
@@ -610,15 +629,71 @@ impl PyScriptGenerator {
         Self::default()
     }
 
+    /// Transpiles a program and the Erg modules it imports, each to a file of its own.
+    ///
+    /// The runtime becomes a file too. With a copy of it in every file there would be as
+    /// many classes `Nat`, and the value of one module would not be `in Nat` in another.
+    fn transpile_package(
+        &mut self,
+        main: HIR,
+        package: Str,
+        modules: Vec<SeparateModule>,
+    ) -> PyScript {
+        self.package = (!modules.is_empty()).then(|| package.clone());
+        if modules.is_empty() {
+            return self.transpile(main);
+        }
+        let path = |name: &str| PathBuf::from(&package[..]).join(format!("{name}.py"));
+        let mut files = vec![];
+        let mut loaded_mods = HashSet::new();
+        for module in modules {
+            let mut generator = Self {
+                filename: module.cfg.input.enclosed_name().to_string(),
+                package: Some(package.clone()),
+                ..Self::default()
+            };
+            let script = generator.transpile(HIRDesugarer::desugar(module.hir));
+            loaded_mods.extend(generator.loaded_mods);
+            files.push(PyModule {
+                path: path(&module.name),
+                code: script.code,
+            });
+        }
+        let mut script = self.transpile(main);
+        loaded_mods.extend(self.loaded_mods.iter().copied());
+        if !loaded_mods.is_empty() {
+            let mut code = String::new();
+            for (name, _) in CORE_MODULES {
+                if loaded_mods.contains(name) {
+                    code += stripped_module_src(name);
+                }
+            }
+            // `import *` leaves out what begins with `_`, unless told otherwise
+            code += "__all__ = [name for name in globals() if not name.startswith(\"__\")]\n";
+            files.push(PyModule {
+                path: path(RUNTIME_MODULE),
+                code,
+            });
+        }
+        script.modules = files;
+        script
+    }
+
     pub fn transpile(&mut self, hir: HIR) -> PyScript {
         let mut code = String::new();
         for chunk in hir.module.into_iter() {
             self.write_stmt(chunk, &Discard, &mut code);
         }
         code = std::mem::take(&mut self.prelude) + &code;
+        if let Some(package) = &self.package
+            && !self.loaded_mods.is_empty()
+        {
+            code = format!("from {package}.{RUNTIME_MODULE} import *\n{code}");
+        }
         PyScript {
             filename: hir.name,
             code,
+            modules: vec![],
         }
     }
 
@@ -641,7 +716,7 @@ impl PyScriptGenerator {
     }
 
     fn load_module_if_not(&mut self, name: &'static str) {
-        if self.loaded_mods.insert(name) {
+        if self.loaded_mods.insert(name) && self.package.is_none() {
             self.prelude += stripped_module_src(name);
         }
     }
@@ -1268,10 +1343,15 @@ impl PyScriptGenerator {
                         out.push('(');
                     }
                     let is_field = Self::is_record_type(attr.obj.ref_t());
+                    let is_global =
+                        matches!(&*attr.obj, Expr::Call(call) if Self::is_self_module(call));
                     out.push('(');
                     self.write_expr(*attr.obj, out);
                     out.push_str(").");
-                    out.push_str(&if is_field {
+                    out.push_str(&if is_global {
+                        // `module::x`: a variable, and named as one
+                        Self::transpile_ident(attr.ident)
+                    } else if is_field {
                         Self::transpile_field_ident(attr.ident)
                     } else {
                         Self::transpile_attr_ident(attr.ident)
@@ -1665,6 +1745,16 @@ impl PyScriptGenerator {
         bin.op.is(TokenKind::ContainsOp) && (is_illegal(&bin.lhs) || is_illegal(&bin.rhs))
     }
 
+    /// `module`, which the linker writes as `__import__(__name__)`
+    fn is_self_module(call: &Call) -> bool {
+        call.obj.local_name() == Some("__import__")
+            && call.attr_name.is_none()
+            && call
+                .args
+                .get_left_or_key("Path")
+                .is_some_and(|arg| arg.local_name() == Some("__name__"))
+    }
+
     fn write_simple_call(&mut self, call: Call, out: &mut String) {
         // a plain `str`, as in `PyCodeGenerator::emit_call_local`
         if matches!(
@@ -1676,6 +1766,23 @@ impl PyScriptGenerator {
             out.push_str("__import__(");
             Self::write_str_lit(name, out);
             out.push(')');
+            return;
+        }
+        if call.obj.local_name() == Some(IMPORT_MODULE)
+            && let Some(Expr::Literal(lit)) = call.args.get_left_or_key("Path")
+            && let ValueObj::Str(name) = &lit.value
+        {
+            if self.loaded_names.insert(IMPORT_MODULE.to_string()) {
+                self.prelude += "from importlib import import_module as import_module__\n";
+            }
+            out.push_str("import_module__(");
+            Self::write_str_lit(name, out);
+            out.push(')');
+            return;
+        }
+        // `module`: `__import__("a.b")` would be `a`
+        if Self::is_self_module(&call) {
+            out.push_str("__import__(\"sys\").modules[__name__]");
             return;
         }
         match call.obj.local_name() {

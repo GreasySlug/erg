@@ -6,6 +6,7 @@ use std::rc::Rc;
 use erg_common::Str;
 use erg_common::config::ErgConfig;
 use erg_common::dict::Dict as Dic;
+use erg_common::env::{erg_pkgs_path, erg_std_path};
 use erg_common::fresh::SharedFreshNameGenerator;
 use erg_common::log;
 use erg_common::pathutil::squash;
@@ -34,12 +35,90 @@ impl Mod {
     }
 }
 
+/// The function a transpiled program imports its modules with.
+pub(crate) const IMPORT_MODULE: &str = "#import_module";
+
+/// The name of the module that holds the runtime (`Nat`, `Error`, ...) in the package
+/// of a transpiled program.
+pub(crate) const RUNTIME_MODULE: &str = "_runtime";
+
+/// An Erg module that is written to a Python file of its own.
+#[derive(Debug)]
+pub struct SeparateModule {
+    /// The name in the package of the program
+    pub name: Str,
+    pub hir: HIR,
+    pub cfg: ErgConfig,
+}
+
+/// The modules of a program that are kept apart instead of being linked into it.
+#[derive(Debug)]
+struct SeparateModules {
+    /// The package they are put in
+    package: Str,
+    /// Where the main module is
+    root: PathBuf,
+    names: Dic<PathBuf, Str>,
+    modules: Vec<SeparateModule>,
+}
+
+impl SeparateModules {
+    /// The files are all put in one directory (`foo/bar.er` is `foo_bar.py`): importing
+    /// `foo.bar` in Python would run `foo` first, and `foo` can be a file and a
+    /// directory at once.
+    fn name(&mut self, path: &Path) -> Str {
+        if let Some(name) = self.names.get(path) {
+            return name.clone();
+        }
+        let canonicalize = |path: &Path| path.canonicalize().unwrap_or(path.to_path_buf());
+        let full = canonicalize(path);
+        let relative = [&self.root, erg_std_path(), erg_pkgs_path()]
+            .into_iter()
+            .find_map(|root| full.strip_prefix(canonicalize(root)).ok())
+            .or(full.file_name().map(Path::new))
+            .unwrap_or(&full)
+            .to_string_lossy();
+        let relative = relative.trim_end_matches(".er").trim_end_matches(".d");
+        let base = py_module_name(
+            relative
+                .trim_end_matches("__init__")
+                .trim_end_matches(['/', '\\']),
+        );
+        let is_taken = |name: &str| {
+            // the file system may not tell the cases apart
+            name.eq_ignore_ascii_case(RUNTIME_MODULE)
+                || self.names.values().any(|n| n.eq_ignore_ascii_case(name))
+        };
+        let name = std::iter::once(base.clone())
+            .chain((2..).map(|i| format!("{base}_{i}")))
+            .find(|name| !is_taken(name))
+            .unwrap();
+        let name = Str::from(name);
+        self.names.insert(path.to_path_buf(), name.clone());
+        name
+    }
+}
+
+/// `name` with what cannot be in the name of a Python module replaced.
+fn py_module_name(name: &str) -> String {
+    let mut res = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect::<String>();
+    if !res.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        res.insert(0, '_');
+    }
+    res
+}
+
 /// Link code using the module cache.
 /// Erg links all non-Python modules into a single pyc file.
 pub struct HIRLinker<'a> {
     cfg: &'a ErgConfig,
     mod_cache: &'a SharedModuleCache,
     removed_mods: Rc<RefCell<Dic<PathBuf, Mod>>>,
+    /// `Some` if the modules are to be kept apart
+    separate: Option<Rc<RefCell<SeparateModules>>>,
     fresh_gen: SharedFreshNameGenerator,
 }
 
@@ -49,6 +128,7 @@ impl<'a> HIRLinker<'a> {
             cfg,
             mod_cache,
             removed_mods: Rc::new(RefCell::new(Dic::new())),
+            separate: None,
             fresh_gen: SharedFreshNameGenerator::new("hir_linker"),
         }
     }
@@ -58,6 +138,7 @@ impl<'a> HIRLinker<'a> {
             cfg,
             mod_cache: self.mod_cache,
             removed_mods: self.removed_mods.clone(),
+            separate: self.separate.clone(),
             fresh_gen: self.fresh_gen.clone(),
         }
     }
@@ -76,6 +157,23 @@ impl<'a> HIRLinker<'a> {
         }
         log!(info "linked:\n{main}");
         main
+    }
+
+    /// Links `main` without putting the Erg modules it imports into it. Each of them is
+    /// returned as a module of `package`, and an import is a call of [`IMPORT_MODULE`].
+    pub fn link_separately(mut self, main: HIR) -> (HIR, Str, Vec<SeparateModule>) {
+        let package = format!("{}_erg", py_module_name(&self.cfg.input.file_stem()));
+        let package = Str::from(package);
+        let separate = Rc::new(RefCell::new(SeparateModules {
+            package: package.clone(),
+            root: self.cfg.input.dir(),
+            names: Dic::new(),
+            modules: vec![],
+        }));
+        self.separate = Some(separate.clone());
+        let main = self.link_child(main);
+        let modules = take(&mut separate.borrow_mut().modules);
+        (main, package, modules)
     }
 
     fn link_child(&self, mut hir: HIR) -> HIR {
@@ -423,6 +521,28 @@ impl<'a> HIRLinker<'a> {
                 .remove(path.as_path())
                 .and_then(|entry| entry.hir.map(|hir| (hir, entry.module.context.cfg.clone())))
         };
+        if let Some(separate) = &self.separate {
+            let is_known = separate.borrow().names.get(&path).is_some();
+            if hir_cfg.is_none() && !is_known {
+                log!(err "{expr}");
+                return;
+            }
+            let name = separate.borrow_mut().name(&path);
+            if let Some((hir, cfg)) = hir_cfg {
+                let hir = self.inherit(&cfg).link_child(hir);
+                let module = SeparateModule {
+                    name: name.clone(),
+                    hir,
+                    cfg,
+                };
+                separate.borrow_mut().modules.push(module);
+            }
+            let full_name = format!("\"{}.{name}\"", separate.borrow().package);
+            let token = Token::new_fake(TokenKind::StrLit, full_name, line, 0, 0);
+            let import = Accessor::public_with_line(Str::ever(IMPORT_MODULE), line);
+            *expr = Expr::Accessor(import).call1(Expr::from(Literal::try_from(token).unwrap()));
+            return;
+        }
         let Expr::Call(call) = expr else {
             log!(err "{expr}");
             return;

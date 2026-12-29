@@ -32,6 +32,16 @@
 
 Pythonスクリプトへ変換します。
 
+`erg transpile main.er`は`main.py`を出力します。ErgのモジュールをimportしているプログラムではモジュールごとのファイルとErgのランタイム(`_runtime.py`)も、`main.py`と同じ場所の`main_erg`ディレクトリに出力します。`main.py`の実行にはこのディレクトリが必要です。
+
+```text
+main.py
+main_erg/
+    _runtime.py
+    foo.py          # import "foo"
+    foo_bar.py      # import "foo/bar"
+```
+
 ### run (exec, execute)
 
 実行結果を表示します。既定のモードなので、名前を省略できます。

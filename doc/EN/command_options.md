@@ -35,6 +35,16 @@ Execute compilation.
 
 Convert to Python script.
 
+`erg transpile main.er` writes `main.py`. If the program imports Erg modules, each of them is written to a file of its own in the directory `main_erg`, next to `main.py`, together with the runtime they share (`_runtime.py`). `main.py` needs that directory to run.
+
+```text
+main.py
+main_erg/
+    _runtime.py
+    foo.py          # import "foo"
+    foo_bar.py      # import "foo/bar"
+```
+
 ### run (exec, execute)
 
 Display the result of execution. This is the default, so the name may be

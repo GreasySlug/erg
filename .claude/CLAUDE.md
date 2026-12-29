@@ -279,6 +279,22 @@ program, so a recursive call overwrote its caller's and closures made in a loop 
 one. A `lambda` cannot hold statements, so a one-chunk lambda that turns out to need
 them becomes a function too.
 
+### The transpiler's modules
+
+The bytecode backend links every imported Erg module into the one `.pyc`
+(`HIRLinker::link`); the transpiler keeps them apart (`HIRLinker::link_separately`).
+`erg transpile main.er` writes `main.py` and, if the program imports Erg modules,
+`main_erg/` beside it: a file per module and `_runtime.py`.
+
+- The runtime (`Nat`, `Error`, ...) must exist once. With a copy inlined in every file
+  there would be as many classes `Nat`, and `x in Nat` would fail across modules. A
+  program without imports still has it inlined and is one file.
+- The files go into a directory of their own and not beside the sources: `foo.py` may be
+  the user's, and `json.er` or the standard library's `abc.er` would hide Python's module.
+- The directory is flat (`foo/bar.er` is `foo_bar.py`): importing `foo.bar` in Python
+  runs `foo` first. `SeparateModules::name` keeps the names apart.
+- `PyScript::modules` hands the files to an embedder; only `exec` writes them.
+
 ### Bytecode Test Suites
 
 ```bash

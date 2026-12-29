@@ -590,6 +590,16 @@ print! g(True, True), g(True, False), g(False, False)
 ",
     ),
     (
+        "private variable through module",
+        "\
+hid = 5
+f() =
+    hid = 6
+    module::hid + hid
+print! f()
+",
+    ),
+    (
         "arithmetic",
         "\
 print! 1 + 2
@@ -1312,4 +1322,130 @@ fn json_of_a_list_without_length() {
     let (ok, code) = json_output("json_unsized", ".a = [1; _]\n");
     assert!(!ok);
     assert!(code.is_empty(), "{code}");
+}
+
+/// Writes a program of several files, and answers with what both backends print.
+/// `files[0]` is the main module.
+fn package_outputs(
+    name: &str,
+    files: &[(&str, &str)],
+) -> (Result<String, String>, Result<String, String>) {
+    let dir = tmp_path(name).with_extension("");
+    for (file, source) in files {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    let main = dir.join(files[0].0);
+    let outputs = (bytecode_output(&main), transpiled_output(&main));
+    let _ = fs::remove_dir_all(&dir);
+    outputs
+}
+
+#[test]
+fn imported_modules_are_files() {
+    let (bytecode, transpiled) = package_outputs(
+        "package",
+        &[
+            (
+                "my-app.er",
+                "\
+print! \"<<<erg_transpile_diff>>>\"
+a = import \"a\"
+b = import \"util/b\"
+sub = import \"sub\"
+util_b = import \"util_b\"
+json = import \"json\"
+cls = import \"class\"
+again = import \"a\"
+print! a.x, again.x, b.x, sub.v, util_b.x, json.sep, cls.x
+p = a.P.new 3
+print! p.n, p.next(), p in a.P
+b.c.inc!()
+print! b.c
+n: Nat = 7
+print! a.is_nat(n), a.is_nat(\"s\"), n == b.id_(7), a.half(0) in Error
+f!() =
+    late = import \"util/b\"
+    print! late.c
+f!()
+",
+            ),
+            (
+                "a.er",
+                "\
+print! \"a is run once\"
+.x = 1
+.P = Class { .n = Int; s = Int }
+.P.
+    new n: Int = .P { .n = n; s = n + 1 }
+    next self = self::s
+.is_nat(x: Obj) = x in Nat
+.half(x: Nat): Result Nat = if x == 0, do Error(\"zero\"), do 3
+",
+            ),
+            (
+                "util/b.er",
+                "\
+a = import \"../a\"
+.x = a.x + 1
+.c = !3
+.id_(x: Nat): Nat = x
+",
+            ),
+            (
+                "sub/__init__.er",
+                ".inner = import \"./inner\"\n.v = .inner.v + 1\n",
+            ),
+            ("sub/inner.er", ".v = 41\n"),
+            // named like the file `util/b.er` gets, like a module of Python's (which
+            // must not be hidden), and like a keyword
+            ("util_b.er", ".x = 4\n"),
+            ("json.er", ".sep = \"j\"\n"),
+            ("class.er", ".x = 5\n"),
+        ],
+    );
+    let expected = "\
+a is run once
+1 1 2 42 4 j 5
+3 4 True
+4
+True False True True
+4
+";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
+#[test]
+fn imported_modules_can_be_cyclic() {
+    let (bytecode, transpiled) = package_outputs(
+        "cyclic",
+        &[
+            (
+                "main.er",
+                "a = import \"a\"\nb = import \"b\"\nprint! a.f(), a.even(4), b.odd(4)\n",
+            ),
+            ("a.er", include_str!("should_ok/cyclic/a.er")),
+            ("b.er", include_str!("should_ok/cyclic/b.er")),
+        ],
+    );
+    assert_eq!(bytecode.as_deref(), Ok("1 True False\n"));
+    assert_eq!(transpiled, bytecode);
+}
+
+/// `module` is the module it is written in, not the main one
+#[test]
+fn module_of_an_imported_module() {
+    let (_, transpiled) = package_outputs(
+        "self_module",
+        &[
+            ("main.er", "a = import \"a\"\n.k = 1\nprint! a.f(), a.g()\n"),
+            (
+                "a.er",
+                ".k = 2\nhid = 3\n.f() = module.k\n.g() = module::hid\n",
+            ),
+        ],
+    );
+    assert_eq!(transpiled.as_deref(), Ok("2 3\n"));
 }

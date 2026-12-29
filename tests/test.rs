@@ -1162,6 +1162,11 @@ fn exec_poly_subsume_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_override_type_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/override_type.er", 0, 4)
+}
+
+#[test]
 fn exec_subsume_class_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/subsume_class.er", 0, 4)
 }

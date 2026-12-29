@@ -1,0 +1,23 @@
+# what overrides a method is called in its place
+@Inheritable
+C = Class()
+C.
+    .f self = 1
+    .g self, x: Int = x
+    .h self, x: Int, y := 1 = x + y
+    .k self, x: Int = x
+    .ok self, x: Nat = x + 1
+D = Inherit C
+D.
+    @Override
+    .f self = "a" # ERR
+    @Override
+    .g self, x: Int, y: Int = x + y # ERR
+    @Override
+    .h self, x: Int = x # ERR
+    @Override
+    .k self, x: Nat = x # ERR
+    # OK: takes more, returns less
+    @Override
+    .ok self, x: Int, z := 2 = if x + z > 0, do: 1, do: 2
+print! D.new().ok(1)

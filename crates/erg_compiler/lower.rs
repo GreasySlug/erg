@@ -4468,6 +4468,31 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                         if let Some(decos) = &vi.comptime_decos
                             && decos.contains("Override")
                         {
+                            // What is called through the superclass is this one, so it
+                            // has to take what that one takes and return what it returns.
+                            // Only methods: `new` belongs to the class it is called on.
+                            let expected = sup_vi.t.clone().replace(&sup.typ, class);
+                            let is_method = |t: &Type| t.self_t().is_some();
+                            let context = &self.module.context;
+                            // `__add__` of `Add(Str)` is not what one of `Add(Nat)` overrides
+                            if sup_vi.impl_of() == impl_trait
+                                && is_method(&vi.t)
+                                && is_method(&expected)
+                                && !context.supertype_of(&expected, &vi.t)
+                            {
+                                let hint = context.get_simple_type_mismatch_hint(&expected, &vi.t);
+                                self.errs.push(LowerError::trait_member_type_error(
+                                    self.cfg.input.clone(),
+                                    line!() as usize,
+                                    method_name.loc(),
+                                    context.caused_by(),
+                                    method_name.inspect(),
+                                    &sup.typ,
+                                    &sup_vi.t,
+                                    &vi.t,
+                                    hint,
+                                ));
+                            }
                             continue;
                         }
                         if sup_vi.impl_of() != impl_trait {

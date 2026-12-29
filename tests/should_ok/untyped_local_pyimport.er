@@ -1,0 +1,12 @@
+# a local `.py` module without declarations: every attribute is `Obj`
+m = pyimport "./untyped_local_mod"
+_empty = pyimport "./untyped_local_empty"
+
+print! m.a(1)
+print! m.b(2)
+f = m.a
+print! f("ok")
+
+if! False:
+    do!:
+        print! _empty.x

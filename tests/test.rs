@@ -1912,3 +1912,8 @@ fn exec_strict_map() -> Result<(), ()> {
 fn exec_early_exit() -> Result<(), ()> {
     expect_success("tests/should_ok/early_exit.er", 2)
 }
+
+#[test]
+fn exec_untyped_local_pyimport() -> Result<(), ()> {
+    expect_success("tests/should_ok/untyped_local_pyimport.er", 0)
+}

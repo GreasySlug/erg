@@ -213,26 +213,6 @@ fn convert_py(src: &str) -> String {
     String::new()
 }
 
-/// Strip `: ...` or `: pass` body suffix from a `.pyi` line.
-fn strip_pyi_body(s: &str) -> &str {
-    s.strip_suffix(": ...")
-        .or_else(|| s.strip_suffix(":..."))
-        .or_else(|| s.strip_suffix(": pass"))
-        .unwrap_or(s)
-}
-
-/// Replace `-> None` with `-> NoneType` (only when `None` is the full return type).
-fn replace_none_return(s: &str) -> String {
-    // Match `-> None` at the end but NOT `-> NoneType`
-    let trimmed = s.trim_end();
-    if trimmed.ends_with("-> None") && !trimmed.ends_with("-> NoneType") {
-        let prefix = &trimmed[..trimmed.len() - "None".len()];
-        format!("{prefix}NoneType")
-    } else {
-        s.to_owned()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CheckStatus {
     Succeed,
@@ -844,6 +824,10 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
                     }
                 }
             }
+            // A module without declarations is still a module (see `parse`): unless it is
+            // registered, `resolve_decl_path` answers with the `.py` cached just above and
+            // there is no module to look its attributes up in
+            return Ok(path);
         }
         Err(())
     }
@@ -1000,12 +984,15 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
         };
         let src = if import_path.extension() == Some(OsStr::new("pyi")) {
             convert_pyi(&src)
-        } else if !PYTHON_MODE
-            && self.cfg.decls_from_py
-            && import_path.extension() == Some(OsStr::new("py"))
-        {
-            // in PYTHON_MODE (pylyzer) the generic parser handles `.py` itself
-            convert_py(&src)
+        } else if !PYTHON_MODE && import_path.extension() == Some(OsStr::new("py")) {
+            // in PYTHON_MODE (pylyzer) the generic parser handles `.py` itself.
+            // Python is not to be read as Erg: without `decls_from_py` nothing is declared,
+            // and every attribute of the module is `Obj`
+            if self.cfg.decls_from_py {
+                convert_py(&src)
+            } else {
+                String::new()
+            }
         } else {
             src
         };
@@ -1157,7 +1144,7 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
         let shared = self.shared.inherit(path.clone());
         let mode = if _path.to_string_lossy().ends_with(".d.er")
             || _path.to_string_lossy().ends_with(".pyi")
-            || (!PYTHON_MODE && self.cfg.decls_from_py && _path.to_string_lossy().ends_with(".py"))
+            || (!PYTHON_MODE && _path.to_string_lossy().ends_with(".py"))
         {
             "declare"
         } else {

@@ -10,9 +10,11 @@ Read `.claude/rules/bytecode.md` first: it has how an instruction is written and
 differences between the versions. Add a column for the new version to that table when done.
 
 1. Run `python3.NN crates/erg_common/opcodes/generate.py`. It writes `opcodes/3.NN.txt` and
-   regenerates `opcode_table.rs` (numbers, cache entries, jumps, magic number). Read the diff
-   of the new `.txt` against the previous version's: an instruction that is gone or new, or a
-   cache size that changed, is where the code generator has to change
+   regenerates `opcode_table.rs` (numbers, cache entries, jumps, stack effects, magic number).
+   Read the diff of the new `.txt` against the previous version's, without the numbers:
+   `diff <(sed 's/^op \([A-Z_0-9]*\) [0-9]*/\1/' 3.15.txt | sort) <(sed ... 3.16.txt | sort)`.
+   An instruction that is gone or new, or whose `stack=` changed (it pushes or pops something
+   else), is where the code generator has to change. A `cache=` that changed needs nothing
 2. Add a variant to `OpcodeSetVersion` in `opcode_set.rs`, and its arm to `from_python_version()`,
    `table()` and `features()`; add it to `ALL` in the tests there
 3. An instruction that was renamed (as `POP_JUMP_FORWARD_IF_FALSE` to `POP_JUMP_IF_FALSE`) gets

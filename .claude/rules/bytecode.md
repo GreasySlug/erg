@@ -20,7 +20,7 @@ The codegen targets multiple Python bytecode versions (3.11–3.15). Version-spe
 | File | Role |
 | ---- | ---- |
 | `crates/erg_common/opcodes/generate.py` | Asks the interpreter running it for its instructions; writes `opcodes/3.NN.txt` and `opcode_table.rs` |
-| `crates/erg_common/opcode_table.rs` | **Generated, never edited**: `Op` (every instruction name) and a table per version (number, cache entries, jump) |
+| `crates/erg_common/opcode_table.rs` | **Generated, never edited**: `Op` (every instruction name) and a table per version (number, cache entries, jump, stack effect) |
 | `crates/erg_common/opcode.rs` | `CompareOp`, `BinOpCode`: arguments of instructions |
 | `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — the target: `code(op)`, `cache_entries(op)`, and the few instructions that go by another name in some versions (`pop_jump_if_false()`) |
 | `crates/erg_common/opcode_set.rs` | `Features` — what each version changed in the meaning of the instructions, one constant per version; written by hand |
@@ -59,7 +59,10 @@ if instr == Op::LOAD_ATTR { ... }
   `emit_short_jump` does not, for a jump over code known to be short.
 - To read the code back (patching, peepholes), compare bytes with `self.byte(Op::X)`, or turn
   a byte into its `Op` with `opcode_set.table().op(byte)`. Never with a literal.
-- The stack depth is still the caller's to count (`stack_inc`/`stack_dec`).
+- The stack depth is still the caller's to count as it emits (`stack_inc`/`stack_dec`), for
+  `co_stacksize` and its own decisions. The exact depth the exception table needs is worked
+  out afterwards from the code (`stack_depths`), with the stack effect CPython gives for each
+  instruction: no instruction is listed there by hand.
 
 ## Never branch on the version in the codegen
 
@@ -74,6 +77,9 @@ written as the previous version plus its changes. A difference that no field des
 new field, named after what changed. Nothing compares versions: numbers and cache sizes come
 from the generated table, and a test (`features_agree_with_the_table`) checks `Features`
 against it.
+
+`features_agree_with_the_stack_effects` does the same for what an instruction pushes and pops:
+a field such as `iter_index` cannot say other than what `dis.stack_effect` said.
 
 A number or a cache size is never typed in: if one is wrong, the `3.NN.txt` is stale (run
 `generate.py` with that Python; CI runs it with `--check`).

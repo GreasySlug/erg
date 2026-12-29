@@ -4,7 +4,7 @@ Erg は複数の CPython バージョン（3.11〜3.15）向けにバイトコ�
 
 | 何が違うか | どこにあるか | 誰が書くか |
 |------------|--------------|------------|
-| 命令の番号、キャッシュ数、ジャンプ命令かどうか、マジックナンバー | `erg_common/opcode_table.rs`（`OpcodeTable`） | **生成物**。手で編集しない |
+| 命令の番号、キャッシュ数、ジャンプ命令かどうか、スタック効果、マジックナンバー | `erg_common/opcode_table.rs`（`OpcodeTable`） | **生成物**。手で編集しない |
 | 命令の意味（どの命令があるか、スタックに何を期待するか、引数の符号化） | `erg_common/opcode_set.rs`（`Features`） | 人が書く |
 
 ## 構成
@@ -49,11 +49,15 @@ codegen は「どのバージョンか」ではなく「ターゲットが何を
 if self.opcode_set.features().null_after_callable { ... }
 ```
 
-`Features` と表が食い違っていないか（ある、と言っている命令が表にあるか）は、`opcode_set.rs` のテスト `features_agree_with_the_table` が確かめます。
+`Features` と表が食い違っていないかは、`opcode_set.rs` のテストが確かめます。`features_agree_with_the_table` は「ある」と言っている命令が表にあるかを、`features_agree_with_the_stack_effects` は命令が積む・降ろす数についての記述（`iter_index` など）が CPython の `dis.stack_effect` と合っているかを見ます。
+
+### 4. スタック効果
+
+`3.NN.txt` の `stack=` は、その命令がスタックの深さをどれだけ変えるかを、引数 `n` の式として記録したものです（`+1`、`-1-1n`、`+0+1(n&1)` など。ジャンプ命令には、飛んだ場合の `taken=` もある）。例外表に必要な正確なスタック深さは、書き終えたコードをこの表でたどって求めます（`codegen_v311.rs` の `stack_depths`）。命令ごとの効果を手で列挙した箇所はありません。
 
 ## 新バージョン（例: 3.16）の追加手順
 
-1. `python3.16 crates/erg_common/opcodes/generate.py` を実行する。`opcodes/3.16.txt` を `3.15.txt` と比べ、消えた命令、増えた命令、キャッシュ数の変化を確認する。codegen を変える必要があるのはそこ。
+1. `python3.16 crates/erg_common/opcodes/generate.py` を実行する。`opcodes/3.16.txt` を `3.15.txt` と比べる（番号は毎回変わるので除いて比べる）。消えた命令、増えた命令、`stack=` が変わった命令（積む・降ろす数が変わった）が、codegen を変える必要のある箇所。`cache=` だけの変化は何もしなくてよい。
 2. `opcode_set.rs` の `OpcodeSetVersion` に `V316` を追加し、`from_python_version()`、`table()`、`features()` に分岐を足す。
 3. `Features::V316` を `Self { <変わった点>, ..Self::V315 }` として書く。既存のフィールドで表せない変更は、変更内容にちなんだ名前のフィールドを追加し、codegen と `stack_depths`（`codegen_v311.rs`）でそれを見て分岐する。
 4. `PythonVersion::SUPPORTED_MINORS`（`python_util.rs`）を広げ、`opt_ver_from_magic_num()`（`serialize.rs`）にマジックナンバーの範囲を足す。

@@ -24,7 +24,7 @@ HIR → codegen.rs → CodeObj → serialize.rs → .pyc
 ### Opcode Definitions
 - `crates/erg_common/opcode.rs` — `CompareOp`, `BinOpCode`: arguments of instructions
 - `crates/erg_common/opcodes/generate.py` — run by a Python, writes its `opcodes/3.NN.txt` and `opcode_table.rs`
-- `crates/erg_common/opcode_table.rs` — **generated, never edited**: `Op` (every instruction name) and a table per version
+- `crates/erg_common/opcode_table.rs` — **generated, never edited**: `Op` (every instruction name) and a table per version (number, cache entries, jump, stack effect as `dis.stack_effect` gives it)
 - `crates/erg_common/opcode_set.rs` — `OpcodeSetVersion`: the target version
   - `code(op)` / `has(op)` / `cache_entries(op)`: from the table
   - `pop_jump_if_false()`, `pop_jump_if_true()`, `load_closure()`: the `Op` of an instruction that goes by another name in some versions

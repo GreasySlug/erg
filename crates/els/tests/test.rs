@@ -1558,6 +1558,40 @@ fn test_did_change_watched_files_deleted() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
+/// The module graph keeps the import of a file that is gone. Checking the importer
+/// again must report the import, not panic (the message loop would die with it).
+#[test]
+#[exec_new_thread]
+fn test_imported_file_deleted() -> Result<(), Box<dyn std::error::Error>> {
+    let importer = fixture("tests/importer.er");
+    let imported = fixture("tests/imported.er");
+    std::fs::write(&imported, ".x = 1\n")?;
+    std::fs::write(
+        &importer,
+        "imported = import \"imported\"\n_ = imported.x\n",
+    )?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.wait_messages(3)?;
+    let uri = NormalizedUrl::from_file_path(importer.canonicalize()?)?;
+    let imported_uri = NormalizedUrl::from_file_path(imported.canonicalize()?)?;
+    client.notify_open(&importer.to_string_lossy())?;
+    let diags = wait_diagnostics_for(&mut client, &uri)?;
+    assert!(diags.diagnostics.is_empty(), "{:?}", diags.diagnostics);
+    std::fs::remove_file(&imported)?;
+    client.notify::<DidChangeWatchedFiles>(DidChangeWatchedFilesParams {
+        changes: vec![FileEvent::new(imported_uri.raw(), FileChangeType::DELETED)],
+    })?;
+    let diags = wait_nonempty_diagnostics_for(&mut client, &uri)?;
+    assert!(
+        diags.diagnostics[0].message.contains("imported"),
+        "{:?}",
+        diags.diagnostics
+    );
+    Ok(())
+}
+
 /// `workspace/didChangeConfiguration` is accepted (feature flags are applied
 /// on the server; see `settings_tests` for the parsed values).
 #[test]

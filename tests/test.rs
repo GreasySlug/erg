@@ -966,6 +966,11 @@ fn exec_list_length_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_set_length_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/set_length.er", 0, 2)
+}
+
+#[test]
 fn exec_list_member_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/list_member.er", 0, 3)
 }

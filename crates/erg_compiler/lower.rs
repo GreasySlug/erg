@@ -719,18 +719,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             Ok(v @ ValueObj::Nat(_)) => Ok(list_t(elem.t(), TyParam::Value(v))),
             Ok(other) => Err((
                 list_t(elem.t(), TyParam::erased(Type::Nat)),
-                LowerErrors::from(LowerError::type_mismatch_error(
-                    self.cfg.input.clone(),
-                    line!() as usize,
-                    len.loc(),
-                    self.module.context.caused_by(),
-                    "length",
-                    None,
-                    &Type::Nat,
-                    &other.t(),
-                    None,
-                    None,
-                )),
+                self.invalid_length_error(len, &other),
             )),
             Err((_, errs)) => Err((list_t(elem.t(), TyParam::erased(Type::Nat)), errs)),
         }
@@ -1016,7 +1005,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::empty()))
             }
         };
-        let set_t = self.gen_set_with_length_type(&elem, &set.len);
+        let set_t = match self.gen_set_with_length_type(&elem, &set.len) {
+            Ok(set_t) => set_t,
+            Err((set_t, errs)) => {
+                errors.extend(errs);
+                set_t
+            }
+        };
         let len = match self.lower_expr(*set.len, Some(&Type::Nat)) {
             Ok(len) => len,
             Err((expr, errs)) => {
@@ -1032,19 +1027,41 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
-    fn gen_set_with_length_type(&mut self, elem: &hir::Expr, len: &ast::Expr) -> Type {
+    fn gen_set_with_length_type(&self, elem: &hir::Expr, len: &ast::Expr) -> Failable<Type> {
         let maybe_len = self.module.context.eval_const_expr(len);
         match maybe_len {
             Ok(v @ ValueObj::Nat(_)) => {
                 if self.module.context.subtype_of(&elem.t(), &Type::Type) {
-                    poly("SetType", vec![TyParam::t(elem.t()), TyParam::Value(v)])
+                    Ok(poly(
+                        "SetType",
+                        vec![TyParam::t(elem.t()), TyParam::Value(v)],
+                    ))
                 } else {
-                    set_t(elem.t(), TyParam::Value(v))
+                    Ok(set_t(elem.t(), TyParam::Value(v)))
                 }
             }
-            Ok(other) => todo!("{other} is not a Nat object"),
-            Err(_e) => set_t(elem.t(), TyParam::erased(Type::Nat)),
+            Ok(other) => Err((
+                set_t(elem.t(), TyParam::erased(Type::Nat)),
+                self.invalid_length_error(len, &other),
+            )),
+            Err(_e) => Ok(set_t(elem.t(), TyParam::erased(Type::Nat))),
         }
+    }
+
+    /// `len` is a constant, but not a `Nat`
+    fn invalid_length_error(&self, len: &ast::Expr, value: &ValueObj) -> LowerErrors {
+        LowerErrors::from(LowerError::type_mismatch_error(
+            self.cfg.input.clone(),
+            line!() as usize,
+            len.loc(),
+            self.module.context.caused_by(),
+            "length",
+            None,
+            &Type::Nat,
+            &value.t(),
+            None,
+            None,
+        ))
     }
 
     fn lower_dict(&mut self, dict: ast::Dict, expect: Option<&Type>) -> FailableOption<hir::Dict> {

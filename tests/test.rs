@@ -1917,3 +1917,8 @@ fn exec_early_exit() -> Result<(), ()> {
 fn exec_untyped_local_pyimport() -> Result<(), ()> {
     expect_success("tests/should_ok/untyped_local_pyimport.er", 0)
 }
+
+#[test]
+fn exec_pyi_stub_fallback() -> Result<(), ()> {
+    expect_success("tests/should_ok/pyi_stub_fallback.er", 0)
+}

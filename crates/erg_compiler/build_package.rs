@@ -48,142 +48,322 @@ use crate::varinfo::VarInfo;
 /// Preprocess `.pyi` (Python type stub) source text to Erg-compatible syntax.
 ///
 /// Converts Python stub syntax to type ascriptions that the Erg parser can handle:
-/// - `def func(a: int, b: int) -> int: ...` → `func: (a: int, b: int) -> int`
-/// - `x: int = ...` → `x: int`
-/// - Removes `import`, `from ... import`, `@decorator`, `class`, `...`, `pass`
+/// - `def func(a: int, b: int = ...) -> int: ...` → `func: (a: Int, b := Int) -> Int`
+/// - `x: int = ...` → `x: Int`
+/// - `class C: ...` → `C: Obj` (the body is not read)
+/// - Removes comments, `import`, `from ... import`, `@decorator`, `...`, `pass`
+///
+/// Types which cannot be written are `Obj`, the first declaration of a name wins
+/// (`@overload`, `if sys.version_info`), and a declaration the Erg parser rejects
+/// declares the name as `Obj`, so that one line cannot lose the whole module.
+/// Each declaration is on the line on which it starts in the stub.
 fn preprocess_pyi(src: &str) -> String {
     let mut result = String::with_capacity(src.len());
-    let mut paren_depth: i32 = 0;
-    let mut in_def = false;
-    let mut in_class_body = false;
-    let mut class_indent: usize = 0;
-    for line in src.lines() {
+    let mut declared = Set::new();
+    // the indentation of the `class` or `def` whose body is being skipped
+    let mut skipped: Option<usize> = None;
+    for (line, nlines) in pyi_logical_lines(src) {
         let trimmed = line.trim();
-        let indent_len = line.len() - line.trim_start().len();
-        // Track class body scope
-        if in_class_body {
-            if !trimmed.is_empty() && indent_len <= class_indent {
-                in_class_body = false;
-            } else {
-                result.push('\n');
-                continue;
-            }
-        }
-        // Multi-line def continuation
-        if in_def {
-            for ch in trimmed.chars() {
-                match ch {
-                    '(' => paren_depth += 1,
-                    ')' => paren_depth -= 1,
-                    _ => {}
-                }
-            }
-            if paren_depth <= 0 {
-                in_def = false;
-                let cleaned = strip_pyi_body(trimmed);
-                let has_return = cleaned.contains("->");
-                let cleaned = replace_none_return(cleaned);
-                let indent = &line[..indent_len];
-                result.push_str(indent);
-                result.push_str(&cleaned);
-                if !has_return {
-                    result.push_str(" -> NoneType");
-                }
-                result.push('\n');
-            } else {
-                result.push_str(line);
-                result.push('\n');
-            }
+        let indent = line.len() - line.trim_start().len();
+        if skipped.is_some_and(|skipped| indent > skipped) {
+            result.push_str(&"\n".repeat(nlines));
             continue;
         }
-        // Skip empty lines
-        if trimmed.is_empty() {
-            result.push('\n');
-            continue;
+        if !trimmed.is_empty() {
+            skipped = None;
         }
-        // Skip standalone ellipsis and pass
-        if trimmed == "..." || trimmed == "pass" {
-            result.push('\n');
-            continue;
-        }
-        // Skip import statements
-        if trimmed.starts_with("from ") || trimmed.starts_with("import ") {
-            result.push('\n');
-            continue;
-        }
-        // Skip decorators
-        if trimmed.starts_with('@') {
-            result.push('\n');
-            continue;
-        }
-        // Skip class definitions and their bodies
-        if trimmed.starts_with("class ") {
-            in_class_body = true;
-            class_indent = indent_len;
-            result.push('\n');
-            continue;
-        }
-        // Handle def → type ascription
-        if let Some(rest) = trimmed.strip_prefix("def ") {
-            if let Some(paren_pos) = rest.find('(') {
-                let func_name = &rest[..paren_pos];
-                let after_name = &rest[paren_pos..];
-                paren_depth = 0;
-                for ch in after_name.chars() {
-                    match ch {
-                        '(' => paren_depth += 1,
-                        ')' => paren_depth -= 1,
-                        _ => {}
-                    }
-                }
-                let indent = &line[..indent_len];
-                if paren_depth <= 0 {
-                    // Single-line def
-                    let after_name = strip_pyi_body(after_name);
-                    let has_return = after_name.contains("->");
-                    let after_name = replace_none_return(after_name);
-                    result.push_str(indent);
-                    result.push_str(func_name);
-                    result.push_str(": ");
-                    result.push_str(&after_name);
-                    if !has_return {
-                        result.push_str(" -> NoneType");
-                    }
-                    result.push('\n');
-                } else {
-                    // Multi-line def starts
-                    in_def = true;
-                    result.push_str(indent);
-                    result.push_str(func_name);
-                    result.push_str(": ");
-                    result.push_str(after_name);
-                    result.push('\n');
-                }
-            } else {
-                result.push('\n');
-            }
-            continue;
-        }
-        // Handle variable declarations with `= ...` (e.g., `x: int = ...`)
-        if let Some(pos) = trimmed.rfind(" = ...")
-            && trimmed[..pos].contains(": ")
+        let decl = if let Some(rest) = trimmed.strip_prefix("class ") {
+            skipped = Some(indent);
+            let name = rest.split(['(', '[', ':']).next().unwrap_or("").trim();
+            Some((name, "Obj".to_string()))
+        } else if let Some(rest) = trimmed.strip_prefix("def ") {
+            skipped = Some(indent);
+            pyi_func(rest, false)
+        } else if let Some(rest) = trimmed.strip_prefix("async def ") {
+            skipped = Some(indent);
+            pyi_func(rest, true)
+        } else {
+            pyi_var(trimmed)
+        };
+        if let Some((name, typ)) = decl
+            && is_py_identifier(name)
+            && !declared.contains(name)
         {
-            let indent = &line[..indent_len];
-            result.push_str(indent);
-            result.push_str(&trimmed[..pos]);
-            result.push('\n');
-            continue;
+            let full = format!("{name}: {typ}");
+            let fallback = format!("{name}: Obj");
+            if let Some(decl) = [full, fallback]
+                .into_iter()
+                .find(|decl| SimpleParser::parse(decl.clone()).is_ok())
+            {
+                declared.insert(name.to_string());
+                result.push_str(&decl);
+            }
         }
-        // Skip untyped assignments (e.g., `T = TypeVar('T')`, `__all__ = [...]`)
-        if !trimmed.contains(": ") && trimmed.contains(" = ") {
-            result.push('\n');
-            continue;
-        }
-        // Pass through other lines (e.g., `x: int`)
-        result.push_str(line);
-        result.push('\n');
+        result.push_str(&"\n".repeat(nlines));
     }
     result
+}
+
+/// Join the lines of brackets, strings and backslashes, and remove comments.
+/// Returns each logical line with the number of lines it takes in the source.
+fn pyi_logical_lines(src: &str) -> Vec<(String, usize)> {
+    let mut lines = vec![];
+    let mut line = String::new();
+    let mut nlines = 1;
+    let mut depth = 0usize;
+    // the quote and its length (1 or 3) of the string being read
+    let mut quote: Option<(char, usize)> = None;
+    let mut chars = src.chars().filter(|&c| c != '\r').peekable();
+    while let Some(c) = chars.next() {
+        if let Some((q, len)) = quote {
+            if c == '\n' {
+                nlines += 1;
+                line.push(' ');
+                // an unterminated string ends with its line
+                if len == 1 {
+                    quote = None;
+                }
+                continue;
+            }
+            line.push(c);
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    nlines += usize::from(next == '\n');
+                    line.push(if next == '\n' { ' ' } else { next });
+                }
+            } else if c == q {
+                let mut closed = 1;
+                while closed < len && chars.peek() == Some(&q) {
+                    line.extend(chars.next());
+                    closed += 1;
+                }
+                if closed == len {
+                    quote = None;
+                }
+            }
+            continue;
+        }
+        match c {
+            '#' => while chars.next_if(|&c| c != '\n').is_some() {},
+            '"' | '\'' => {
+                line.push(c);
+                let mut n = 1;
+                while n < 3 && chars.peek() == Some(&c) {
+                    line.extend(chars.next());
+                    n += 1;
+                }
+                // `n == 2` is an empty string
+                if n != 2 {
+                    quote = Some((c, n));
+                }
+            }
+            '\\' if chars.peek() == Some(&'\n') => {
+                chars.next();
+                nlines += 1;
+                line.push(' ');
+            }
+            '\n' if depth > 0 => {
+                nlines += 1;
+                line.push(' ');
+            }
+            '\n' => {
+                lines.push((std::mem::take(&mut line), nlines));
+                nlines = 1;
+            }
+            _ => {
+                if matches!(c, '(' | '[' | '{') {
+                    depth += 1;
+                } else if matches!(c, ')' | ']' | '}') {
+                    depth = depth.saturating_sub(1);
+                }
+                line.push(c);
+            }
+        }
+    }
+    if !line.is_empty() {
+        lines.push((line, nlines));
+    }
+    lines
+}
+
+/// Split at the `delim`s which are not in brackets or strings.
+fn split_top_level(s: &str, delim: char) -> Vec<&str> {
+    let mut parts = vec![];
+    let mut start = 0;
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            // `delim` may be the closing bracket of what was opened before `s`
+            _ if c == delim && depth == 0 => {
+                parts.push(&s[start..i]);
+                start = i + c.len_utf8();
+            }
+            '"' | '\'' => quote = Some(c),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+fn is_py_identifier(s: &str) -> bool {
+    s.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// `x: int = ...` → (`x`, `Int`)
+fn pyi_var(line: &str) -> Option<(&str, String)> {
+    let (name, rest) = line.split_once(':')?;
+    let typ = split_top_level(rest, '=')[0].trim();
+    if typ.is_empty() {
+        return None;
+    }
+    Some((name.trim_end(), pyi_type(typ, 0)))
+}
+
+/// `f(a: int, *, b: str = "") -> None: ...` → (`f`, `(a: Int, b := Str) -> NoneType`)
+fn pyi_func(rest: &str, is_async: bool) -> Option<(&str, String)> {
+    let paren = rest.find('(')?;
+    // `def f[T](...)`
+    let name = rest[..paren].split('[').next().unwrap_or("").trim();
+    let after = &rest[paren + 1..];
+    let params = split_top_level(after, ')')[0];
+    let tail = after.get(params.len() + 1..).unwrap_or("");
+    let ret = match split_top_level(tail, ':')[0].trim().strip_prefix("->") {
+        _ if is_async => "Obj".to_string(),
+        Some(ret) => pyi_type(ret.trim(), 0),
+        None => "NoneType".to_string(),
+    };
+    let mut decls = vec![];
+    // after a default or `*`, every parameter is declared as optional
+    let mut optional = false;
+    for param in split_top_level(params, ',') {
+        let param = param.trim();
+        if param.is_empty() || param == "/" {
+            continue;
+        }
+        if param == "*" {
+            optional = true;
+            continue;
+        }
+        let parts = split_top_level(param, '=');
+        let has_default = parts.len() > 1;
+        let (param, typ) = match parts[0].split_once(':') {
+            Some((param, typ)) => (param.trim(), pyi_type(typ.trim(), 0)),
+            None => (parts[0].trim(), "Obj".to_string()),
+        };
+        // a float literal of Erg is a `Ratio`, which Python takes where it takes a `float`
+        let typ = typ
+            .split(" or ")
+            .map(|t| if t == "Float" { "Ratio or Float" } else { t })
+            .collect::<Vec<_>>()
+            .join(" or ");
+        if let Some(kwargs) = param.strip_prefix("**") {
+            decls.push(format!("**{kwargs}: {typ}"));
+        } else if let Some(args) = param.strip_prefix('*') {
+            optional = true;
+            decls.push(format!("*{args}: {typ}"));
+        } else {
+            optional |= has_default;
+            let op = if optional { " :=" } else { ":" };
+            decls.push(format!("{param}{op} {typ}"));
+        }
+    }
+    Some((name, format!("({}) -> {ret}", decls.join(", "))))
+}
+
+/// The Erg type for a Python annotation. `Obj` if there is none to write.
+fn pyi_type(ann: &str, depth: usize) -> String {
+    const OBJ: &str = "Obj";
+    let ann = ann.trim();
+    if depth > 8 {
+        return OBJ.to_string();
+    }
+    // forward reference: `"int"`
+    for quote in ['"', '\''] {
+        if let Some(inner) = ann
+            .strip_prefix(quote)
+            .and_then(|s| s.strip_suffix(quote))
+            .filter(|s| !s.contains(quote))
+        {
+            return pyi_type(inner, depth + 1);
+        }
+    }
+    let union = |types: Vec<&str>| {
+        let types = types
+            .into_iter()
+            .map(|t| pyi_type(t, depth + 1))
+            .collect::<Vec<_>>();
+        if types.iter().any(|t| t == OBJ) {
+            OBJ.to_string()
+        } else {
+            types.join(" or ")
+        }
+    };
+    let alternatives = split_top_level(ann, '|');
+    if alternatives.len() > 1 {
+        return union(alternatives);
+    }
+    let (head, args) = match ann.split_once('[') {
+        Some((head, args)) => {
+            let Some(args) = args.strip_suffix(']') else {
+                return OBJ.to_string();
+            };
+            let args = split_top_level(args, ',')
+                .into_iter()
+                .map(str::trim)
+                .filter(|arg| !arg.is_empty())
+                .collect();
+            (head.trim(), args)
+        }
+        None => (ann, vec![]),
+    };
+    let head = head
+        .strip_prefix("typing.")
+        .or_else(|| head.strip_prefix("builtins."))
+        .unwrap_or(head);
+    let arg = |i: usize| pyi_type(args.get(i).copied().unwrap_or(OBJ), depth + 1);
+    match head {
+        "int" => "Int".into(),
+        "float" => "Float".into(),
+        "bool" => "Bool".into(),
+        "str" => "Str".into(),
+        "bytes" => "Bytes".into(),
+        "complex" => "Complex".into(),
+        "None" => "NoneType".into(),
+        "Optional" if args.len() == 1 => union(vec![args[0], "None"]),
+        "Union" if !args.is_empty() => union(args),
+        "list" | "List" => format!("[{}; _]", arg(0)),
+        "dict" | "Dict" if args.len() == 2 => format!("{{{}: {}}}", arg(0), arg(1)),
+        "dict" | "Dict" => "{Obj: Obj}".into(),
+        "set" | "Set" => format!("Set({}, _)", arg(0)),
+        "tuple" | "Tuple" if args.len() == 2 && args[1] == "..." => {
+            format!("HomogenousTuple({})", arg(0))
+        }
+        "tuple" | "Tuple" if args.len() == 1 => format!("({},)", arg(0)),
+        "tuple" | "Tuple" if args.len() > 1 => {
+            let elems = (0..args.len()).map(arg).collect::<Vec<_>>();
+            format!("({})", elems.join(", "))
+        }
+        "Callable" => "GenericCallable".into(),
+        _ => OBJ.to_string(),
+    }
 }
 
 /// Convert `.pyi` source to Erg declarations. Uses the full converter
@@ -1243,13 +1423,13 @@ mod tests {
     #[test]
     fn test_preprocess_pyi_basic() {
         let src = "x: int\ny: str\n";
-        assert_eq!(preprocess_pyi(src), "x: int\ny: str\n");
+        assert_eq!(preprocess_pyi(src), "x: Int\ny: Str\n");
     }
 
     #[test]
     fn test_preprocess_pyi_def_single_line() {
         let src = "def add(a: int, b: int) -> int: ...\n";
-        assert_eq!(preprocess_pyi(src), "add: (a: int, b: int) -> int\n");
+        assert_eq!(preprocess_pyi(src), "add: (a: Int, b: Int) -> Int\n");
     }
 
     #[test]
@@ -1261,57 +1441,97 @@ mod tests {
     #[test]
     fn test_preprocess_pyi_def_no_return() {
         let src = "def side_effect(x: int): ...\n";
-        assert_eq!(preprocess_pyi(src), "side_effect: (x: int) -> NoneType\n");
+        assert_eq!(preprocess_pyi(src), "side_effect: (x: Int) -> NoneType\n");
     }
 
     #[test]
     fn test_preprocess_pyi_def_multi_line() {
-        let src = "def func(\n    a: int,\n    b: int,\n) -> int: ...\n";
+        let src = "def func(\n    a: int,  # ) a comment\n    b: int,\n) -> int: ...\ny: str\n";
         assert_eq!(
             preprocess_pyi(src),
-            "func: (\n    a: int,\n    b: int,\n) -> int\n"
+            "func: (a: Int, b: Int) -> Int\n\n\n\ny: Str\n"
         );
     }
 
     #[test]
-    fn test_preprocess_pyi_def_multi_line_no_return() {
-        let src = "def func(\n    a: int,\n): ...\n";
-        assert_eq!(preprocess_pyi(src), "func: (\n    a: int,\n) -> NoneType\n");
+    fn test_preprocess_pyi_defaults() {
+        let src = "def f(x: int = 1, /, y: str = \"),\", *, z: int): ...\n";
+        assert_eq!(
+            preprocess_pyi(src),
+            "f: (x := Int, y := Str, z := Int) -> NoneType\n"
+        );
+    }
+
+    #[test]
+    fn test_preprocess_pyi_types() {
+        let src = "def f() -> tuple[int, int]: ...\ndef g() -> Optional[int]: ...\n\
+                   def h(x: \"str\") -> Foo: ... # type: ignore\ny: int | None = ...\n";
+        assert_eq!(
+            preprocess_pyi(src),
+            "f: () -> (Int, Int)\ng: () -> Int or NoneType\n\
+             h: (x: Str) -> Obj\ny: Int or NoneType\n"
+        );
+    }
+
+    #[test]
+    fn test_preprocess_pyi_float_param() {
+        let src = "def f(x: float, y: Optional[float] = ...) -> float: ...\n";
+        assert_eq!(
+            preprocess_pyi(src),
+            "f: (x: Ratio or Float, y := Ratio or Float or NoneType) -> Float\n"
+        );
+    }
+
+    #[test]
+    fn test_preprocess_pyi_overload() {
+        let src = "@overload\ndef f(x: int) -> int: ...\n@overload\ndef f(x: str) -> str: ...\n\
+                   async def g() -> int: ...\n";
+        assert_eq!(
+            preprocess_pyi(src),
+            "\nf: (x: Int) -> Int\n\n\ng: () -> Obj\n"
+        );
+    }
+
+    #[test]
+    fn test_preprocess_pyi_invalid_decl() {
+        // `do` is a keyword of Erg
+        let src = "def f(do: int) -> int: ...\nx: int\n";
+        assert_eq!(preprocess_pyi(src), "f: Obj\nx: Int\n");
     }
 
     #[test]
     fn test_preprocess_pyi_skip_imports() {
-        let src = "from typing import Optional\nimport os\nx: int\n";
-        assert_eq!(preprocess_pyi(src), "\n\nx: int\n");
+        let src = "from typing import (\n    Optional,\n)\nimport os\nx: int\n";
+        assert_eq!(preprocess_pyi(src), "\n\n\n\nx: Int\n");
     }
 
     #[test]
-    fn test_preprocess_pyi_skip_class() {
+    fn test_preprocess_pyi_skip_class_body() {
         let src = "class Foo:\n    x: int\n    def bar(self) -> int: ...\ny: str\n";
-        assert_eq!(preprocess_pyi(src), "\n\n\ny: str\n");
+        assert_eq!(preprocess_pyi(src), "Foo: Obj\n\n\ny: Str\n");
     }
 
     #[test]
     fn test_preprocess_pyi_skip_decorators() {
         let src = "@overload\ndef f(x: int) -> int: ...\n";
-        assert_eq!(preprocess_pyi(src), "\nf: (x: int) -> int\n");
+        assert_eq!(preprocess_pyi(src), "\nf: (x: Int) -> Int\n");
     }
 
     #[test]
     fn test_preprocess_pyi_var_with_ellipsis() {
         let src = "VERSION: str = ...\n";
-        assert_eq!(preprocess_pyi(src), "VERSION: str\n");
+        assert_eq!(preprocess_pyi(src), "VERSION: Str\n");
     }
 
     #[test]
     fn test_preprocess_pyi_skip_untyped_assignments() {
         let src = "T = TypeVar('T')\n__all__ = ['x']\nx: int\n";
-        assert_eq!(preprocess_pyi(src), "\n\nx: int\n");
+        assert_eq!(preprocess_pyi(src), "\n\nx: Int\n");
     }
 
     #[test]
     fn test_preprocess_pyi_skip_ellipsis_pass() {
-        let src = "...\npass\nx: int\n";
-        assert_eq!(preprocess_pyi(src), "\n\nx: int\n");
+        let src = "\"\"\"doc:\nx: int\n\"\"\"\n...\npass\nx: int\n";
+        assert_eq!(preprocess_pyi(src), "\n\n\n\n\nx: Int\n");
     }
 }

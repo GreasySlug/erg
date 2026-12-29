@@ -1,0 +1,19 @@
+# `.pyi` syntax which the line-based converter used without the feature `pydecl` has to read
+m = pyimport "./pyi_stub_fallback_mod"
+
+assert m.x + 1 == 2
+assert m.z + "!" == "z!"
+print! m.g()
+print! m.g(2.0)
+assert m.pos() + m.pos(2) == 3
+assert m.strings() == "),b"
+a, b = m.multi(1)
+assert a + b == 3
+assert m.opt(1) == 1
+_ = m.quoted(1)
+assert m.kw(1) == 1
+assert m.star(1, 2) == [1, 2]
+assert m.over(1) == 1
+_ = m.point()
+_ = m.Point()
+assert m.keyword(1) == 1

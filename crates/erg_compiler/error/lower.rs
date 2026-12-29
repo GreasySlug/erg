@@ -417,7 +417,7 @@ impl LowerError {
         )
     }
 
-    /// The variable is read while the module that defines it is being imported
+    /// Something is used while the module that defines it is being imported
     pub fn access_in_import_cycle_error(
         input: Input,
         errno: usize,
@@ -427,10 +427,10 @@ impl LowerError {
     ) -> Self {
         let name = readable_name(name);
         let hint = switch_lang!(
-            "japanese" => format!("モジュールが互いにインポートし合っています。関数の中でなら、呼び出される時には定義済みなので{name}を参照できます"),
-            "simplified_chinese" => format!("模块之间相互导入。可以在函数中引用{name}，因为函数被调用时它已经定义"),
-            "traditional_chinese" => format!("模組之間相互導入。可以在函數中引用{name}，因為函數被呼叫時它已經定義"),
-            "english" => format!("the modules import each other. {name} can be used in a function, which is called when it is defined"),
+            "japanese" => format!("モジュールが互いにインポートし合っています。関数の中でなら、呼び出される時には定義済みなので{name}を参照できます。または、{name}の定義より下でこのモジュールをインポートしてください"),
+            "simplified_chinese" => format!("模块之间相互导入。可以在函数中引用{name}，因为函数被调用时它已经定义。或者，在{name}的定义之后再导入本模块"),
+            "traditional_chinese" => format!("模組之間相互導入。可以在函數中引用{name}，因為函數被呼叫時它已經定義。或者，在{name}的定義之後再導入本模組"),
+            "english" => format!("the modules import each other. {name} can be used in a function, which is called when it is defined, or import this module below the definition of {name}"),
         );
         let found = name.with_color_and_attr(ERR, ATTR);
         Self::new(

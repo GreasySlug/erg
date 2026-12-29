@@ -14,12 +14,12 @@ use erg_common::{Str, switch_lang};
 use erg_parser::ast::{self, AST, DefId, VarName};
 use erg_parser::build_ast::ASTBuildable;
 
-use crate::context::{Context, ModuleContext};
-use crate::error::LowerError;
+use crate::context::{Context, ControlKind, ModuleContext};
+use crate::error::{LowerError, LowerErrors};
 use crate::hir;
 use crate::lower::GenericASTLowerer;
 use crate::ty::Type;
-use crate::varinfo::VarInfo;
+use crate::ty::value::GenTypeObj;
 
 /// Where a variable is defined
 #[derive(Debug, Clone)]
@@ -38,6 +38,10 @@ pub(crate) struct ForwardDefs {
     /// The names of the functions and methods. The type of one is not complete before its
     /// body is checked, and a call would add to it.
     subrs: Set<Str>,
+    /// Where everything is defined, with the index of the chunk
+    locs: Vec<(usize, Location)>,
+    /// The chunk that is being checked
+    pub(crate) current: usize,
 }
 
 impl ForwardDefs {
@@ -52,13 +56,15 @@ impl ForwardDefs {
         if !is_cyclic {
             return defs;
         }
-        for chunk in ast.module.iter() {
+        for (i, chunk) in ast.module.iter().enumerate() {
+            defs.current = i;
             match chunk {
                 ast::Expr::Def(def) => defs.push(Owner::Module, def.clone()),
                 ast::Expr::ClassDef(class) => {
                     let Some(ident) = class.def.sig.ident() else {
                         continue;
                     };
+                    defs.locs.push((i, ident.name.loc()));
                     for methods in class.methods_list.iter() {
                         defs.push_attrs(Owner::Class(ident.name.clone(), methods.id), methods);
                     }
@@ -67,6 +73,7 @@ impl ForwardDefs {
                     let Some(ident) = patch.def.sig.ident() else {
                         continue;
                     };
+                    defs.locs.push((i, ident.name.loc()));
                     for methods in patch.methods_list.iter() {
                         defs.push_attrs(Owner::Patch(ident.name.clone(), methods.id), methods);
                     }
@@ -89,7 +96,16 @@ impl ForwardDefs {
         }
     }
 
+    /// What is not defined before the current chunk is evaluated
+    fn undefined(&self) -> impl Iterator<Item = Location> + '_ {
+        let is_undefined = |(i, _): &&(usize, Location)| *i >= self.current;
+        self.locs.iter().filter(is_undefined).map(|(_, loc)| *loc)
+    }
+
     fn push(&mut self, owner: Owner, def: ast::Def) {
+        if let Some(ident) = def.sig.ident() {
+            self.locs.push((self.current, ident.name.loc()));
+        }
         match &def.sig {
             ast::Signature::Subr(sig) => {
                 self.subrs.insert(sig.ident.inspect().clone());
@@ -135,6 +151,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     /// `module` (this one) as the modules in the cycle see it
     pub(crate) fn declare_forward_defs(&self, mut module: Context) -> Context {
         module.declare_patch_methods();
+        for loc in self.forward_defs.undefined() {
+            let loc = module.absolutize(loc);
+            module.undefined_defs.insert(loc);
+        }
         for (owner, def) in self.forward_defs.vars.iter() {
             let Some(ident) = def.sig.ident() else {
                 continue;
@@ -153,7 +173,6 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 };
                 vi.t = t;
             }
-            module.undefined_vars.insert(vi.def_loc.clone());
             if let Some(scope) = owner.scope(&mut module) {
                 scope.future_defined_locals.remove(ident.inspect());
                 scope.locals.insert(ident.name.clone(), vi);
@@ -187,33 +206,23 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     }
 
     /// `a.x` in a function of `b` is fine, as `a` is loaded by the time that is called.
-    /// Elsewhere it is evaluated while `b` is imported, before `x` is defined.
-    pub(crate) fn check_forward_ref(
-        &self,
-        ident: &ast::Identifier,
-        vi: &VarInfo,
-    ) -> Option<LowerError> {
-        let module = vi.def_loc.module.as_ref()?;
+    /// Elsewhere it is evaluated while `b` is imported, before `a` has defined `x`.
+    pub(crate) fn check_forward_refs(&mut self, module: &hir::Module) {
         let context = &self.module.context;
-        let module = context.get_module_from_stack(module)?;
-        if !module.undefined_vars.contains(&vi.def_loc) {
-            return None;
+        let mut outer = context.get_outer();
+        while outer.is_some_and(|ctx| ctx.undefined_defs.is_empty()) {
+            outer = outer.and_then(|ctx| ctx.get_outer());
         }
-        let mut scope = context;
-        while !scope.kind.is_module() {
-            // the blocks of `if`, `for!`, ... are evaluated where they are
-            if scope.kind.is_subr() && scope.kind.control_kind().is_none() {
-                return None;
-            }
-            scope = scope.get_outer()?;
+        if outer.is_none() {
+            return;
         }
-        Some(LowerError::access_in_import_cycle_error(
-            self.cfg.input.clone(),
-            line!() as usize,
-            ident.loc(),
-            context.caused_by(),
-            ident.inspect(),
-        ))
+        let mut checker = ForwardRefChecker {
+            context,
+            errs: LowerErrors::empty(),
+        };
+        checker.block(module.iter());
+        let errs = checker.errs;
+        self.errs.extend(errs);
     }
 
     /// If `attr` is a variable of a module in the cycle whose type is not known
@@ -234,5 +243,172 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     "english" => format!("the modules import each other, and the type of {attr} is not known yet: state it in the definition (`{attr}: T = ...`)"),
                 )
             })
+    }
+}
+
+/// Finds what a module evaluates of the others in the cycle while it is imported
+struct ForwardRefChecker<'c> {
+    context: &'c Context,
+    errs: LowerErrors,
+}
+
+impl ForwardRefChecker<'_> {
+    fn is_undefined(&self, ident: &hir::Identifier) -> bool {
+        let def_loc = &ident.vi.def_loc;
+        def_loc
+            .module
+            .as_ref()
+            .and_then(|path| self.context.get_module_from_stack(path))
+            .is_some_and(|module| module.undefined_defs.contains(def_loc))
+    }
+
+    /// Returns whether it is reported: there is no need to for `a.C` of `a.C.x` then
+    fn ident(&mut self, ident: &hir::Identifier) -> bool {
+        let is_undefined = self.is_undefined(ident);
+        if is_undefined {
+            self.errs.push(LowerError::access_in_import_cycle_error(
+                self.context.cfg.input.clone(),
+                line!() as usize,
+                ident.loc(),
+                self.context.caused_by(),
+                ident.inspect(),
+            ));
+        }
+        is_undefined
+    }
+
+    fn block<'e>(&mut self, chunks: impl IntoIterator<Item = &'e hir::Expr>) {
+        for chunk in chunks {
+            self.expr(chunk);
+        }
+    }
+
+    /// The body is evaluated later
+    fn params(&mut self, params: &hir::Params) {
+        for param in params.defaults.iter() {
+            self.expr(&param.default_val);
+        }
+    }
+
+    fn def(&mut self, def: &hir::Def) {
+        // the members of a trait are types, which are not evaluated
+        if def.def_kind().is_trait() {
+            return;
+        }
+        match &def.sig {
+            hir::Signature::Subr(sig) => {
+                self.block(sig.decorators.iter());
+                self.params(&sig.params);
+            }
+            _ => self.block(def.body.block.iter()),
+        }
+    }
+
+    fn args(&mut self, args: &hir::Args) {
+        for arg in args.pos_args.iter().chain(args.var_args.as_deref()) {
+            self.expr(&arg.expr);
+        }
+        for arg in args.kw_args.iter() {
+            self.expr(&arg.expr);
+        }
+        if let Some(arg) = args.kw_var.as_deref() {
+            self.expr(&arg.expr);
+        }
+    }
+
+    fn call(&mut self, call: &hir::Call) {
+        if !call.attr_name.as_ref().is_some_and(|attr| self.ident(attr)) {
+            self.expr(&call.obj);
+        }
+        let is_control = call.attr_name.is_none()
+            && call
+                .obj
+                .local_name()
+                .is_some_and(|name| ControlKind::try_from(name).is_ok());
+        if is_control {
+            // the blocks of `if`, `for!`, ... are evaluated where they are
+            let args = call.args.pos_args.iter().map(|arg| &arg.expr);
+            for arg in args.chain(call.args.kw_args.iter().map(|arg| &arg.expr)) {
+                if let hir::Expr::Lambda(block) = arg {
+                    self.block(block.body.iter());
+                }
+            }
+        }
+        self.args(&call.args);
+    }
+
+    fn expr(&mut self, expr: &hir::Expr) {
+        match expr {
+            hir::Expr::Literal(_) | hir::Expr::Import(_) => {}
+            hir::Expr::Accessor(hir::Accessor::Ident(ident)) => {
+                self.ident(ident);
+            }
+            hir::Expr::Accessor(hir::Accessor::Attr(attr)) => {
+                if !self.ident(&attr.ident) {
+                    self.expr(&attr.obj);
+                }
+            }
+            hir::Expr::List(hir::List::Normal(list)) => self.args(&list.elems),
+            hir::Expr::List(hir::List::WithLength(list)) => {
+                self.expr(&list.elem);
+                if let Some(len) = list.len.as_deref() {
+                    self.expr(len);
+                }
+            }
+            hir::Expr::List(hir::List::Comprehension(list)) => {
+                self.expr(&list.elem);
+                self.expr(&list.guard);
+            }
+            hir::Expr::Tuple(hir::Tuple::Normal(tuple)) => self.args(&tuple.elems),
+            hir::Expr::Set(hir::Set::Normal(set)) => self.args(&set.elems),
+            hir::Expr::Set(hir::Set::WithLength(set)) => {
+                self.expr(&set.elem);
+                self.expr(&set.len);
+            }
+            hir::Expr::Dict(hir::Dict::Normal(dict)) => {
+                for kv in dict.kvs.iter() {
+                    self.expr(&kv.key);
+                    self.expr(&kv.value);
+                }
+            }
+            hir::Expr::Dict(hir::Dict::Comprehension(dict)) => {
+                self.expr(&dict.key);
+                self.expr(&dict.value);
+                self.expr(&dict.guard);
+            }
+            hir::Expr::Record(record) => {
+                for attr in record.attrs.iter() {
+                    self.def(attr);
+                }
+            }
+            hir::Expr::BinOp(bin) => {
+                self.expr(&bin.lhs);
+                self.expr(&bin.rhs);
+            }
+            hir::Expr::UnaryOp(unary) => self.expr(&unary.expr),
+            hir::Expr::Call(call) => self.call(call),
+            hir::Expr::Lambda(lambda) => self.params(&lambda.params),
+            hir::Expr::Def(def) => self.def(def),
+            hir::Expr::ClassDef(class) => {
+                // `Inherit a.C`, but not the types of `Class {x = a.C}`
+                if matches!(class.obj.as_ref(), GenTypeObj::Subclass(_)) {
+                    self.block(class.require_or_sup.as_deref());
+                }
+                for methods in class.methods_list.iter() {
+                    self.block(methods.defs.iter());
+                }
+            }
+            hir::Expr::PatchDef(patch) => {
+                // a glue patch is registered for its base
+                if patch.glue.is_some() && patch.base.is_acc() {
+                    self.expr(&patch.base);
+                }
+                self.block(patch.methods.iter());
+            }
+            hir::Expr::ReDef(redef) => self.block(redef.block.iter()),
+            hir::Expr::TypeAsc(tasc) => self.expr(&tasc.expr),
+            hir::Expr::Code(block) | hir::Expr::Compound(block) => self.block(block.iter()),
+            hir::Expr::Dummy(dummy) => self.block(dummy.iter()),
+        }
     }
 }

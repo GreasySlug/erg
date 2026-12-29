@@ -1357,7 +1357,6 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 ) {
                     Triple::Ok(vi) => {
                         self.inc_ref(attr.ident.inspect(), &vi, &attr.ident.name);
-                        errors.extend(self.check_forward_ref(&attr.ident, &vi));
                         vi
                     }
                     Triple::Err(errs) => {
@@ -2270,9 +2269,6 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         };
         if let Err(es) = self.module.context.propagate(&mut vi.t, &obj) {
             errs.extend(es);
-        }
-        if let Some(attr_name) = &call.attr_name {
-            errs.extend(self.check_forward_ref(attr_name, &vi));
         }
         if let Some((guard, ret)) = guard.zip(vi.t.return_t()) {
             debug_assert!(
@@ -5284,7 +5280,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         if !cyclic_errs.is_empty() {
             self.errs.extend(cyclic_errs);
         }
-        for chunk in ast.module.into_iter() {
+        for (i, chunk) in ast.module.into_iter().enumerate() {
+            self.forward_defs.current = i;
             match self.lower_chunk(chunk, None) {
                 Ok(chunk) => {
                     module.push(chunk);
@@ -5297,6 +5294,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 }
             }
         }
+        self.check_forward_refs(&module);
         self.module.context.clear_invalid_vars();
         self.module.context.check_decls().unwrap_or_else(|errs| {
             self.errs.extend(errs);

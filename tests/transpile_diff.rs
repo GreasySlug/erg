@@ -1783,6 +1783,50 @@ a = import \"a\"
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }
 
+/// What a module may use of the other one in a cycle outside of its functions: what is
+/// defined above the import, and types where they are not evaluated
+#[test]
+fn definitions_of_modules_in_a_cycle() {
+    let (bytecode, transpiled) = package_outputs(
+        "definition_cycle",
+        &[
+            ("main.er", "a = import \"a\"\nprint! a.g()\n"),
+            (
+                "a.er",
+                "\
+.before n: Int = n
+b = import \"b\"
+.N = 4
+.C = Class {.n = Int}
+.T = Trait {.rev = (self: Self) -> Str}
+.g() = b.h()
+",
+            ),
+            (
+                "b.er",
+                "\
+a = import \"a\"
+w = a.before 1
+D = Class {.c = a.C}
+E = Class {.n = Int}
+E|<: a.T|.
+    rev self = str self.n
+StrRev = Patch Str, Impl := a.T
+StrRev.
+    rev self = self + \"s\"
+k(c: a.C) = c.n
+.h() =
+    c = a.C.new {.n = 1}
+    [w, k(c), D.new({.c = c}).c.n, a.N], E.new({.n = 1}).rev() + \"x\".rev()
+",
+            ),
+        ],
+    );
+    let expected = "([1, 1, 1, 4], '1xs')\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
 /// A method of a patch is a function of the module that defines the patch, and is
 /// looked for there.
 #[test]

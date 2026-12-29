@@ -85,32 +85,38 @@ Erg 允許您定義模塊之間的循環依賴關系。
 ```python
 # foo.er
 bar = import "bar"
-print! bar.g 1
+
 .f x = x
+print! bar.g 1
 ```
 
 ```python
 # bar.er
 foo = import "foo"
-print! foo.f 1
-.g x = x
+
+.g x = foo.f x
 ```
 
-但是，由過程調用創建的變量不能在循環引用模塊中定義
-這是因為 Erg 根據依賴關系重新排列定義的順序
+在函數中可以使用另一個模塊定義的內容。在函數之外，只能使用另一個模塊在導入語句之前定義的內容，因為其餘內容在求值時尚未定義。
+通過調用本模塊的函數來定義的變量必須標註類型。
 
 ```python
 # foo.er
+.x = 1
 bar = import "bar"
-print! bar.x
-.x = g!(1) # 模塊錯誤：由過程調用創建的變量不能在循環引用模塊中定義
+
+.f n: Int = n + 1
+.y: Int = .f(2)
+print! bar.sum()
 ```
 
-```python,checker_ignore
+```python,compile_fail
 # bar.er
 foo = import "foo"
-print! foo.x
-.x = 0
+
+.sum() = foo.x + foo.y # OK
+.a = foo.x # OK
+.b = foo.f 1 # NameError: 在定義f的模組導入完成之前，不能引用f
 ```
 
 此外，作為入口點的 Erg 模塊（即 `__name__ == "__main__"` 的模塊）不能成為循環引用的主題

@@ -311,8 +311,12 @@ If `a` imports `b` and `b` imports `a`, `b` is checked in the middle of `a`
 registered by then (`register_defs`). For the variables below the import,
 `declare_forward_defs` (forward_def.rs) determines the types ahead of time in that copy: as
 stated, or by checking the definition, unless it uses a function of the module (its type is
-not complete, and a call would add to it). `b` can use them in functions only
-(`check_forward_ref`): anything else is evaluated before `a` has defined them.
+not complete, and a call would add to it).
+
+`b` can use what `a` defines below the import (`Context::undefined_defs`) in functions only:
+anything else is evaluated before `a` has defined it. `check_forward_refs` walks the HIR of
+`b` for that. It has to know what is evaluated on import: `Inherit a.C` is, and so are
+default arguments and the blocks of `if`, but not `Class {x = a.C}` or a type specification.
 
 ### The transpiler's scopes
 

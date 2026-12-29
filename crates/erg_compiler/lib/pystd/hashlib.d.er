@@ -61,4 +61,11 @@ HASH!.
 .shake_128!: (data: Bytes, usedforsecurity := Bool) => HASHXOF!
 .shake_256!: (data: Bytes, usedforsecurity := Bool) => HASHXOF!
 
-.file_digest: (path: FileLike, name: Str or GenericCallable) -> Bytes
+.pbkdf2_hmac: (
+    hash_name: Str, password: Bytes, salt: Bytes, iterations: Nat, dklen := Nat or NoneType
+) -> Bytes
+.scrypt: (
+    password: Bytes, salt := Bytes, n := Nat, r := Nat, p := Nat, maxmem := Nat, dklen := Nat
+) -> Bytes
+
+.file_digest!: (fileobj: FileLike, digest: Str or GenericCallable) => HASH!

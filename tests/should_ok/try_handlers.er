@@ -1,0 +1,17 @@
+{try!;} = import "exception"
+
+fail!() =
+    assert False, "fail"
+    1
+succeed!() = 1
+handler!(_: BaseException) =
+    print! "caught"
+    2
+else_!() = print! "else"
+finally_!() = print! "finally"
+
+print! try!(fail!, exc! := handler!, else! := else_!, finally! := finally_!)
+print! try!(succeed!, exc! := handler!, else! := else_!, finally! := finally_!)
+print! try!(fail!, handler!)
+_ = try!(fail!)
+print! try!(succeed!)

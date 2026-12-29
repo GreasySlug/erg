@@ -1924,6 +1924,11 @@ fn exec_pyi_stub_fallback() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_try_handlers() -> Result<(), ()> {
+    expect_success("tests/should_ok/try_handlers.er", 0)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

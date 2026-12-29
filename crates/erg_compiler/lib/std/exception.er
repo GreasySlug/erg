@@ -1,17 +1,23 @@
 unsound = import "unsound"
 
 unsound.pyexec("""
-def try_(p, exc=lambda _: None, els=lambda: None, fin=lambda: None):
-    __result = None
+def try_(p, *args, **kwargs):
+    # A keyword of a procedure is passed as `exc!`, or as `exc__erg_proc__` by the transpiler
+    handlers = dict(zip(("exc", "else", "finally"), args))
+    for name, value in kwargs.items():
+        handlers[name.removesuffix("!").removesuffix("__erg_proc__")] = value
+    exc = handlers.get("exc", lambda _: None)
+    els = handlers.get("else", lambda: None)
+    fin = handlers.get("finally", lambda: None)
     try:
-        __result = p()
+        result = p()
     except Exception as e:
-        __result = exc(e)
+        return exc(e)
     else:
         els()
+        return result
     finally:
         fin()
-        return __result
 """)
 .try! = unsound.pyeval("try_")
 assert .try! in |T, U|(

@@ -12,7 +12,7 @@ use erg_common::traits::{ExitStatus, Locational, New, Runnable, Stream};
 use erg_common::{config::ErgConfig, dict};
 use erg_common::{config::TranspileTarget, dict::Dict as HashMap};
 
-use erg_parser::ast::{AST, ParamPattern, TypeSpec, VarName};
+use erg_parser::ast::{AST, ConstExpr, ParamPattern, TypeSpec, VarName};
 use erg_parser::token::TokenKind;
 
 use crate::artifact::{
@@ -1632,6 +1632,13 @@ impl PyScriptGenerator {
             .guards
             .iter()
             .any(|guard| matches!(guard, GuardClause::Bind(_)))
+        {
+            return None;
+        }
+        // the name of a constant: `case N:` would bind `N`
+        if values
+            .pos_args()
+            .any(|value| !matches!(value.expr, ConstExpr::Lit(_)))
         {
             return None;
         }

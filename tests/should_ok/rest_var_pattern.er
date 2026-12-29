@@ -1,0 +1,23 @@
+(a, *b) = (1, 2, 3)
+assert a == 1
+assert b == [2, 3]
+(_, *d) = (1,)
+assert d == []
+(e, [f, *g]) = (0, [1, 2, 3])
+assert e == 0 and f == 1
+assert g == [2, 3]
+[h, (i, *j)] = [(0, 0), (1, 2)]
+assert h == (0, 0)
+assert i == 1 and j == [2]
+(k, (l, *m), *n) = (0, (1, 2, 3), 4, 5)
+assert k == 0 and l == 1
+assert m == [2, 3]
+assert n == [4, 5]
+[o, *p] = [1, 2, 3]
+assert o == 1
+assert p == [2, 3]
+rest() =
+    (x, *y) = (1, 2, 3)
+    assert x == 1
+    y
+assert rest() == [2, 3]

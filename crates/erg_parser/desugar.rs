@@ -883,7 +883,7 @@ impl Desugarer {
                     }
                     let elems_len = tup.elems.len();
                     if let Some(var) = tup.elems.starred.as_ref() {
-                        self.desugar_rest_values(new, var, &buf_name, elems_len);
+                        self.desugar_rest_values(new, var, &buf_name, elems_len, true);
                     }
                 }
                 VarPattern::List(lis) => {
@@ -897,7 +897,7 @@ impl Desugarer {
                     }
                     let elems_len = lis.elems.len();
                     if let Some(var) = lis.elems.starred.as_ref() {
-                        self.desugar_rest_values(new, var, &buf_name, elems_len);
+                        self.desugar_rest_values(new, var, &buf_name, elems_len, false);
                     }
                 }
                 VarPattern::Record(rec) => {
@@ -1096,6 +1096,9 @@ impl Desugarer {
                         BufIndex::Tuple(n),
                     );
                 }
+                if let Some(var) = tup.elems.starred.as_ref() {
+                    self.desugar_rest_values(new_module, var, &buf_name, tup.elems.len(), true);
+                }
             }
             VarPattern::List(lis) => {
                 let (buf_name, buf_sig) = self.gen_buf_name_and_sig(sig.loc(), None);
@@ -1103,6 +1106,9 @@ impl Desugarer {
                 new_module.push(Expr::Def(buf_def));
                 for (n, elem) in lis.elems.iter().enumerate() {
                     self.desugar_nested_var_pattern(new_module, elem, &buf_name, BufIndex::List(n));
+                }
+                if let Some(var) = lis.elems.starred.as_ref() {
+                    self.desugar_rest_values(new_module, var, &buf_name, lis.elems.len(), false);
                 }
             }
             VarPattern::Record(rec) => {
@@ -1150,6 +1156,7 @@ impl Desugarer {
         sig: &VarSignature,
         buf_name: &str,
         elems_len: usize,
+        is_tuple: bool,
     ) {
         let obj = Expr::local(
             buf_name,
@@ -1167,6 +1174,17 @@ impl Desugarer {
         let max = 100000;
         let end = Expr::Literal(Literal::nat(max, sig.ln_begin().unwrap_or(1)));
         let range = Token::new_with_loc(TokenKind::Closed, "..", sig.loc());
+        let obj = if is_tuple {
+            let list = Expr::local(
+                "list",
+                sig.ln_begin().unwrap_or(1),
+                sig.col_begin().unwrap_or(0),
+                sig.col_end().unwrap_or(0),
+            );
+            list.call1(obj)
+        } else {
+            obj
+        };
         let acc = obj.subscr(
             start.bin_op(range, end).into(),
             Token::new_fake(TokenKind::RBrace, "]", 0, 0, 0),
@@ -1266,6 +1284,73 @@ impl Desugarer {
         };
         let args = Args::single(PosArg::new(Expr::Literal(lit)));
         Expr::from(NormalSet::new(l_brace, r_brace, args))
+    }
+
+    /// `[a, *rest]`: at least one element, and `rest` is what follows it
+    fn rest_guards(
+        rest: Option<&NonDefaultParamSignature>,
+        buf_name: &Str,
+        n: usize,
+        loc: &impl Locational,
+    ) -> Vec<GuardClause> {
+        let Some(rest) = rest else {
+            return vec![Self::len_guard(buf_name.clone(), n, loc)];
+        };
+        let ln = loc.ln_begin().unwrap_or(1);
+        let buf = || {
+            Expr::local(
+                &buf_name[..],
+                ln,
+                loc.col_begin().unwrap_or(0),
+                loc.col_end().unwrap_or(0),
+            )
+        };
+        let ge = Token::from_str(TokenKind::GreEq, ">=");
+        let at_least = Expr::from(Identifier::private("len".into()).call1(buf()))
+            .bin_op(ge, Literal::nat(n, ln).into());
+        let mut guards = vec![GuardClause::Condition(at_least.into())];
+        if let ParamPattern::VarName(name) = &rest.pat {
+            let ident = Identifier::private_from_varname(name.clone());
+            // as in `desugar_rest_values`
+            #[cfg(target_pointer_width = "64")]
+            let max = 109521666047;
+            #[cfg(not(target_pointer_width = "64"))]
+            let max = 100000;
+            let range = Token::new_with_loc(TokenKind::Closed, "..", loc.loc());
+            let slice = Expr::Literal(Literal::nat(n, ln))
+                .bin_op(range, Expr::Literal(Literal::nat(max, ln)));
+            let acc = buf().subscr(
+                slice.into(),
+                Token::new_fake(TokenKind::RBrace, "]", 0, 0, 0),
+            );
+            let id = DefId(get_hash(&(&acc, buf_name)));
+            let body = DefBody::new(
+                Token::from_str(TokenKind::Assign, "="),
+                Block::new(vec![Expr::Accessor(acc)]),
+                id,
+            );
+            let sig = VarSignature::new(VarPattern::Ident(ident), rest.t_spec.clone(), None);
+            guards.push(GuardClause::Bind(Def::new(Signature::Var(sig), body)));
+        }
+        guards
+    }
+
+    /// The length of a list pattern as it is in the type: `2`, or `_` if it ends with `*rest`
+    fn list_pattern_len(n: usize, has_rest: bool, line: u32) -> (ConstExpr, Expr) {
+        if has_rest {
+            let ident = Identifier::private_with_line("_".into(), line);
+            let erased = ConstExpr::Accessor(crate::ast::ConstAccessor::Local(ident.clone()));
+            (erased, Expr::from(ident))
+        } else {
+            let len = Literal::new(Token::new_fake(
+                TokenKind::NatLit,
+                n.to_string(),
+                line,
+                0,
+                0,
+            ));
+            (ConstExpr::Lit(len.clone()), Expr::Literal(len))
+        }
     }
 
     fn len_guard(param_name: Str, n: usize, loc: &impl Locational) -> GuardClause {

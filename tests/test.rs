@@ -1789,6 +1789,11 @@ fn exec_tuple_index_expr() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_rest_var_pattern() -> Result<(), ()> {
+    expect_success("tests/should_ok/rest_var_pattern.er", 0)
+}
+
+#[test]
 fn exec_comprehension_discard() -> Result<(), ()> {
     expect_success("tests/should_ok/comprehension_discard.er", 0)
 }

@@ -7,11 +7,11 @@ Months = 0..12
 MonthsClass = Class Months
 MonthsClass.
     name self =
-        match self:
+        match self::base:
             1 -> "january"
             2 -> "february"
             3 -> "march"
-            ...
+            _ -> "..."
 
 # SST
 MonthsImpl = Patch Months
@@ -21,16 +21,22 @@ MonthsImpl.
             1 -> "January"
             2 -> "February"
             3 -> "March"
-            ...
+            _ -> "..."
 
 assert 12 in Months
 assert 2.name() == "February"
-assert not 12 in MonthsClass
+assert not(12 in MonthsClass)
 assert MonthsClass.new(12) in MonthsClass
-# It can use structural types, even though wrapped in a class.
-assert MonthsClass.new(12) in Months
-# If both exist, class methods take priority.
+# The class has its own methods.
 assert MonthsClass.new(2).name() == "february"
+```
+
+An instance of the class can use structural types, even though it is wrapped in a class.
+
+> __Note__: This is not implemented yet.
+
+```python,checker_ignore
+assert MonthsClass.new(12) in Months
 ```
 
 ## In The End, Which Should I Use, NST or SST?

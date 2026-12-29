@@ -28,7 +28,7 @@ When generating a dict from a dict literal, it is checked for duplicate keys.
 Any duplicates will result in a compile error.
 
 ```python,compile_fail
-{"Alice": 145, "Alice": 1} # SyntaxError: the key "Alice" is duplicated
+{"Alice": 145, "Alice": 1} # SyntaxError: a key can be used only once
 ```
 
 Empty Dict is created with `{:}`. Note that `{}` denotes an empty set.

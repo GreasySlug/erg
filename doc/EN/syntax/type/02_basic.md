@@ -32,23 +32,29 @@ Alternatively, if you don't need complete information about the type argument, y
 g v: [T; _] = ...
 ```
 
-Note, however, `_` at a type specification implies `Object`.
+Note, however, `_` at a type specification implies `Obj`.
 
 ```python,compile_fail
-f x: _, y: Int = x + y # TypeError: + is not implemented between Object and Int
+f x: _, y: Int = x + y # TypeError: + is not implemented between Obj and Int
 ```
 
 ## Type ascription
 
 Erg can explicitly indicate the type of any expression as well as variables. This syntax is called type ascription.
 
-Variable type ascription = type specification.
-
 ```python
-x = 1: Nat
-f("a": Str)
-f("a"): Int
-"a": Nat # TypeError:
+f(s: Str): Nat = len s
+
+x: Nat = 1 # type specification of a variable
+y = f("a": Str)
+z = x + (y as Nat) # `as` can be used, too
+```
+
+The specified type has to be a supertype of the type of the expression.
+
+```python,compile_fail
+s = "a"
+s: Nat # TypeError: the type of s is mismatched
 ```
 
 ## Subtype specification
@@ -60,42 +66,65 @@ This is also often used when defining subroutines or types, rather than simply s
 
 ```python
 # Subtype specification of an argument
-f X <: T = ...
+f|T <: Int|(x: T) = x
 
-# Subtype specification of the required attribute (.Iterator attribute is required to be a subtype of type Iterator)
-Iterable T = Trait {
-    .Iterator = {Iterator} # {Iterator} == {I: Type | I <: Iterator}
-    .iter = Self.() -> Self.Iterator T
-    ...
+# The required attribute `.Iter` is a type
+MyIterable T = Trait {
+    .Iter = Type;
+    .iter = (self: Self) -> .Iter
 }
 ```
 
-You can also use a subtype specification when defining a class to statically check whether the class is a subtype of the specified type.
+A subtype specification of a required attribute limits what this type can be.
+
+> __Note__: This is not implemented yet.
+
+```python,checker_ignore
+MyIterable T = Trait {
+    .Iter = {Iterator}; # {Iterator} == {I: Type | I <: Iterator}
+    .iter = (self: Self) -> .Iter
+}
+```
+
+You can also use a subtype specification when defining the methods of a class to statically check whether the class is a subtype of the specified type.
 
 ```python
 # Class C is a subtype of Show
-C = Class Object, Impl := Show
-C.show self = ... # Show's required attributes.
+C = Class {.x = Int}
+C|<: Show|.
+    __str__(ref(self)) = "C(\{self.x})" # Show's required attributes.
+
+c = C.new {.x = 1}
+assert c.__str__() == "C(1)"
 ```
 
 You can also specify a subtype only in specific cases.
 
 ```python
-K T: Eq
-K Int <: Show and Eq
-K T = Class Object
+K T = Class {.x = T}
 K(T).
-    `==` self, other = ...
-K(Int).
-    show self = ...
+    get self = self.x
+K(Int)|<: Show|.
+    __str__(ref(self)) = "K(\{self.x})"
+
+k = K(Int).new {.x = 1}
+assert k.get() == 1
+assert k.__str__() == "K(1)"
 ```
 
 Subtype specification is recommended when implementing structural types.
 This is because, due to the nature of structural subtyping, typo or type specification errors will not cause errors when implementing required attributes.
 
 ```python
-C = Class Object
-C.shoe self = ... # Show is not implemented due to Typo (it is considered just a unique method).
+C = Class()
+C.
+    __srt__(ref(self)) = "C" # Show is not implemented due to Typo (it is considered just a unique method).
+```
+
+```python,compile_fail
+C = Class()
+C|<: Show|.
+    __srt__(ref(self)) = "C" # TypeError: __srt__ of C is not declared in Show
 ```
 
 ## Attribute definitions
@@ -104,29 +133,21 @@ Attributes can be defined for traits and classes only in modules.
 
 ```python
 C = Class()
-C.pub_attr = "this is public"
-C::private_attr = "this is private"
+C.
+    pub_attr = "this is public"
+C::
+    private_attr = "this is private"
 
 c = C.new()
 assert c.pub_attr == "this is public"
 ```
 
-The syntax for defining a batch definition is called a batch definition, in which a newline is added after `C.` or `C::` and the definitions are grouped together below the indentation.
+This syntax is called a batch definition, in which a newline is added after `C.` or `C::` and the definitions are grouped together below the indentation.
+An attribute cannot be defined by an assignment.
 
-```python
+```python,compile_fail
 C = Class()
-C.pub1 = ...
-C.pub2 = ...
-C::priv1 = ...
-C::priv2 = ...
-# is equivalent to
-C = Class()
-C.
-    pub1 = ...
-    C. pub2 = ...
-C::
-    priv1 = ...
-    priv2 = ...
+C.pub_attr = "this is public" # SyntaxError: cannot assign to an attribute
 ```
 
 ## Aliasing
@@ -146,19 +167,21 @@ However, only one alias of the same type is allowed per module, and multiple ali
 This means that types with different purposes should be defined as separate types.
 The purpose is also to prevent adding aliases on top of types that already have aliases.
 
+> __Note__: The warning is not implemented yet.
+
 ```python,compile_warn
 Id = Int
 UserId = Int # TypeWarning: duplicate aliases: Id and UserId
 
 Ids = List Id
-Ints = List Int # TypeWarning: duplicate aliases: Isd and Ints
+Ints = List Int # TypeWarning: duplicate aliases: Ids and Ints
 
 IorS = Int or Str
 IorSorB = IorS or Bool
 IorSorB_ = Int or Str or Bool # TypeWarning: duplicate aliases: IorSorB and IorSorB_
 
 Point2D = {x = Int; y = Int}
-Point3D = {.... Point2D; z = Int}
+Point3D = Point2D and {z = Int}
 Point = {x = Int; y = Int; z = Int} # TypeWarning: duplicate aliases: Point3D and Point
 ```
 

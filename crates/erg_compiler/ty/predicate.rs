@@ -488,6 +488,44 @@ impl Predicate {
         Self::and(Self::le(lhs.clone(), rhs.clone()), Self::ne(lhs, rhs))
     }
 
+    /// What the predicate says of an integer: `x > 1`, kept as `x >= 1 and x != 1`,
+    /// is `x >= 2`, and `x < 1` is `x <= 0`. Arithmetic reads the bounds only, so
+    /// `n - 2` with `n > 1` was at least `-1`.
+    pub fn of_integer(self) -> Self {
+        fn int_of(tp: &TyParam) -> Option<i64> {
+            match tp {
+                TyParam::Value(ValueObj::Int(i)) => Some(*i),
+                TyParam::Value(ValueObj::Nat(n)) => i64::try_from(*n).ok(),
+                _ => None,
+            }
+        }
+        fn bound(i: i64) -> TyParam {
+            TyParam::Value(u64::try_from(i).map_or(ValueObj::Int(i), ValueObj::Nat))
+        }
+        match self {
+            Self::And(l, r) => match (*l, *r) {
+                (Self::GreaterEqual { lhs, rhs }, Self::NotEqual { lhs: l2, rhs: r2 })
+                | (Self::NotEqual { lhs: l2, rhs: r2 }, Self::GreaterEqual { lhs, rhs })
+                    if lhs == l2 && rhs == r2 && int_of(&rhs).is_some_and(|i| i < i64::MAX) =>
+                {
+                    Self::ge(lhs, bound(int_of(&rhs).unwrap() + 1))
+                }
+                (Self::LessEqual { lhs, rhs }, Self::NotEqual { lhs: l2, rhs: r2 })
+                | (Self::NotEqual { lhs: l2, rhs: r2 }, Self::LessEqual { lhs, rhs })
+                    if lhs == l2 && rhs == r2 && int_of(&rhs).is_some_and(|i| i > i64::MIN) =>
+                {
+                    Self::le(lhs, bound(int_of(&rhs).unwrap() - 1))
+                }
+                (l, r) => Self::and(l.of_integer(), r.of_integer()),
+            },
+            Self::Or(preds) => preds
+                .into_iter()
+                .map(Self::of_integer)
+                .fold(Self::FALSE, Self::or),
+            other => other,
+        }
+    }
+
     pub fn and(lhs: Predicate, rhs: Predicate) -> Self {
         match (lhs, rhs) {
             (Predicate::Value(ValueObj::Bool(true)), p) => p,

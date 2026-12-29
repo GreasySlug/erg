@@ -1717,7 +1717,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         ) {
             Type::Ratio
         } else {
-            self.module.context.get_tp_t(rhs).unwrap_or(Type::Obj)
+            // the class of a literal, not `{1}`: a refinement of a refinement is
+            // either of the two, and `x > 1` was `x == 1 or x > 1`
+            self.module
+                .context
+                .get_tp_t(rhs)
+                .map_or(Type::Obj, |t| t.derefine())
         }
     }
 

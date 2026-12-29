@@ -5975,7 +5975,14 @@ impl Context {
         let is_never =
             guard.to.as_ref() != &Type::Never && self.subtype_of(&intersec, &Type::Never);
         if !is_never {
-            return Ok(intersec);
+            // an integer greater than 1 is at least 2
+            return Ok(match intersec {
+                Type::Refinement(refine) if self.subtype_of(&refine.t, &Type::Int) => {
+                    let (var, t, pred) = refine.deconstruct();
+                    refinement(var, t, pred.of_integer())
+                }
+                other => other,
+            });
         }
         if let Some(narrowed) = self.narrow_mut_receiver(base, &guard.to) {
             return Ok(narrowed);

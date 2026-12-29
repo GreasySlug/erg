@@ -5,7 +5,10 @@
 //! `Context::register_defs`; that of a variable is the type of its value, which has yet to be
 //! checked. It is determined ahead of time here, as far as it does not depend on more than
 //! can be known.
+use std::sync::Arc;
+
 use erg_common::dict;
+use erg_common::dict::Dict;
 use erg_common::error::Location;
 use erg_common::set::Set;
 use erg_common::traits::{Locational, Stream, Traversable};
@@ -19,7 +22,7 @@ use crate::context::{Context, ControlKind, ModuleContext};
 use crate::error::{LowerError, LowerErrors, binop_to_dname, unaryop_to_dname};
 use crate::hir;
 use crate::lower::GenericASTLowerer;
-use crate::module::cache::Use;
+use crate::module::cache::{Function, FunctionArgs, FunctionBody, FunctionParam, Use};
 use crate::ty::value::GenTypeObj;
 use crate::ty::{HasType, Type};
 use crate::varinfo::AbsLocation;
@@ -232,7 +235,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
         let mut evaluated = Evaluated::new(&self.module.context);
         evaluated.expr(chunk);
-        self.record_function_uses(std::mem::take(&mut evaluated.defs));
+        self.record_functions(std::mem::take(&mut evaluated.defs));
         let context = &self.module.context;
         let own_undefined = self
             .forward_defs
@@ -254,8 +257,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     context.caused_by(),
                     &used.name,
                 ))
-            } else if used.is_called {
-                self.find_undefined_use(&used.def_loc, &own_undefined)
+            } else if let Some(args) = &used.call {
+                self.find_undefined_use(&used, args, &own_undefined)
                     .map(|(name, is_own)| {
                         LowerError::call_in_import_cycle_error(
                             context.cfg.input.clone(),
@@ -286,49 +289,114 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     }
 
     /// Notes what the functions use, and those defined in them
-    fn record_function_uses<'d>(&'d self, mut defs: Vec<&'d hir::Def>) {
+    fn record_functions<'d>(&'d self, mut defs: Vec<&'d hir::Def>) {
         let Some(shared) = self.module.context.shared.as_ref() else {
             return;
         };
         while let Some(def) = defs.pop() {
             let mut evaluated = Evaluated::new(&self.module.context);
-            match (&def.sig, def.body.block.last()) {
-                (hir::Signature::Subr(_), _) => evaluated.block(def.body.block.iter()),
-                (_, Some(hir::Expr::Lambda(lambda))) => evaluated.block(lambda.body.iter()),
-                // another name of a function
-                (_, Some(hir::Expr::Accessor(acc))) => evaluated.callee(acc),
-                _ => continue,
-            }
+            let function = match &def.sig {
+                hir::Signature::Subr(sig) => {
+                    Some(evaluated.function_body(&sig.params, &def.body.block))
+                }
+                // a lambda, or another name of a function
+                _ => def.body.block.last().and_then(|e| evaluated.function(e)),
+            };
             defs.append(&mut evaluated.defs);
-            let uses = evaluated.uses.into_iter().map(|(used, ..)| used).collect();
-            let def_loc = def.sig.ident().vi.def_loc.clone();
-            shared.function_uses.insert(def_loc, uses);
+            if let Some(function) = function {
+                let def_loc = def.sig.ident().vi.def_loc.clone();
+                shared.function_uses.insert(def_loc, function);
+            }
         }
     }
 
-    /// Something that is not defined yet and that a call of the function would use, and
-    /// whether this module defines it (which matters if another one uses it).
+    fn get_function(&self, def_loc: &AbsLocation) -> Option<Function> {
+        let shared = self.module.context.shared.as_ref()?;
+        if let Some(function) = shared.function_uses.get(def_loc) {
+            return Some(function);
+        }
+        // it may be of a module that is not in the cycle, and call its argument
+        let path = def_loc.module.as_ref()?;
+        let hir = {
+            let entry = shared.mod_cache.get(path)?;
+            let hir = entry.hir.as_ref()?;
+            if !shared.function_uses.insert_module(path.clone()) {
+                return None;
+            }
+            hir.clone()
+        };
+        let mut evaluated = Evaluated::new(&self.module.context);
+        evaluated.block(hir.module.iter());
+        self.record_functions(evaluated.defs);
+        shared.function_uses.get(def_loc)
+    }
+
+    /// Something that is not defined yet and that the call would use, and whether this module
+    /// defines it (which matters if another one uses it).
     fn find_undefined_use(
         &self,
-        function: &AbsLocation,
+        called: &Use,
+        args: &Arc<FunctionArgs>,
         own_undefined: &Set<AbsLocation>,
     ) -> Option<(Str, bool)> {
-        let shared = self.module.context.shared.as_ref()?;
         let this = self.module.context.absolutize(Location::Unknown).module;
-        let mut visited = Set::default();
-        let mut functions = vec![(function.clone(), function.module != this)];
-        while let Some((function, is_left)) = functions.pop() {
-            if !visited.insert((function.clone(), is_left)) {
-                continue;
-            }
-            for used in shared.function_uses.get(&function).unwrap_or_default() {
-                if self.is_undefined(&used.def_loc) {
-                    return Some((used.name, false));
-                } else if is_left && own_undefined.contains(&used.def_loc) {
-                    return Some((used.name, true));
-                } else if used.is_called {
-                    let is_left = is_left || used.def_loc.module != this;
-                    functions.push((used.def_loc, is_left));
+        // what the parameters are
+        let mut params: Dict<AbsLocation, Vec<Function>> = Dict::new();
+        let mut is_changed = true;
+        while is_changed {
+            is_changed = false;
+            let mut visited = Set::default();
+            let function = Function::Named(called.def_loc.clone(), called.name.clone());
+            let mut calls = vec![(function, args.clone(), false)];
+            while let Some((function, args, is_left)) = calls.pop() {
+                let key = match &function {
+                    Function::Named(def_loc, _) => (Some(def_loc.clone()), 0),
+                    Function::Body(body) => (None, Arc::as_ptr(body) as usize),
+                };
+                if !visited.insert((key, Arc::as_ptr(&args) as usize, is_left)) {
+                    continue;
+                }
+                let body = match function {
+                    Function::Named(def_loc, name) => {
+                        if self.is_undefined(&def_loc) {
+                            return Some((name, false));
+                        } else if is_left && own_undefined.contains(&def_loc) {
+                            return Some((name, true));
+                        }
+                        let is_left = is_left || def_loc.module != this;
+                        let functions = params
+                            .get(&def_loc)
+                            .cloned()
+                            .unwrap_or_else(|| self.get_function(&def_loc).into_iter().collect());
+                        calls.extend(functions.into_iter().map(|f| (f, args.clone(), is_left)));
+                        continue;
+                    }
+                    Function::Body(body) => body,
+                };
+                for (i, param) in body.params.iter().enumerate() {
+                    let kw = args
+                        .kw
+                        .iter()
+                        .find(|(kw, _)| Some(kw) == param.name.as_ref());
+                    let arg = args.pos.get(i).or(kw.map(|(_, arg)| arg));
+                    let Some(arg) = arg.unwrap_or(&param.default) else {
+                        continue;
+                    };
+                    let known = params.entry(param.def_loc.clone()).or_default();
+                    if !known.iter().any(|function| function.is(arg)) {
+                        known.push(arg.clone());
+                        is_changed = true;
+                    }
+                }
+                for used in body.uses.iter() {
+                    if self.is_undefined(&used.def_loc) {
+                        return Some((used.name.clone(), false));
+                    } else if is_left && own_undefined.contains(&used.def_loc) {
+                        return Some((used.name.clone(), true));
+                    } else if let Some(args) = &used.call {
+                        let function = Function::Named(used.def_loc.clone(), used.name.clone());
+                        calls.push((function, args.clone(), is_left));
+                    }
                 }
             }
         }
@@ -356,6 +424,14 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     }
 }
 
+/// `x` of `a.x`
+fn last_ident(acc: &hir::Accessor) -> &hir::Identifier {
+    match acc {
+        hir::Accessor::Ident(ident) => ident,
+        hir::Accessor::Attr(attr) => &attr.ident,
+    }
+}
+
 /// Collects what is evaluated along with an expression: not the bodies of functions, which
 /// are when they are called
 struct Evaluated<'e> {
@@ -364,9 +440,24 @@ struct Evaluated<'e> {
     uses: Vec<(Use, Location, bool)>,
     /// The definitions that are evaluated
     defs: Vec<&'e hir::Def>,
-    is_callee: bool,
+    /// Of the function that is evaluated next
+    call: Option<Arc<FunctionArgs>>,
     is_receiver: bool,
+    /// Whether the iterator that is evaluated next is iterated over
+    is_consumed: bool,
 }
+
+/// Builtin functions that call their arguments
+const CALLERS: [&str; 4] = ["reduce", "max", "min", "sorted"];
+/// Those that do when the iterator they return is iterated over
+const LAZY_CALLERS: [&str; 2] = ["map", "filter"];
+/// Those that return an iterator over their argument
+const ADAPTERS: [&str; 5] = ["iter", "enumerate", "zip", "chain", "reversed"];
+/// Those that iterate over their argument
+const CONSUMERS: [&str; 15] = [
+    "list", "set", "dict", "tuple", "sum", "all", "any", "max", "min", "sorted", "reduce",
+    "to_list", "nth", "for", "for!",
+];
 
 impl<'e> Evaluated<'e> {
     fn new(context: &'e Context) -> Self {
@@ -374,8 +465,9 @@ impl<'e> Evaluated<'e> {
             context,
             uses: vec![],
             defs: vec![],
-            is_callee: false,
+            call: None,
             is_receiver: false,
+            is_consumed: false,
         }
     }
 
@@ -383,7 +475,7 @@ impl<'e> Evaluated<'e> {
         let used = Use {
             def_loc: ident.vi.def_loc.clone(),
             name: ident.inspect().clone(),
-            is_called: std::mem::take(&mut self.is_callee),
+            call: self.call.take(),
         };
         let is_receiver = std::mem::take(&mut self.is_receiver);
         self.uses.push((used, ident.loc(), is_receiver));
@@ -405,13 +497,84 @@ impl<'e> Evaluated<'e> {
         }
     }
 
-    fn callee(&mut self, acc: &'e hir::Accessor) {
-        self.is_callee = true;
-        self.accessor(acc);
+    fn function_body(&mut self, params: &'e hir::Params, block: &'e hir::Block) -> Function {
+        let mut body = Self::new(self.context);
+        body.block(block.iter());
+        self.defs.append(&mut body.defs);
+        let mut function_params = vec![];
+        for param in params.non_defaults.iter() {
+            function_params.push(FunctionParam {
+                name: param.raw.inspect().cloned(),
+                def_loc: param.vi.def_loc.clone(),
+                default: None,
+            });
+        }
+        for param in params.defaults.iter() {
+            function_params.push(FunctionParam {
+                name: param.sig.raw.inspect().cloned(),
+                def_loc: param.sig.vi.def_loc.clone(),
+                default: self.function(&param.default_val),
+            });
+        }
+        Function::Body(Arc::new(FunctionBody {
+            params: function_params,
+            uses: body.uses.into_iter().map(|(used, ..)| used).collect(),
+        }))
+    }
+
+    /// The expression as a function, if it may be one
+    fn function(&mut self, expr: &'e hir::Expr) -> Option<Function> {
+        match expr {
+            hir::Expr::Lambda(lambda) => Some(self.function_body(&lambda.params, &lambda.body)),
+            hir::Expr::Accessor(acc) => {
+                let ident = last_ident(acc);
+                let def_loc = ident.vi.def_loc.clone();
+                Some(Function::Named(def_loc, ident.inspect().clone()))
+            }
+            hir::Expr::TypeAsc(tasc) => self.function(&tasc.expr),
+            _ => None,
+        }
+    }
+
+    fn function_args(&mut self, call: &'e hir::Call) -> Arc<FunctionArgs> {
+        let mut args = FunctionArgs::default();
+        // but not of `C.method(c, x)`
+        let obj_t = call.obj.ref_t();
+        if call.is_method_call() && !obj_t.is_type() && !obj_t.is_patch() {
+            args.pos.push(None);
+        }
+        for arg in call.args.pos_args.iter() {
+            args.pos.push(self.function(&arg.expr));
+        }
+        for arg in call.args.kw_args.iter() {
+            let function = self.function(&arg.expr);
+            args.kw.push((arg.keyword.content.clone(), function));
+        }
+        Arc::new(args)
+    }
+
+    /// It is called with something that is not known
+    fn called(&mut self, function: &'e hir::Expr) {
+        match function {
+            hir::Expr::Lambda(lambda) => self.block(lambda.body.iter()),
+            hir::Expr::Accessor(acc) => {
+                self.call = Some(Arc::default());
+                self.accessor(acc);
+            }
+            hir::Expr::TypeAsc(tasc) => self.called(&tasc.expr),
+            _ => {}
+        }
     }
 
     /// The method of the class of the operand is called
-    fn operator(&mut self, op: &Token, method: Option<&str>, t: &Type, overload: Option<&Str>) {
+    fn operator(
+        &mut self,
+        op: &Token,
+        method: Option<&str>,
+        t: &Type,
+        overload: Option<&Str>,
+        rhs: Option<Function>,
+    ) {
         let Some(method) = method else {
             return;
         };
@@ -427,7 +590,10 @@ impl<'e> Evaluated<'e> {
             let used = Use {
                 def_loc,
                 name: op.content.clone(),
-                is_called: true,
+                call: Some(Arc::new(FunctionArgs {
+                    pos: vec![None, rhs],
+                    kw: vec![],
+                })),
             };
             self.uses.push((used, op.loc(), false));
         }
@@ -474,13 +640,32 @@ impl<'e> Evaluated<'e> {
     }
 
     fn call(&mut self, call: &'e hir::Call) {
+        let is_consumed = std::mem::take(&mut self.is_consumed);
+        let callee = match (&call.attr_name, call.obj.as_ref()) {
+            (Some(attr), _) => Some(attr),
+            (None, hir::Expr::Accessor(acc)) => Some(last_ident(acc)),
+            (None, _) => None,
+        };
+        let builtin = callee
+            .filter(|ident| ident.vi.kind.is_builtin())
+            .map_or("", |ident| &ident.inspect()[..]);
+        let is_lazy = LAZY_CALLERS.contains(&builtin);
+        let consumes = CONSUMERS.contains(&builtin)
+            || (is_consumed && (is_lazy || ADAPTERS.contains(&builtin)));
+        let consumes = |expr: &hir::Expr| consumes && matches!(expr, hir::Expr::Call(_));
+        let function_args = self.function_args(call);
         match (&call.attr_name, call.obj.as_ref()) {
             (Some(attr), obj) => {
-                self.is_callee = true;
+                self.call = Some(function_args);
                 self.ident(attr);
+                self.is_consumed = consumes(obj);
                 self.receiver(obj);
             }
-            (None, hir::Expr::Accessor(acc)) => self.callee(acc),
+            (None, hir::Expr::Accessor(acc)) => {
+                self.call = Some(function_args);
+                self.accessor(acc);
+            }
+            (None, hir::Expr::Lambda(lambda)) => self.block(lambda.body.iter()),
             (None, obj) => self.expr(obj),
         }
         let is_control = call.attr_name.is_none()
@@ -488,16 +673,24 @@ impl<'e> Evaluated<'e> {
                 .obj
                 .local_name()
                 .is_some_and(|name| ControlKind::try_from(name).is_ok());
-        if is_control {
-            // the blocks of `if`, `for!`, ... are evaluated where they are
-            let args = call.args.pos_args.iter().map(|arg| &arg.expr);
-            for arg in args.chain(call.args.kw_args.iter().map(|arg| &arg.expr)) {
-                if let hir::Expr::Lambda(block) = arg {
-                    self.block(block.body.iter());
-                }
+        // the blocks of `if`, `for!`, ... are evaluated where they are
+        let calls_args = is_control || CALLERS.contains(&builtin) || (is_consumed && is_lazy);
+        let args = call.args.pos_args.iter().map(|arg| &arg.expr);
+        for arg in args.chain(call.args.kw_args.iter().map(|arg| &arg.expr)) {
+            if calls_args {
+                self.called(arg);
+            }
+            if !(calls_args && matches!(arg, hir::Expr::Accessor(_))) {
+                self.is_consumed = consumes(arg);
+                self.expr(arg);
             }
         }
-        self.args(&call.args);
+        for arg in [&call.args.var_args, &call.args.kw_var]
+            .into_iter()
+            .flatten()
+        {
+            self.expr(&arg.expr);
+        }
     }
 
     fn expr(&mut self, expr: &'e hir::Expr) {
@@ -539,13 +732,14 @@ impl<'e> Evaluated<'e> {
             }
             hir::Expr::BinOp(bin) => {
                 let method = binop_to_dname(bin.op.inspect());
-                self.operator(&bin.op, method, bin.lhs.ref_t(), bin.overload.as_ref());
+                let rhs = self.function(&bin.rhs);
+                self.operator(&bin.op, method, bin.lhs.ref_t(), bin.overload.as_ref(), rhs);
                 self.expr(&bin.lhs);
                 self.expr(&bin.rhs);
             }
             hir::Expr::UnaryOp(unary) => {
                 let method = unaryop_to_dname(unary.op.inspect());
-                self.operator(&unary.op, method, unary.expr.ref_t(), None);
+                self.operator(&unary.op, method, unary.expr.ref_t(), None, None);
                 self.expr(&unary.expr);
             }
             hir::Expr::Call(call) => self.call(call),

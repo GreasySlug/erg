@@ -1818,14 +1818,18 @@ k(c: a.C) = c.n
 l() = a.N + m()
 m() = 1
 v = m()
+or_n(f: (() -> Int) := () -> a.N) = f()
+p = or_n(() -> 7)
+hold(f: () -> Int) = [f]
+keep = hold(() -> a.N)
 .h() =
     c = a.C.new {.n = 1}
-    [w, k(c), D.new({.c = c}).c.n, a.N, l(), v], E.new({.n = 1}).rev() + \"x\".rev()
+    [w, k(c), D.new({.c = c}).c.n, a.N, l(), v, p, keep[0]()], E.new({.n = 1}).rev() + \"x\".rev()
 ",
             ),
         ],
     );
-    let expected = "([1, 1, 1, 4, 5, 1], '1xs')\n";
+    let expected = "([1, 1, 1, 4, 5, 1, 7, 4], '1xs')\n";
     assert_eq!(bytecode.as_deref(), Ok(expected));
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }

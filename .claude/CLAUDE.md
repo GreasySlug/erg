@@ -322,7 +322,15 @@ The body of a function counts where the function is called: `z = k()` is an erro
 `a.x`. What each function uses is kept in `SharedCompilerResource::function_uses` (by
 `def_loc`, only for modules in a cycle), and `find_undefined_use` follows the calls, through
 other modules as well. `a` itself is checked for calls of `b`'s functions that use what `a`
-defines further down. A function that is passed as an argument is not followed.
+defines further down.
+
+A function passed as an argument is evaluated if the callee calls the parameter: the search binds
+the parameters to what is passed (`FunctionBody::params`), call by call, so `ap(() -> 1)` is not
+blamed for another `ap(() -> a.x)`. Functions of modules out of the cycle are recorded from the
+cached HIR once one is called. Of builtins only the names matter (`CALLERS`, `LAZY_CALLERS`,
+`CONSUMERS`): `map(f, xs)` calls `f` if it is consumed on the spot, as in `list(map(f, xs))`. Not
+followed: functions kept in a variable, a collection or an attribute before they are called, and
+those passed to Python functions.
 
 ### The transpiler's scopes
 

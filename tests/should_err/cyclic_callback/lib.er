@@ -1,0 +1,2 @@
+.ap(f: () -> Int) = f()
+.keep(f: () -> Int) = [f]

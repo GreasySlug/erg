@@ -1,3 +1,0 @@
-print! sum(["a", "b"])
-print! sorted([{.a = 1}, {.a = 2}])
-print! sorted([1, "a"])

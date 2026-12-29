@@ -3307,8 +3307,12 @@ impl Default for Expr {
 impl Expr {
     /// `pat` of `pat.Rev`, a patch of another module. Its methods are functions
     /// of that module, and the module is where to look for them.
+    ///
+    /// The value of a patch is the module (`HIRLinker::replace_patch`), and so is that of
+    /// another name of it (`Rev = pat.Rev`).
     pub(crate) fn module_of_patch(&self) -> Option<&Expr> {
         match self {
+            _ if self.ref_t().aliased_patch().is_some() => Some(self),
             Expr::Accessor(Accessor::Attr(attr))
                 if matches!(self.ref_t(), Type::Patch) && attr.obj.ref_t().is_erg_module() =>
             {

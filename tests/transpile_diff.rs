@@ -1797,3 +1797,66 @@ s
         "{err}"
     );
 }
+
+/// Another name of a patch can be used as the patch, and gives the types its methods if the
+/// patch is of another module.
+#[test]
+fn another_name_of_a_patch() {
+    let lib = "\
+.Rev = Patch Str
+.Rev.
+    twice(self: Str): Str = self + self
+    cat self, other: Str = self + other
+    show! self = print! \"v\", self
+    lim = 10
+.R1 = .Rev
+.u() = .R1.twice(\"u\")
+";
+    let main = "\
+C = Class { .n = Int }
+C.
+    m self, s: Str = self.n, s.twice(), Rev.twice(s)
+{Rev; R1;} = import \"lib\"
+lib = import \"lib\"
+print! \"ab\".twice(), Rev.twice(\"ab\"), R1.twice(\"x\"), lib.R1.twice(\"y\"), lib.u()
+print! \"ab\".cat(\"c\"), \"ab\".cat(other:=\"d\"), Rev.cat(\"a\", other:=\"e\")
+\"q\".show!()
+print! \"ab\".lim, Rev.lim
+print! list(map(Rev.twice, [\"a\", \"b\"]))
+f(s: Str) =
+    L = lib.Rev
+    g() = s.twice() + L.twice(\"k\")
+    g()
+print! f(\"m\")
+for! [\"1\", \"2\"], i =>
+    print! i.twice()
+c = C.new { .n = 1 }
+print! c.m(\"z\")
+Own = Patch Int
+Own.
+    dbl(self: Int): Int = self * 2
+Own2 = Own
+print! Own2.dbl(3), 3.dbl()
+";
+    let expected = "\
+abab abab xx yy uu
+abc abd ae
+v q
+10 10
+['aa', 'bb']
+mmkk
+11
+22
+(1, 'zz', 'zz')
+6 6
+";
+    let (bytecode, transpiled) =
+        package_outputs("patch_alias", &[("main.er", main), ("lib.er", lib)]);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+    // a module by itself does not bring its patches with it
+    let wrong = "lib = import \"lib\"\nprint! lib.u(), \"ab\".twice()\n";
+    let (bytecode, _) = package_outputs("patch_no_name", &[("main.er", wrong), ("lib.er", lib)]);
+    let err = bytecode.unwrap_err();
+    assert!(err.contains("has no attribute"), "{err}");
+}

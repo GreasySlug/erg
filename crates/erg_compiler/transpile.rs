@@ -751,7 +751,7 @@ impl PyScriptGenerator {
             "add" | "sub" | "mul" | "truediv" | "floordiv" | "mod" | "pow" | "eq" | "ne" | "lt"
             | "le" | "gt" | "ge" | "and_" | "or_" | "xor" | "lshift" | "rshift" | "pos" | "neg"
             | "invert" | "is_" | "is_not" | "call" => self.import_name_if_not("operator", name),
-            "glue_patch__" | "glued__" | "collection_of__" => {
+            "glue_patch__" | "glued__" | "collection_of__" | "bound__" => {
                 self.load_builtin_types_if_not();
                 self.load_module_if_not("_erg_patch");
             }

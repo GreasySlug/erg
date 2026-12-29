@@ -1,0 +1,58 @@
+# A method that is read, not called: `P.f` still takes `self`, `x.f` does not.
+Rev = Patch Str
+Rev.
+    twice self = self + self
+    rep self, n: Nat = self * n
+f = Rev.twice
+assert f("ab") == "abab"
+g = Rev.rep
+assert g("ab", 3) == "ababab"
+assert g("ab", n := 2) == "abab"
+h = "ab".twice
+assert h() == "abab"
+r = "ab".rep
+assert r(2) == "abab"
+assert list(map(Rev.twice, ["a", "b"])) == ["aa", "bb"]
+assert list(map("x".rep, [1, 2])) == ["x", "xx"]
+call(k: () -> Str) = k()
+assert call("cd".twice) == "cdcd"
+
+C = Class {.x = Int}
+C.
+    get self = self.x
+    add self, n: Int = self.x + n
+    add10 self =
+        add = self.add
+        add 10
+c = C.new {.x = 4}
+get = C.get
+assert get(c) == 4
+add = C.add
+assert add(c, 2) == 6
+c_add = c.add
+assert c_add(3) == 7
+assert c.add10() == 14
+call_i(k: () -> Int) = k()
+assert call_i(c.get) == 4
+# a function in a record is not a method of the record
+rec = {.get = C.get}
+assert rec.get(c) == 4
+# but one of a patch for records is
+Point = Patch {.x = Int; .y = Int}
+Point.
+    norm self = self.x + self.y
+p = {.x = 1; .y = 2}
+norm = p.norm
+assert p.norm() == 3
+assert Point.norm(p) == 3
+assert norm() == 3
+
+upper = Str.upper
+assert upper("ab") == "AB"
+join = ", ".join
+assert join(["a", "b"]) == "a, b"
+v = !["a"]
+push! = v.push!
+push! "b"
+assert v == ["a", "b"]
+print! f("x"), h(), c_add(1)

@@ -2353,8 +2353,9 @@ impl Context {
         param_name: Option<&Str>,
     ) -> TyCheckResult<()> {
         // `P.foo(1)`: a patch is the namespace the method is taken from, not
-        // its receiver; `self` is the first argument of the call
-        if sub_self.is_patch() {
+        // its receiver; `self` is the first argument of the call. So it is in a module, and
+        // where the function was read before (`f = P.foo`, `f(1)`)
+        if sub_self.is_patch() || sub_self.is_module() || sub_self.is_subr() {
             return Ok(());
         }
         let unifier = Unifier::new(self, loc, None, false, param_name.cloned());

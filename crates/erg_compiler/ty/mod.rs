@@ -4270,6 +4270,41 @@ impl Type {
         }
     }
 
+    /// Is `x.name` of an `x` of this type a function itself, and not one bound to `x`? `x` is
+    /// a class, a patch or a module then, or a record that the function was put in.
+    pub fn is_namespace_of(&self, name: &str) -> bool {
+        self.is_singleton_refinement_type()
+            || self.is_patch()
+            || self.is_module()
+            || self.has_field(name)
+    }
+
+    /// Whether it is a record with a field of that name
+    fn has_field(&self, name: &str) -> bool {
+        match self {
+            Self::FreeVar(fv) if fv.is_linked() => fv.crack().has_field(name),
+            Self::Record(fields) => fields.keys().any(|field| &field.symbol[..] == name),
+            Self::Refinement(refine) => refine.t.has_field(name),
+            Self::And(tys, _) => tys.iter().any(|t| t.has_field(name)),
+            _ => false,
+        }
+    }
+
+    /// `(self: C, n: Int) -> Int` as `(n: Int) -> Int`: the type of `c.f`
+    pub fn bind_self(self) -> Self {
+        match self {
+            Self::FreeVar(fv) if fv.is_linked() => fv.unwrap_linked().bind_self(),
+            Self::Refinement(refine) if refine.t.self_t().is_some() => refine.t.bind_self(),
+            Self::Quantified(quant) => quant.bind_self().quantify(),
+            Self::And(tys, idx) => Self::And(tys.into_iter().map(|t| t.bind_self()).collect(), idx),
+            Self::Subr(mut subr) if subr.self_t().is_some() => {
+                subr.non_default_params.remove(0);
+                Self::Subr(subr)
+            }
+            _ => self,
+        }
+    }
+
     pub fn mut_self_t(&mut self) -> Option<&mut Type> {
         match self {
             Self::FreeVar(fv) if fv.is_linked() => {

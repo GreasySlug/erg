@@ -623,6 +623,11 @@ fn exec_match_collection() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_method_value() -> Result<(), ()> {
+    expect_success("tests/should_ok/method_value.er", 0)
+}
+
+#[test]
 fn exec_mut_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_pattern.er", 0)
 }
@@ -1337,6 +1342,11 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
 #[test]
 fn exec_if_union_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/if_union.er", 5, 5)
+}
+
+#[test]
+fn exec_method_value_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/method_value.er", 0, 3)
 }
 
 #[test]

@@ -1262,7 +1262,7 @@ impl PyCodeGenerator {
             "Eq" | "Ord" | "Hash" | "Add" | "Sub" | "Mul" | "Div" | "Pos" | "Neg" => {
                 self.load_traits();
             }
-            "glue_patch__" | "glued__" | "collection_of__" => {
+            "glue_patch__" | "glued__" | "collection_of__" | "bound__" => {
                 self.load_patch_ops();
             }
             "convert_mut__" | "cell_as__" | "func_as__" | "set_type__" => {
@@ -4910,7 +4910,7 @@ impl PyCodeGenerator {
 
     /// Imported at each use: the first may be in a function that is never called
     fn load_patch_ops(&mut self) {
-        let items = ["glue_patch__", "glued__", "collection_of__"];
+        let items = ["glue_patch__", "glued__", "collection_of__", "bound__"];
         self.emit_global_import_items(
             Identifier::static_public("_erg_patch"),
             items

@@ -63,6 +63,14 @@ if instr == Op::LOAD_ATTR { ... }
   `co_stacksize` and its own decisions. The exact depth the exception table needs is worked
   out afterwards from the code (`stack_depths`), with the stack effect CPython gives for each
   instruction: no instruction is listed there by hand.
+- In a debug build `codegen_asm.rs` follows the depth with the same stack effects (`Depth`)
+  and crashes when the count is wrong: the count may be ahead of the stack (it is often
+  raised for several instructions at once), never behind it; every way to a label has to
+  arrive with the same depth; `co_stacksize` has to hold the deepest point. "N on the stack,
+  M counted" therefore means a missing `stack_inc`, or a `stack_dec` before the instruction
+  that pops instead of after it.
+- Code is taken back only through `codegen_asm.rs` too (`take_back_pop_top`), so that the
+  depth it follows stays true.
 
 ## Never branch on the version in the codegen
 

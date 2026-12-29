@@ -1211,6 +1211,38 @@ d.update! {\"c\": 3}
 print! d
 ",
     ),
+    // `?` and `return` in a loop body that is a function, and in `with!`
+    ("early_exit", include_str!("should_ok/early_exit.er")),
+    // an exception goes through the `__exit__` of the blocks it leaves
+    (
+        "with_exception",
+        "\
+contextlib = pyimport \"contextlib\"
+Swallow = Class {.v = Nat}
+Swallow|<: ContextManager|.
+    __enter__ self = None
+    __exit__ self, _, _, _ = True
+f!() =
+    with! Swallow.new({.v = 0}), _ =>
+        for! [1, 2], i =>
+            stack = contextlib.ExitStack!()
+            with! stack, _ =>
+                stack.callback! do! print! \"exit\", i
+                print! \"enter\", i
+                discard 1 // (2 - i - int(\"0\"))
+                print! \"left\", i
+    print! \"after\"
+f!()
+g!() =
+    stack = contextlib.ExitStack!()
+    with! stack, _ =>
+        stack.callback! do! print! \"exit of g\"
+        print! 1 // int(\"0\")
+with! Swallow.new({.v = 0}), _ =>
+    g!()
+print! \"done\"
+",
+    ),
 ];
 
 /// Programs whose two backends are known *not* to agree.

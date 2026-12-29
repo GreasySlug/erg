@@ -621,6 +621,11 @@ pub struct PyScriptGenerator {
     filename: String,
     /// The names of the subroutines around what is being written, the innermost last
     subr_names: Vec<Str>,
+    /// Whether what is being written is a loop body with a function of its own,
+    /// whose `?` and `return` have to be handed out through the loop
+    is_loop_body: bool,
+    /// The subroutine such a body is written in (`None`: the top level)
+    loop_host: Option<Str>,
     /// Module-level text that goes above the program: the runtime modules and
     /// the imports it makes.
     prelude: String,
@@ -753,7 +758,7 @@ impl PyScriptGenerator {
     /// the expression to write for a name that Python has no variable for.
     fn load_runtime_name(&mut self, name: &str) -> Option<&'static str> {
         match name {
-            "if__" | "for__" | "while__" | "with__" | "discard__" | "assert__" => {
+            "if__" | "for__" | "while__" | "with__" | "discard__" | "assert__" | "early_exit__" => {
                 self.load_builtin_controls_if_not();
             }
             "int__" | "nat__" | "str__" | "float__" | "bool__" | "succ__" | "pred__" => {
@@ -1207,16 +1212,28 @@ impl PyScriptGenerator {
         let mut code = String::new();
         self.write_stmt(*unary.expr, &StoreTmp(tmp.clone()), &mut code);
         // nothing to return from at the top level
-        let (exit, name) = match self.subr_names.last() {
-            Some(name) => ("return push_err_frame", &name[..]),
-            None => ("panic_err", "<module>"),
-        };
+        let host = self.return_host();
+        let can_return = host.is_some();
+        let name = host.unwrap_or(Str::ever("<module>"));
+        if can_return && self.is_loop_body {
+            self.load_builtin_controls_if_not();
+        }
         push_indent(&mut code, self.level);
-        code += &format!("if is_err({tmp}): {exit}({tmp}, ");
-        Self::write_str_lit(name, &mut code);
+        code += &format!("if is_err({tmp}): ");
+        code += match (can_return, self.is_loop_body) {
+            (false, _) => "panic_err(",
+            (true, false) => "return push_err_frame(",
+            (true, true) => "return early_exit__(push_err_frame(",
+        };
+        code += &format!("{tmp}, ");
+        Self::write_str_lit(&name, &mut code);
         code += &format!(", {line}, ");
         Self::write_str_lit(&self.filename, &mut code);
-        code += ")\n";
+        code += if can_return && self.is_loop_body {
+            "))\n"
+        } else {
+            ")\n"
+        };
         self.pending.push(code);
         out.push_str(&tmp);
     }
@@ -1430,13 +1447,52 @@ impl PyScriptGenerator {
     /// call, with the body a function of its own.
     fn write_loop_call(&mut self, helper: &str, args: Vec<Expr>, out: &mut String) {
         self.load_builtin_controls_if_not();
-        out.push_str(helper);
-        out.push('(');
+        // the function a `?` or `return` in the lambdas leaves
+        let host = self.return_host();
+        // nothing to return from at the top level
+        let carries = host.is_some() && args.iter().any(Self::jumps_in_body);
+        let mut call = format!("{helper}(");
         for arg in args {
-            self.write_expr(arg, out);
-            out.push(',');
+            if let Expr::Lambda(lambda) = arg {
+                let outer_host = std::mem::replace(&mut self.loop_host, host.clone());
+                let outer_body = std::mem::replace(&mut self.is_loop_body, true);
+                self.write_lambda_named(lambda, &mut call);
+                self.loop_host = outer_host;
+                self.is_loop_body = outer_body;
+            } else {
+                self.write_expr(arg, &mut call);
+            }
+            call.push(',');
         }
-        out.push(')');
+        call.push(')');
+        if !carries {
+            out.push_str(&call);
+            return;
+        }
+        let tmp = format!("loop_tmp_{}__", self.fresh_var_n);
+        self.fresh_var_n += 1;
+        // a loop in a loop: the outer one has to stop too
+        let value = if self.is_loop_body { "" } else { ".value" };
+        let mut code = String::new();
+        push_indent(&mut code, self.level);
+        code += &format!("{tmp} = {call}\n");
+        push_indent(&mut code, self.level);
+        code += &format!("if {tmp} is not None: return {tmp}{value}\n");
+        self.pending.push(code);
+        out.push_str(&tmp);
+    }
+
+    /// The subroutine `?` and `return` leave
+    fn return_host(&self) -> Option<Str> {
+        if self.is_loop_body {
+            self.loop_host.clone()
+        } else {
+            self.subr_names.last().cloned()
+        }
+    }
+
+    fn jumps_in_body(expr: &Expr) -> bool {
+        matches!(expr, Expr::Lambda(lambda) if lambda.body.iter().any(Self::jumps))
     }
 
     /// `for! xs, i => ...`
@@ -2139,10 +2195,8 @@ impl PyScriptGenerator {
                 let is_control = call.attr_name.is_none()
                     && match call.obj.local_name() {
                         Some("if" | "if!" | "match" | "match!" | "with!") => true,
-                        Some("for" | "for!" | "while" | "while!") => !matches!(
-                            call.args.get(1),
-                            Some(Expr::Lambda(body)) if loop_body_needs_frame(body)
-                        ),
+                        // a body that is a function hands its `return` out
+                        Some("for" | "for!" | "while" | "while!") => true,
                         _ => false,
                     };
                 Self::is_jump_call(call, "return")
@@ -2265,9 +2319,16 @@ impl PyScriptGenerator {
         if Self::is_jump_call(&call, "return") {
             self.write_line(out, |generator, line| {
                 line.push_str("return ");
+                if generator.is_loop_body {
+                    generator.load_builtin_controls_if_not();
+                    line.push_str("early_exit__(");
+                }
                 match call.args.try_remove(0) {
                     Some(value) => generator.write_expr(value, line),
                     None => line.push_str("None"),
+                }
+                if generator.is_loop_body {
+                    line.push(')');
                 }
             });
             return None;
@@ -2421,6 +2482,12 @@ impl PyScriptGenerator {
     }
 
     fn write_lambda(&mut self, lambda: Lambda, out: &mut String) {
+        let outer_body = std::mem::replace(&mut self.is_loop_body, false);
+        self.write_lambda_named(lambda, out);
+        self.is_loop_body = outer_body;
+    }
+
+    fn write_lambda_named(&mut self, lambda: Lambda, out: &mut String) {
         self.subr_names
             .push(Str::from(format!("<lambda_{}>", lambda.id)));
         self.write_lambda_func(lambda, out);
@@ -2567,6 +2634,8 @@ impl PyScriptGenerator {
                     out.push('\n');
                     push_indent(out, self.level);
                 }
+                let outer_body = std::mem::replace(&mut self.is_loop_body, false);
+                let outer_host = self.loop_host.take();
                 self.subr_names.push(subr.ident.inspect().clone());
                 out.push_str("def ");
                 out.push_str(&Self::transpile_ident(subr.ident));
@@ -2575,6 +2644,8 @@ impl PyScriptGenerator {
                 out.push_str("):\n");
                 self.write_block(def.body.block, Return, out);
                 self.subr_names.pop();
+                self.is_loop_body = outer_body;
+                self.loop_host = outer_host;
             }
             Signature::Glob(_) => todo!(),
         }

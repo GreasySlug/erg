@@ -1,0 +1,187 @@
+# `?` and `return` leave the function they are written in, also from a loop body
+# that has a function of its own at run time (one of its own bindings is captured),
+# and from a `with!` block, whose `__exit__` they call.
+contextlib = pyimport "contextlib"
+
+p(x: Int): Int or Error = if x > 0, do x, do Error "bad"
+
+events = !["start"]
+events.clear!()
+
+# a context manager which swallows every exception
+Swallow = Class {.v = Nat}
+Swallow|<: ContextManager|.
+    __enter__ self = None
+    __exit__ self, _, _, _ = True
+
+try_in_loop!(xs: [Int; 3]): Int or Error =
+    for! xs, i =>
+        y = p(i)?
+        g() = y + 1
+        events.push! str(g())
+    events.push! str(99)
+    0
+assert not(try_in_loop!([1, 2, 3]) in Error)
+assert events == ["2", "3", "4", "99"]
+events.clear!()
+assert try_in_loop!([1, -1, 2]) in Error
+assert events == ["2"]
+events.clear!()
+
+return_in_loop!(n: Nat): Int =
+    for! [1, 2, 3], i =>
+        g() = i
+        if! g() == n, do!:
+            return_in_loop!::return g() * 10
+        events.push! str(i)
+    -1
+assert return_in_loop!(2) == 20
+assert events == ["1"]
+events.clear!()
+assert return_in_loop!(0) == -1
+assert events == ["1", "2", "3"]
+events.clear!()
+
+# a framed loop in a framed loop
+framed_in_framed!(n: Int): Int =
+    for! [1, 2], i =>
+        a() = i
+        for! [10, 20], j =>
+            b() = j + a()
+            if! b() == n, do!:
+                framed_in_framed!::return b()
+            events.push! str(b())
+        events.push! str(0)
+    -1
+assert framed_in_framed!(12) == 12
+assert events == ["11", "21", "0"]
+events.clear!()
+assert framed_in_framed!(5) == -1
+assert events == ["11", "21", "0", "12", "22", "0"]
+events.clear!()
+
+# a framed loop in an inlined one, and the other way round
+framed_in_inlined!(): Int =
+    for! [1, 2], i =>
+        for! [10, 20], j =>
+            b() = j
+            if! b() + i == 22, do!:
+                framed_in_inlined!::return b()
+            events.push! str(b())
+    -1
+assert framed_in_inlined!() == 20
+assert events == ["10", "20", "10"]
+events.clear!()
+
+inlined_in_framed!(): Int =
+    for! [1, 2], i =>
+        a() = i
+        for! [10, 20], j =>
+            if! j + a() == 12, do!:
+                inlined_in_framed!::return j
+            events.push! str(j)
+    -1
+assert inlined_in_framed!() == 10
+assert events == ["10", "20"]
+events.clear!()
+
+while_loop!(): Int =
+    n = !0
+    while! do! n < 5, do!:
+        n.inc!()
+        k = n + 0
+        g() = k
+        if! g() == 3, do!:
+            while_loop!::return g() * 100
+        events.push! str(g())
+    -1
+assert while_loop!() == 300
+assert events == ["1", "2"]
+events.clear!()
+
+try_in_while!(): Int or Error =
+    n = !0
+    while! do! n < 5, do!:
+        n.inc!()
+        y = p(2 - n)?
+        g() = y
+        events.push! str(g())
+    0
+assert try_in_while!() in Error
+assert events == ["1"]
+events.clear!()
+
+# `with!`: `__exit__` is called on the way out
+return_in_with!(): Str =
+    outer = contextlib.ExitStack!()
+    with! outer, _ =>
+        outer.callback! do! events.push! str(1)
+        inner = contextlib.ExitStack!()
+        with! inner, _ =>
+            inner.callback! do! events.push! str(2)
+            return_in_with!::return "returned"
+        events.push! str(3)
+    "not returned"
+assert return_in_with!() == "returned"
+assert events == ["2", "1"]
+events.clear!()
+
+try_in_with!(): Int or Error =
+    stack = contextlib.ExitStack!()
+    with! stack, _ =>
+        stack.callback! do! events.push! str(1)
+        y = p(-1)?
+        events.push! str(y)
+    0
+assert try_in_with!() in Error
+assert events == ["1"]
+events.clear!()
+
+with_in_loop!(): Int =
+    for! [1, 2, 3], i =>
+        g() = i
+        stack = contextlib.ExitStack!()
+        with! stack, _ =>
+            stack.callback! do! events.push! str(g())
+            if! g() == 2, do!:
+                with_in_loop!::return g()
+    -1
+assert with_in_loop!() == 2
+assert events == ["1", "2"]
+events.clear!()
+
+# an exception runs `__exit__` too, and one that returns `True` swallows it
+raise_in_with!() =
+    with! Swallow.new({.v = 0}), _ =>
+        for! [1, 2], i =>
+            outer = contextlib.ExitStack!()
+            with! outer, _ =>
+                outer.callback! do! events.push! str(i * 10)
+                inner = contextlib.ExitStack!()
+                with! inner, _ =>
+                    inner.callback! do! events.push! str(i)
+                    if! i == 2, do!:
+                        discard 1 // int("0")
+                    events.push! str(0)
+    events.push! str(99)
+raise_in_with!()
+assert events == ["0", "1", "10", "2", "20", "99"]
+events.clear!()
+
+swallow!() =
+    for! [1, 2], i =>
+        events.push! str(i)
+        with! Swallow.new({.v = 0}), _ =>
+            discard 1 // int("0")
+        events.push! str(i * 10)
+swallow!()
+assert events == ["1", "10", "2", "20"]
+events.clear!()
+
+# `?` in a loop of the module that captures its parameter does not leave anything
+# behind when it succeeds
+for! [1, 2], i =>
+    g() = i
+    y = p(g())?
+    events.push! str(y)
+assert events == ["1", "2"]

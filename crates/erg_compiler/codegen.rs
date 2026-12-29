@@ -35,6 +35,7 @@ use erg_parser::token::DOT;
 use erg_parser::token::EQUAL;
 use erg_parser::token::{Token, TokenKind};
 
+use crate::codegen_v311::{ExcRegion, OpenWith};
 use crate::compile::{AccessKind, Name, StoreLoadKind};
 use crate::context::ControlKind;
 use crate::error::CompileError;
@@ -554,6 +555,12 @@ pub struct PyCodeGenUnit {
     pub(crate) lasti: usize,
     pub(crate) prev_lasti: usize,
     pub(crate) _refs: Vec<ValueObj>, // ref-counted objects
+    /// Set if this is a loop body (or condition) passed to `for__` / `while__`
+    pub(crate) loop_host: Option<LoopHost>,
+    /// The `with!` blocks the code being emitted is in, outermost first
+    pub(crate) open_withs: Vec<OpenWith>,
+    /// What the exception table is made of
+    pub(crate) exc_regions: Vec<ExcRegion>,
 }
 
 impl PartialEq for PyCodeGenUnit {
@@ -597,8 +604,20 @@ impl PyCodeGenUnit {
             lasti: 0,
             prev_lasti: 0,
             _refs: vec![],
+            loop_host: None,
+            open_withs: vec![],
+            exc_regions: vec![],
         }
     }
+}
+
+/// The function a loop body that has a frame of its own is written in: where its
+/// `?` and `return` lead.
+#[derive(Debug, Clone)]
+pub(crate) struct LoopHost {
+    name: Str,
+    /// there is nothing to return from
+    toplevel: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -608,6 +627,8 @@ impl_stream!(PyCodeGenStack, PyCodeGenUnit);
 
 #[derive(Debug, Default)]
 pub struct PyCodeGenerator {
+    /// for the next lambda, if it is a loop body
+    pending_loop_host: Option<LoopHost>,
     pub(crate) cfg: ErgConfig,
     pub(crate) py_version: PythonVersion,
     pub(crate) opcode_set: OpcodeSetVersion,
@@ -665,6 +686,7 @@ impl PyCodeGenerator {
             unit_size: 0,
             units: PyCodeGenStack::empty(),
             captures: Captures::default(),
+            pending_loop_host: None,
             fresh_gen: SharedFreshNameGenerator::new("codegen"),
         }
     }
@@ -692,6 +714,7 @@ impl PyCodeGenerator {
             unit_size: 0,
             units: PyCodeGenStack::empty(),
             captures: Captures::default(),
+            pending_loop_host: None,
             fresh_gen: self.fresh_gen.clone(),
         }
     }
@@ -736,26 +759,26 @@ impl PyCodeGenerator {
     }
 
     #[inline]
-    fn cur_block(&self) -> &PyCodeGenUnit {
+    pub(crate) fn cur_block(&self) -> &PyCodeGenUnit {
         self.units.last().unwrap()
     }
 
-    fn is_toplevel(&self) -> bool {
+    pub(crate) fn is_toplevel(&self) -> bool {
         self.cur_block() == self.toplevel_block()
     }
 
     #[inline]
-    fn mut_cur_block(&mut self) -> &mut PyCodeGenUnit {
+    pub(crate) fn mut_cur_block(&mut self) -> &mut PyCodeGenUnit {
         self.units.last_mut().unwrap()
     }
 
     #[inline]
-    fn cur_block_codeobj(&self) -> &CodeObj {
+    pub(crate) fn cur_block_codeobj(&self) -> &CodeObj {
         &self.cur_block().codeobj
     }
 
     #[inline]
-    fn mut_cur_block_codeobj(&mut self) -> &mut CodeObj {
+    pub(crate) fn mut_cur_block_codeobj(&mut self) -> &mut CodeObj {
         &mut self.mut_cur_block().codeobj
     }
 
@@ -765,7 +788,7 @@ impl PyCodeGenerator {
     }
 
     #[inline]
-    fn stack_len(&self) -> u32 {
+    pub(crate) fn stack_len(&self) -> u32 {
         self.cur_block().stack_len
     }
 
@@ -828,7 +851,7 @@ impl PyCodeGenerator {
     }
 
     /// COPY(1) == DUP_TOP
-    fn copy(&mut self, i: usize) {
+    pub(crate) fn copy(&mut self, i: usize) {
         debug_power_assert!(i, >, 0);
         self.write_instr(self.opcode_set.copy());
         self.write_arg(i);
@@ -904,6 +927,7 @@ impl PyCodeGenerator {
             self.mut_cur_block().lasti += 2;
             shift_bytes += 2;
         }
+        self.shift_exc_offsets(before_instr, shift_bytes);
         shift_bytes
     }
 
@@ -1249,7 +1273,8 @@ impl PyCodeGenerator {
         let kind = RegisterNameKind::from_ident(&ident);
         let escaped = escape_ident(ident);
         match &escaped[..] {
-            "if__" | "for__" | "while__" | "with__" | "discard__" | "assert__" => {
+            "if__" | "for__" | "while__" | "with__" | "discard__" | "assert__" | "early_exit__"
+            | "early_value__" => {
                 self.load_control();
             }
             "int__" | "nat__" | "str__" | "float__" | "bool__" | "succ__" | "pred__" => {
@@ -1445,7 +1470,7 @@ impl PyCodeGenerator {
         }
     }
 
-    fn emit_load_method_instr(&mut self, ident: Identifier, acc_kind: AccessKind) {
+    pub(crate) fn emit_load_method_instr(&mut self, ident: Identifier, acc_kind: AccessKind) {
         log!(info "entered {} ({ident})", fn_name!());
         let escaped = escape_ident(ident);
         let name = self
@@ -1483,7 +1508,7 @@ impl PyCodeGenerator {
 
     /// How the parameter of an inlined block binds: it is a local of the frame
     /// the block is inlined into, and a name in a module or class body.
-    fn block_param_kind(&self) -> RegisterNameKind {
+    pub(crate) fn block_param_kind(&self) -> RegisterNameKind {
         if self.cur_block().kind == UnitKind::Function {
             Fast
         } else {
@@ -1586,7 +1611,7 @@ impl PyCodeGenerator {
     /// Compileが継続不能になった際呼び出す
     /// 極力使わないこと
     #[track_caller]
-    fn crash(&mut self, description: &str) -> ! {
+    pub(crate) fn crash(&mut self, description: &str) -> ! {
         if cfg!(debug_assertions) || cfg!(feature = "debug") {
             println!("internal error: {description}");
             panic!("current block: {}", self.cur_block());
@@ -1897,6 +1922,7 @@ impl PyCodeGenerator {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::NewLocals as u32;
         }
         self.remap_localsplus();
+        self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {
@@ -2213,6 +2239,7 @@ impl PyCodeGenerator {
 
     fn emit_lambda(&mut self, lambda: Lambda) {
         log!(info "entered {} ({lambda})", fn_name!());
+        let loop_host = self.pending_loop_host.take();
         let init_stack_len = self.stack_len();
         let mut make_function_flag = 0;
         let params = self.gen_param_names(&lambda.params);
@@ -2234,6 +2261,7 @@ impl PyCodeGenerator {
         if lambda.params.kw_var_params.is_some() {
             flags += CodeObjFlags::VarKeywords as u32;
         }
+        self.pending_loop_host = loop_host;
         let code = self.emit_block(
             lambda.body,
             lambda.params.guards,
@@ -2446,9 +2474,10 @@ impl PyCodeGenerator {
     /// tmp  # the success value
     /// ```
     ///
-    /// The early `return` is a plain `RETURN_VALUE`, so `?` returns from the code
-    /// object it is emitted into. Control-flow blocks (`if`'s `do:` etc.) are
-    /// inlined, so that is the enclosing subroutine, as the lowerer assumes.
+    /// The early `return` is [`Self::emit_early_return`], so `?` returns from the
+    /// subroutine it is written in, as the lowerer assumes: control-flow blocks
+    /// (`if`'s `do:` etc.) are inlined, and a loop body that is not hands the value
+    /// out through its loop.
     ///
     /// `push_err_frame` records this call site on `Error.stack`, which is what
     /// makes an error carry a trace of the `?`s it travelled through. At the top
@@ -2461,9 +2490,10 @@ impl PyCodeGenerator {
             self.load_err_ops();
         }
         let line = unary.op.ln_begin().unwrap_or(0) as usize;
-        let subr_name = self.cur_block_codeobj().name.clone();
+        let host = self.return_host();
+        let subr_name = host.name;
         let filename = self.cur_block_codeobj().filename.clone();
-        let can_return = !self.is_toplevel();
+        let can_return = !host.toplevel;
         let tmp = Identifier::private_with_line(self.fresh_gen.fresh_varname(), 0);
         self.emit_expr(*unary.expr);
         self.emit_store_instr(tmp.clone(), Name);
@@ -2501,8 +2531,12 @@ impl PyCodeGenerator {
         self.emit_load_const(filename);
         self.emit_call_instr(4);
         self.stack_dec_n(4);
-        self.write_opcode(RETURN_VALUE);
-        self.write_arg(0);
+        if can_return {
+            self.emit_early_return(true);
+        } else {
+            self.write_opcode(RETURN_VALUE);
+            self.write_arg(0);
+        }
         self.stack_dec();
         let idx_ok_begin = self.lasti() - idx_pop_jump_if_false - 4 - pjc;
         self.fill_jump(idx_pop_jump_if_false + 1, idx_ok_begin);
@@ -2929,7 +2963,7 @@ impl PyCodeGenerator {
         // the same decision `CaptureWalk::call` makes
         let inlined = matches!(args.get(1), Some(Expr::Lambda(l)) if !loop_body_needs_frame(l));
         if !inlined {
-            return self.deopt_instr(ControlKind::For, args);
+            return self.emit_loop_call(ControlKind::For, args);
         }
         let _init_stack_len = self.stack_len();
         let iterable = args.remove(0);
@@ -3015,7 +3049,7 @@ impl PyCodeGenerator {
         // the same decision `CaptureWalk::call` makes
         let inlined = matches!(args.get(1), Some(Expr::Lambda(l)) if !loop_body_needs_frame(l));
         if !inlined {
-            return self.deopt_instr(ControlKind::While, args);
+            return self.emit_loop_call(ControlKind::While, args);
         }
         let _init_stack_len = self.stack_len();
         // e.g. is_foo!: () => Bool, do!(is_bar)
@@ -3461,8 +3495,127 @@ impl PyCodeGenerator {
         } else {
             self.emit_expr(args.remove(0));
         }
+        self.emit_early_return(true);
+    }
+
+    /// The function `?` and `return` leave.
+    fn return_host(&self) -> LoopHost {
+        self.cur_block()
+            .loop_host
+            .clone()
+            .unwrap_or_else(|| LoopHost {
+                name: self.cur_block_codeobj().name.clone(),
+                toplevel: self.is_toplevel(),
+            })
+    }
+
+    /// Returns the value on the top of the stack before the end of the code.
+    ///
+    /// The `with!` blocks being left are exited first, innermost first. In a loop
+    /// body with a frame of its own, `wrap` marks the value so that the loop stops
+    /// and the frame the loop is written in returns it.
+    ///
+    /// The value stays counted in the stack length.
+    fn emit_early_return(&mut self, wrap: bool) {
+        let mut holes = vec![];
+        for i in (0..self.cur_block().open_withs.len()).rev() {
+            // from here on the exception handler of this block must not run
+            holes.push((i, self.cur_block_codeobj().code.len()));
+            let mgr = self.cur_block().open_withs[i].mgr.clone();
+            self.emit_exit_call(mgr);
+        }
+        if wrap && self.cur_block().loop_host.is_some() {
+            let line = self.cur_block().prev_lineno;
+            let tmp = Identifier::private_with_line(self.fresh_gen.fresh_varname(), line);
+            self.emit_store_tmp(tmp.clone());
+            self.emit_push_null();
+            self.emit_load_name_instr(Identifier::static_public("early_exit__"));
+            self.fixup_push_null_order();
+            self.emit_load_name_instr(tmp);
+            self.emit_call_instr(1);
+            self.stack_dec();
+        }
         self.write_opcode(RETURN_VALUE);
         self.write_arg(0);
+        let end = self.cur_block_codeobj().code.len();
+        for (i, start) in holes {
+            self.mut_cur_block().open_withs[i].holes.push((start, end));
+        }
+    }
+
+    /// Stores a value in a temporary which no recursive call can overwrite.
+    pub(crate) fn emit_store_tmp(&mut self, tmp: Identifier) {
+        let kind = self.block_param_kind();
+        self.emit_store_instr_captured(tmp, Name, kind, false);
+    }
+
+    /// `for__(iterable, body)` / `while__(cond, body)`, with the lambdas compiled as
+    /// loop bodies, and a `?` or `return` of theirs carried out.
+    fn emit_loop_call(&mut self, kind: ControlKind, mut args: Args) {
+        if !args
+            .pos_args
+            .iter()
+            .any(|a| matches!(a.expr, Expr::Lambda(_)))
+        {
+            return self.deopt_instr(kind, args);
+        }
+        let helper = match kind {
+            ControlKind::For => "for__",
+            _ => "while__",
+        };
+        let host = self.return_host();
+        let init_stack_len = self.stack_len();
+        self.emit_push_null();
+        self.emit_load_name_instr(Identifier::static_public(helper));
+        self.fixup_push_null_order();
+        let mut argc = 0;
+        while let Some(arg) = args.try_remove_pos(0) {
+            if matches!(arg.expr, Expr::Lambda(_)) {
+                self.pending_loop_host = Some(host.clone());
+            }
+            self.emit_expr(arg.expr);
+            argc += 1;
+        }
+        self.emit_call_instr(argc);
+        self.stack_dec_n(argc);
+        debug_assert_eq!(self.stack_len(), init_stack_len + 1);
+        // `?` panics at the top level, so nothing comes out of such a loop
+        if host.toplevel {
+            return;
+        }
+        let line = self.cur_block().prev_lineno;
+        let tmp = Identifier::private_with_line(self.fresh_gen.fresh_varname(), line);
+        self.emit_store_tmp(tmp.clone());
+        // `tmp is not None`
+        self.emit_load_name_instr(tmp.clone());
+        self.emit_load_const(ValueObj::None);
+        self.write_instr(self.opcode_set.is_op());
+        self.write_arg(1);
+        self.stack_dec();
+        let idx_pop_jump_if_false = self.lasti();
+        self.write_opcode(EXTENDED_ARG);
+        self.write_arg(0);
+        self.write_instr(self.opcode_set.pop_jump_if_false());
+        self.write_arg(0);
+        let pjc = self.emit_pop_jump_cache();
+        self.stack_dec();
+        if self.cur_block().loop_host.is_some() {
+            // a loop in a loop: the outer one has to stop too
+            self.emit_load_name_instr(tmp.clone());
+        } else {
+            self.emit_push_null();
+            self.emit_load_name_instr(Identifier::static_public("early_value__"));
+            self.fixup_push_null_order();
+            self.emit_load_name_instr(tmp.clone());
+            self.emit_call_instr(1);
+            self.stack_dec();
+        }
+        self.emit_early_return(false);
+        self.stack_dec();
+        let skip = self.lasti() - idx_pop_jump_if_false - 4 - pjc;
+        self.fill_jump(idx_pop_jump_if_false + 1, skip);
+        self.emit_load_name_instr(tmp);
+        debug_assert_eq!(self.stack_len(), init_stack_len + 1);
     }
 
     fn emit_yield_instr(&mut self, mut args: Args) {
@@ -4018,6 +4171,10 @@ impl PyCodeGenerator {
             }
         }
         self.cancel_if_pop_top();
+        // the value of the block, even if the last chunk has none
+        if self.stack_len() == init_stack_len {
+            self.emit_load_const(ValueObj::None);
+        }
     }
 
     fn emit_class_block(&mut self, mut class: ClassDef) -> CodeObj {
@@ -4092,6 +4249,7 @@ impl PyCodeGenerator {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::NewLocals as u32;
         }
         self.remap_localsplus();
+        self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {
@@ -4432,6 +4590,7 @@ impl PyCodeGenerator {
         }
         // end of flagging
         self.remap_localsplus();
+        self.write_exception_table();
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {
             let ld = unit
@@ -4687,6 +4846,7 @@ impl PyCodeGenerator {
             firstlineno,
             flags,
         ));
+        self.mut_cur_block().loop_host = self.pending_loop_host.take();
         self.emit_frame_cells(cell_names);
         let idx_copy_free_vars = self.lasti();
         self.write_instr(self.opcode_set.copy_free_vars());
@@ -4742,6 +4902,7 @@ impl PyCodeGenerator {
             self.edit_code(idx_copy_free_vars, nop as usize);
         }
         self.remap_localsplus();
+        self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();
         // increase lineno
@@ -5123,6 +5284,7 @@ impl PyCodeGenerator {
             self.mut_cur_block_codeobj().flags += CodeObjFlags::NewLocals as u32;
         }
         self.remap_localsplus();
+        self.write_exception_table();
         // end of flagging
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {

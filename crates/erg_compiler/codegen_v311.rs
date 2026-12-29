@@ -9,7 +9,7 @@ use erg_common::traits::{Locational, Stream};
 use erg_common::{fn_name, log};
 
 use erg_common::opcode::CommonOpcode::{BUILD_LIST, BUILD_MAP, POP_TOP};
-use erg_common::opcode_set::OpcodeSetVersion;
+use erg_common::opcode_set::{LoopExit, OpcodeSetVersion};
 use erg_common::opcode311::{BinOpCode, Opcode311};
 use erg_common::opcode312::Opcode312;
 use erg_common::opcode313::Opcode313;
@@ -53,7 +53,7 @@ impl PyCodeGenerator {
         self.write_arg(1);
         self.stack_inc();
         self.emit_store_tmp(mgr.clone());
-        if self.opcode_set.is_3_14_plus() {
+        if !self.opcode_set.features().before_with {
             // 3.14 dropped BEFORE_WITH. Its replacement spells the same thing out:
             // `LOAD_SPECIAL` pushes a dunder together with its receiver, so the
             // two SWAPs bury the manager under `__exit__` before `__enter__` is
@@ -94,7 +94,11 @@ impl PyCodeGenerator {
         // `BEFORE_WITH` leaves a bound `__exit__`, so the first `None` stands in
         // for the receiver; `LOAD_SPECIAL` leaves the receiver itself, and all
         // three `None`s are arguments.
-        let exit_argc = if self.opcode_set.is_3_14_plus() { 3 } else { 2 };
+        let exit_argc = if self.opcode_set.features().before_with {
+            2
+        } else {
+            3
+        };
         self.emit_precall_and_call(exit_argc);
         self.emit_pop_top();
         self.emit_load_name_instr(stash);
@@ -129,7 +133,11 @@ impl PyCodeGenerator {
         self.write_instr(self.opcode_set.pop_except());
         self.write_arg(0);
         // `lasti`, `__exit__` (and its receiver)
-        let rest = if self.opcode_set.is_3_14_plus() { 3 } else { 2 };
+        let rest = if self.opcode_set.features().before_with {
+            2
+        } else {
+            3
+        };
         for _ in 0..rest {
             self.write_opcode(POP_TOP);
             self.write_arg(0);
@@ -285,7 +293,7 @@ impl PyCodeGenerator {
             | TokenKind::Closed
             | TokenKind::Open
             | TokenKind::ContainsOp => {
-                if self.opcode_set.has_precall()
+                if self.opcode_set.features().precall
                     && let Some(precall) = self.opcode_set.precall()
                 {
                     self.write_instr(precall);
@@ -383,7 +391,7 @@ impl PyCodeGenerator {
         if pos_len > 0 {
             self.write_instr(self.opcode_set.list_extend());
             self.write_arg(1);
-            if self.opcode_set.is_3_12_plus() {
+            if self.opcode_set.features().call_intrinsic {
                 // 3.12: LIST_TO_TUPLE removed; use CALL_INTRINSIC_1(ListToTuple=6)
                 self.write_instr(self.opcode_set.call_intrinsic_1());
                 self.write_arg(6);
@@ -464,6 +472,7 @@ fn opcode_name(opcode_set: OpcodeSetVersion, byte: u8) -> Option<String> {
 /// exception table needs the exact one. Only the instructions the codegen emits are
 /// known here.
 fn stack_depths(code: &[u8], opcode_set: OpcodeSetVersion) -> Result<Vec<Option<u32>>, String> {
+    let features = opcode_set.features();
     let mut depths = vec![None; code.len() / 2];
     let mut todo = vec![(0usize, 0i64)];
     while let Some((mut idx, mut depth)) = todo.pop() {
@@ -492,7 +501,7 @@ fn stack_depths(code: &[u8], opcode_set: OpcodeSetVersion) -> Result<Vec<Option<
             let n = arg as i64;
             let cache = match &name[..] {
                 "JUMP_BACKWARD" => opcode_set.cache_entries_jump_backward(),
-                "FOR_ITER" if opcode_set.is_3_12_plus() => opcode_set.cache_entries_for_iter(),
+                "FOR_ITER" => opcode_set.cache_entries_for_iter(),
                 _ if name.starts_with("POP_JUMP") => opcode_set.cache_entries_pop_jump_if_false(),
                 _ => 0,
             };
@@ -521,7 +530,7 @@ fn stack_depths(code: &[u8], opcode_set: OpcodeSetVersion) -> Result<Vec<Option<
                 | "WITH_EXCEPT_START"
                 | "PUSH_EXC_INFO" => depth += 1,
                 "LOAD_GLOBAL" => depth += 1 + (n & 1),
-                "LOAD_ATTR" if opcode_set.is_3_12_plus() => depth += n & 1,
+                "LOAD_ATTR" if !features.load_method => depth += n & 1,
                 "LOAD_ATTR" => {}
                 "POP_TOP"
                 | "POP_EXCEPT"
@@ -546,24 +555,25 @@ fn stack_depths(code: &[u8], opcode_set: OpcodeSetVersion) -> Result<Vec<Option<
                 "BUILD_TUPLE" | "BUILD_LIST" | "BUILD_SET" => depth += 1 - n,
                 "BUILD_MAP" => depth += 1 - 2 * n,
                 "BUILD_CONST_KEY_MAP" => depth -= n,
-                "MAKE_FUNCTION" if opcode_set.is_3_13_plus() => {}
+                "MAKE_FUNCTION" if features.set_function_attribute => {}
                 "MAKE_FUNCTION" => depth -= i64::from(n.count_ones()),
                 "CALL" => depth -= n + 1,
                 "CALL_KW" => depth -= n + 2,
-                "CALL_FUNCTION_EX" if opcode_set.is_3_14_plus() => depth -= 3,
+                "CALL_FUNCTION_EX" if !features.call_function_ex_flag => depth -= 3,
                 "CALL_FUNCTION_EX" => depth -= 2 + (n & 1),
-                "GET_ITER" if opcode_set.is_3_15_plus() => depth += 1,
+                "GET_ITER" if features.iter_index => depth += 1,
                 "GET_ITER" | "END_SEND" => {}
-                "END_FOR" if opcode_set.is_3_13_plus() => depth -= 1,
-                "END_FOR" => depth -= 2,
-                "POP_ITER" if opcode_set.is_3_15_plus() => depth -= 2,
+                "END_FOR" if features.loop_exit == LoopExit::EndFor => depth -= 2,
+                "END_FOR" => depth -= 1,
+                "POP_ITER" if features.iter_index => depth -= 2,
                 "POP_ITER" => depth -= 1,
                 "FOR_ITER" => {
-                    // 3.12+ skips the `END_FOR` the argument points at
-                    let (target, exhausted) = match opcode_set {
-                        OpcodeSetVersion::V311 => (next + arg, depth - 1),
-                        OpcodeSetVersion::V312 => (next + arg + 1, depth - 1),
-                        _ => (next + arg + 1, depth),
+                    // where there is an `END_FOR`, the jump skips it
+                    let target = next + arg + features.loop_exit.has_end_for() as usize;
+                    let exhausted = if features.loop_exit.for_iter_pops_iterator() {
+                        depth - 1
+                    } else {
+                        depth
                     };
                     todo.push((target, exhausted));
                     depth += 1;

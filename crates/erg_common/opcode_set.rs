@@ -6,6 +6,9 @@
 //! 1. Adding `opcodeNNN.rs` (e.g. `opcode312.rs`) with that version's opcodes.
 //! 2. Adding a variant here and in `from_python_version`.
 //! 3. Implementing the dispatch in each method below.
+//! 4. Adding a row to [`Features`]: what the version changed in the meaning of
+//!    the instructions. The code generator asks for these by name and never
+//!    for a version.
 
 use crate::opcode311::Opcode311;
 use crate::opcode312::Opcode312;
@@ -13,6 +16,142 @@ use crate::opcode313::Opcode313;
 use crate::opcode314::Opcode314;
 use crate::opcode315::Opcode315;
 use crate::python_util::PythonVersion;
+
+/// What an exhausted `FOR_ITER` leaves to be done after the loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LoopExit {
+    /// 3.11: nothing. `FOR_ITER` pops the iterator and jumps past the loop.
+    ForIter,
+    /// 3.12: `END_FOR`, which pops the value and the iterator.
+    EndFor,
+    /// 3.13: `END_FOR` pops the value only, and a `POP_TOP` pops the iterator (gh-121399).
+    EndForPopTop,
+    /// 3.14+: `END_FOR` pops the value only, and `POP_ITER` pops the iterator.
+    EndForPopIter,
+}
+
+impl LoopExit {
+    /// Whether an `END_FOR` follows the loop, which the exhausted `FOR_ITER` jumps past.
+    pub const fn has_end_for(self) -> bool {
+        !matches!(self, Self::ForIter)
+    }
+
+    /// Whether the exhausted `FOR_ITER` has popped the iterator by the time it lands.
+    pub const fn for_iter_pops_iterator(self) -> bool {
+        matches!(self, Self::ForIter | Self::EndFor)
+    }
+}
+
+/// What differs between the versions in the meaning of the instructions, as
+/// opposed to their numbers and cache sizes: which instructions exist, what
+/// they expect on the stack and how their arguments are encoded.
+///
+/// Each version is written as the previous one with its changes
+/// ([`Self::V312`] is [`Self::V311`] with ...), so a new version is one more
+/// constant that lists what changed. A change that no field describes yet
+/// gets a new field, named after what changed and not after the version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Features {
+    /// `PRECALL` goes before `CALL`.
+    pub precall: bool,
+    /// `LOAD_METHOD` is an instruction of its own. Without it `LOAD_ATTR` takes
+    /// `namei << 1 | is_method`, and pushes two values for a method.
+    pub load_method: bool,
+    /// `JUMP_IF_TRUE_OR_POP` / `JUMP_IF_FALSE_OR_POP` exist. Without them:
+    /// `COPY 1`, a conditional jump and `POP_TOP`.
+    pub jump_if_or_pop: bool,
+    /// The conditional jumps have backward forms (`POP_JUMP_BACKWARD_IF_TRUE`).
+    /// Without them: a forward conditional jump over a `JUMP_BACKWARD`.
+    pub pop_jump_backward: bool,
+    /// `CALL_INTRINSIC_1` stands for `PRINT_EXPR`, `IMPORT_STAR`,
+    /// `UNARY_POSITIVE` and `LIST_TO_TUPLE`, which are gone.
+    pub call_intrinsic: bool,
+    /// What follows a `for` loop.
+    pub loop_exit: LoopExit,
+    /// `COMPARE_OP`'s argument is `cmp << n | mask`; 0 for the bare `cmp`.
+    pub compare_op_shift: u8,
+    /// The `NULL` of a call goes after the callable (`[callable, NULL, args...]`),
+    /// not before it.
+    pub null_after_callable: bool,
+    /// Keyword names are pushed as a tuple for `CALL_KW`; otherwise `KW_NAMES`
+    /// names a constant before `CALL`.
+    pub call_kw: bool,
+    /// `MAKE_FUNCTION` takes no flags; `SET_FUNCTION_ATTRIBUTE` attaches each
+    /// attribute after it.
+    pub set_function_attribute: bool,
+    /// `BUILD_CONST_KEY_MAP` exists. Without it: keys and values interleaved
+    /// for `BUILD_MAP`.
+    pub build_const_key_map: bool,
+    /// `BINARY_SUBSCR` exists. Without it: `BINARY_OP` with `NB_SUBSCR`.
+    pub binary_subscr: bool,
+    /// `LOAD_ASSERTION_ERROR` exists. Without it: `LOAD_COMMON_CONSTANT 0`.
+    pub load_assertion_error: bool,
+    /// `BEFORE_WITH` exists, and leaves a bound `__exit__`. Without it:
+    /// `LOAD_SPECIAL` twice, which leaves `__exit__` and its receiver.
+    pub before_with: bool,
+    /// `CALL_FUNCTION_EX`'s argument says whether a keyword dict is on the
+    /// stack. Without it the slot is always there, `NULL` if there is none.
+    pub call_function_ex_flag: bool,
+    /// `GET_ITER` pushes an index with the iterator, and `POP_ITER` pops both.
+    pub iter_index: bool,
+    /// `IMPORT_NAME`'s argument is `namei << n` (flags of `lazy import` below).
+    pub import_name_shift: u8,
+}
+
+impl Features {
+    pub const V311: Self = Self {
+        precall: true,
+        load_method: true,
+        jump_if_or_pop: true,
+        pop_jump_backward: true,
+        call_intrinsic: false,
+        loop_exit: LoopExit::ForIter,
+        compare_op_shift: 0,
+        null_after_callable: false,
+        call_kw: false,
+        set_function_attribute: false,
+        build_const_key_map: true,
+        binary_subscr: true,
+        load_assertion_error: true,
+        before_with: true,
+        call_function_ex_flag: true,
+        iter_index: false,
+        import_name_shift: 0,
+    };
+    pub const V312: Self = Self {
+        precall: false,
+        load_method: false,
+        jump_if_or_pop: false,
+        pop_jump_backward: false,
+        call_intrinsic: true,
+        loop_exit: LoopExit::EndFor,
+        compare_op_shift: 4,
+        ..Self::V311
+    };
+    pub const V313: Self = Self {
+        loop_exit: LoopExit::EndForPopTop,
+        // the operator moved to make room for the flag of the conversion to bool (gh-100923)
+        compare_op_shift: 5,
+        null_after_callable: true,
+        call_kw: true,
+        set_function_attribute: true,
+        ..Self::V312
+    };
+    pub const V314: Self = Self {
+        loop_exit: LoopExit::EndForPopIter,
+        build_const_key_map: false,
+        binary_subscr: false,
+        load_assertion_error: false,
+        before_with: false,
+        call_function_ex_flag: false,
+        ..Self::V313
+    };
+    pub const V315: Self = Self {
+        iter_index: true,
+        import_name_shift: 2,
+        ..Self::V314
+    };
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum OpcodeSetVersion {
@@ -47,28 +186,34 @@ impl OpcodeSetVersion {
         }
     }
 
-    /// True for 3.12+ (PRECALL removed in 3.12).
-    pub fn is_3_12_plus(&self) -> bool {
+    /// What this version changed in the meaning of the instructions.
+    pub const fn features(&self) -> &'static Features {
+        match self {
+            Self::V311 => &Features::V311,
+            Self::V312 => &Features::V312,
+            Self::V313 => &Features::V313,
+            Self::V314 => &Features::V314,
+            Self::V315 => &Features::V315,
+        }
+    }
+
+    // The comparisons of versions below are for the tables of this file only
+    // (opcode numbers, cache sizes). What the code generator branches on is a
+    // field of `Features`.
+
+    fn is_3_12_plus(&self) -> bool {
         self.minor().map(|m| m >= 12).unwrap_or(false)
     }
 
-    /// True if this version emits PRECALL before CALL (3.11 only; 3.12+ use CALL only).
-    pub fn has_precall(&self) -> bool {
-        self.minor() == Some(11)
-    }
-
-    /// True for 3.13+ (renumbered opcodes, new cache entries for jumps, etc.).
-    pub fn is_3_13_plus(&self) -> bool {
+    fn is_3_13_plus(&self) -> bool {
         self.minor().map(|m| m >= 13).unwrap_or(false)
     }
 
-    /// True for 3.14+ (BINARY_SUBSCR removed, SET_FUNCTION_ATTRIBUTE, POP_ITER, etc.).
-    pub fn is_3_14_plus(&self) -> bool {
+    fn is_3_14_plus(&self) -> bool {
         self.minor().map(|m| m >= 14).unwrap_or(false)
     }
 
-    /// True for 3.15+ (GET_ITER pushes two values, IMPORT_NAME's argument is shifted, etc.).
-    pub fn is_3_15_plus(&self) -> bool {
+    fn is_3_15_plus(&self) -> bool {
         self.minor().map(|m| m >= 15).unwrap_or(false)
     }
 
@@ -84,7 +229,7 @@ impl OpcodeSetVersion {
 
     /// PRECALL (3.11 only); None for 3.12+.
     pub fn precall(&self) -> Option<u8> {
-        if self.has_precall() {
+        if self.features().precall {
             Some(Opcode311::PRECALL as u8)
         } else {
             None
@@ -586,18 +731,6 @@ impl OpcodeSetVersion {
         }
     }
 
-    /// True if JUMP_IF_TRUE_OR_POP / JUMP_IF_FALSE_OR_POP exist in this version.
-    /// 3.12+ removed them.
-    pub fn has_jump_if_or_pop(&self) -> bool {
-        !self.is_3_12_plus()
-    }
-
-    /// True if LOAD_METHOD exists as a separate opcode (3.11 and below).
-    /// 3.12+ merged LOAD_METHOD into LOAD_ATTR (namei & 1 flag).
-    pub fn has_load_method(&self) -> bool {
-        !self.is_3_12_plus()
-    }
-
     /// Encode COMPARE_OP argument for the target Python version.
     /// 3.11 and below: raw cmp value (0=LT, 1=LE, 2=EQ, 3=NE, 4=GT, 5=GE).
     /// 3.12: (cmp << 4) | compare_mask, where compare_mask encodes the fast-path.
@@ -613,16 +746,9 @@ impl OpcodeSetVersion {
             5 => 4 | 8,     // GE: GREATER_THAN | EQUALS
             _ => 0,
         };
-        if self.is_3_13_plus() {
-            // 3.13+: (cmp << 5) | mask. In 3.13 the comparison operator moved to
-            // `oparg >> 5` (3-bit operator + 4-bit branch mask, bit 4 reserved for
-            // the bool-conversion flag). See CPython gh-100923.
-            (cmp << 5) | mask
-        } else if self.is_3_12_plus() {
-            // 3.12: (cmp << 4) | mask
-            (cmp << 4) | mask
-        } else {
-            cmp
+        match self.features().compare_op_shift {
+            0 => cmp,
+            shift => (cmp << shift) | mask,
         }
     }
 
@@ -669,14 +795,14 @@ impl OpcodeSetVersion {
         if self.is_3_14_plus() { 5 } else { 1 }
     }
 
-    /// FOR_ITER cache entries: 3.11=1, 3.12+=1 (unchanged).
+    /// FOR_ITER cache entries: 3.11=0, 3.12+=1.
     pub fn cache_entries_for_iter(&self) -> usize {
-        1
+        self.is_3_12_plus() as usize
     }
 
     /// PRECALL cache entries: 3.11 only=1. 3.12+ removed PRECALL.
     pub fn cache_entries_precall(&self) -> usize {
-        if self.has_precall() { 1 } else { 0 }
+        if self.features().precall { 1 } else { 0 }
     }
 
     /// CALL_KW cache entries: 3.14+=3, before that=0 (CALL_KW didn't exist or had no cache).
@@ -879,10 +1005,6 @@ impl OpcodeSetVersion {
 
     /// IMPORT_NAME's argument: 3.15 keeps two flags for `lazy import` in the low bits.
     pub fn encode_import_name_arg(&self, namei: usize) -> usize {
-        if self.is_3_15_plus() {
-            namei << 2
-        } else {
-            namei
-        }
+        namei << self.features().import_name_shift
     }
 }

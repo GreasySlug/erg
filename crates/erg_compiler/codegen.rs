@@ -3,9 +3,10 @@
 //! ASTからPythonバイトコード(コードオブジェクト)を生成する
 //!
 //! Version-specific opcodes are selected via [`erg_common::opcode_set::OpcodeSetVersion`].
-//! Use `self.opcode_set` instead of branching on `self.py_version.minor` so that adding
-//! new CPython versions (3.12, 3.13, 3.14, …) only requires updating `opcode_set.rs` and
-//! adding `opcodeNNN.rs` in `erg_common`.
+//! Never branch on the version here: an opcode is `self.opcode_set.<name>()`, and a
+//! difference in what the instructions mean is a field of `self.opcode_set.features()`
+//! (`erg_common::opcode_set::Features`), so that adding a CPython version only requires
+//! updating `opcode_set.rs` and adding `opcodeNNN.rs` in `erg_common`.
 use std::collections::HashSet;
 use std::fmt;
 use std::process;
@@ -19,7 +20,7 @@ use erg_common::error::{ErrorDisplay, Location};
 use erg_common::fresh::SharedFreshNameGenerator;
 use erg_common::io::Input;
 use erg_common::opcode::{CommonOpcode, CompareOp};
-use erg_common::opcode_set::OpcodeSetVersion;
+use erg_common::opcode_set::{LoopExit, OpcodeSetVersion};
 use erg_common::option_enum_unwrap;
 use erg_common::python_util::{PythonVersion, env_python_version};
 use erg_common::traits::{Locational, Stream};
@@ -807,7 +808,7 @@ impl PyCodeGenerator {
     #[inline]
     #[allow(dead_code)]
     fn emit_print_expr(&mut self) {
-        if self.opcode_set.is_3_12_plus() {
+        if self.opcode_set.features().call_intrinsic {
             self.write_instr(self.opcode_set.call_intrinsic_1());
             self.write_arg(1); // Intrinsic1::PrintExpr
         } else {
@@ -1246,7 +1247,9 @@ impl PyCodeGenerator {
                 Name => self.common_byte(LOAD_NAME),
                 UnboundAttr => self.common_byte(LOAD_ATTR),
                 // 3.12+: LOAD_METHOD merged into LOAD_ATTR (namei << 1 | 1)
-                BoundAttr if self.opcode_set.has_load_method() => self.common_byte(LOAD_METHOD),
+                BoundAttr if self.opcode_set.features().load_method => {
+                    self.common_byte(LOAD_METHOD)
+                }
                 BoundAttr => self.common_byte(LOAD_ATTR),
             },
         }
@@ -1419,7 +1422,7 @@ impl PyCodeGenerator {
         self.write_opcode(IMPORT_NAME);
         self.write_arg(self.opcode_set.encode_import_name_arg(name.idx));
         self.stack_inc();
-        if self.opcode_set.is_3_12_plus() {
+        if self.opcode_set.features().call_intrinsic {
             self.write_instr(self.opcode_set.call_intrinsic_1());
             self.write_arg(2); // Intrinsic1::ImportStar
             // CALL_INTRINSIC_1(ImportStar) pushes None; must POP_TOP to clean up
@@ -1466,7 +1469,7 @@ impl PyCodeGenerator {
             .unwrap_or_else(|| self.register_attr(escaped));
         let instr = self.select_load_instr(name.kind, UnboundAttr);
         self.write_instr(instr);
-        if instr == self.common_byte(LOAD_ATTR) && self.opcode_set.is_3_12_plus() {
+        if instr == self.common_byte(LOAD_ATTR) && !self.opcode_set.features().load_method {
             self.write_arg(name.idx * 2); // 3.12: LOAD_ATTR uses namei << 1 for attribute
             self.write_bytes(&[0; 18]); // 9 CACHE entries
         } else {
@@ -1485,7 +1488,7 @@ impl PyCodeGenerator {
             .unwrap_or_else(|| self.register_method(escaped));
         let instr = self.select_load_instr(name.kind, acc_kind);
         self.write_instr(instr);
-        if self.opcode_set.is_3_12_plus() {
+        if !self.opcode_set.features().load_method {
             // 3.12: LOAD_ATTR replaces LOAD_METHOD; namei << 1 | 1 = method mode
             self.write_arg(name.idx * 2 + 1);
             self.stack_inc(); // pushes self + method
@@ -1730,7 +1733,7 @@ impl PyCodeGenerator {
     /// In 3.13+, CALL expects [callable, NULL, args...] instead of [NULL, callable, args...].
     /// Call this after loading the callable following an emit_push_null() to fix the order.
     fn fixup_push_null_order(&mut self) {
-        if self.opcode_set.is_3_13_plus() {
+        if self.opcode_set.features().null_after_callable {
             self.write_instr(self.opcode_set.swap());
             self.write_arg(2);
         }
@@ -1790,7 +1793,7 @@ impl PyCodeGenerator {
     }
 
     pub(crate) fn emit_call_kw_instr(&mut self, argc: usize, kws: Vec<ValueObj>) {
-        if self.opcode_set.is_3_13_plus() {
+        if self.opcode_set.features().call_kw {
             // 3.13 removed KW_NAMES; push the names tuple and use CALL_KW
             self.emit_load_const(kws);
             self.write_instr(self.opcode_set.call_kw());
@@ -2124,7 +2127,7 @@ impl PyCodeGenerator {
     ) {
         if var_params.is_some() && !defaults.is_empty() {
             let defaults_len = defaults.len();
-            if self.opcode_set.is_3_14_plus() {
+            if !self.opcode_set.features().build_const_key_map {
                 // 3.14: BUILD_CONST_KEY_MAP removed; use interleaved key-value + BUILD_MAP
                 for default in defaults {
                     let name = escape_name(
@@ -2294,7 +2297,7 @@ impl PyCodeGenerator {
     /// SET_FUNCTION_ATTRIBUTE in the reverse order of the pushed values
     /// (e.g. defaults, closure, code -> MAKE_FUNCTION -> closure(8), defaults(1))
     fn emit_make_function(&mut self, flag: usize) {
-        if self.opcode_set.is_3_13_plus() {
+        if self.opcode_set.features().set_function_attribute {
             self.write_opcode(MAKE_FUNCTION);
             self.write_arg(0);
             for attr in [
@@ -2592,7 +2595,7 @@ impl PyCodeGenerator {
             }
         };
         self.emit_expr(*unary.expr);
-        if instr == UNARY_POSITIVE && self.opcode_set.is_3_12_plus() {
+        if instr == UNARY_POSITIVE && self.opcode_set.features().call_intrinsic {
             // 3.12: UNARY_POSITIVE removed; use CALL_INTRINSIC_1(UnaryPositive=5)
             self.write_instr(self.opcode_set.call_intrinsic_1());
             self.write_arg(5);
@@ -2677,7 +2680,7 @@ impl PyCodeGenerator {
             // short circuiting
             TokenKind::OrOp => {
                 self.emit_expr(*bin.lhs);
-                if self.opcode_set.is_3_12_plus() {
+                if !self.opcode_set.features().jump_if_or_pop {
                     // 3.12: JUMP_IF_TRUE_OR_POP removed
                     // → COPY(1) + TO_BOOL (3.13+) + POP_JUMP_IF_TRUE + POP_TOP
                     self.write_instr(self.opcode_set.copy());
@@ -2710,7 +2713,7 @@ impl PyCodeGenerator {
             }
             TokenKind::AndOp => {
                 self.emit_expr(*bin.lhs);
-                if self.opcode_set.is_3_12_plus() {
+                if !self.opcode_set.features().jump_if_or_pop {
                     // 3.12: JUMP_IF_FALSE_OR_POP removed
                     // → COPY(1) + TO_BOOL (3.13+) + POP_JUMP_IF_FALSE + POP_TOP
                     self.write_instr(self.opcode_set.copy());
@@ -2979,7 +2982,7 @@ impl PyCodeGenerator {
         self.write_arg(0);
         let cache = self.opcode_set.cache_entries_get_iter() * 2;
         self.write_bytes(&vec![0; cache]);
-        if self.opcode_set.is_3_15_plus() {
+        if self.opcode_set.features().iter_index {
             // 3.15: an index goes with the iterator, and POP_ITER pops both
             self.stack_inc();
         }
@@ -2992,12 +2995,10 @@ impl PyCodeGenerator {
         // but after executing this instruction, stack_len should be 1
         // cannot detect where to jump to at this moment, so put as 0
         self.write_arg(0);
-        // 3.12+: FOR_ITER has 1 inline cache entry that the interpreter skips.
-        // Without this, the next instruction (STORE_NAME) gets eaten as CACHE data.
-        if self.opcode_set.is_3_12_plus() {
-            let cache = self.opcode_set.cache_entries_for_iter() * 2;
-            self.write_bytes(&vec![0; cache]);
-        }
+        // The interpreter skips FOR_ITER's inline cache. Without it, the next
+        // instruction (STORE_NAME) gets eaten as CACHE data.
+        let for_iter_cache = self.opcode_set.cache_entries_for_iter() * 2;
+        self.write_bytes(&vec![0; for_iter_cache]);
         let Expr::Lambda(lambda) = args.remove(0) else {
             unreachable!()
         };
@@ -3017,34 +3018,35 @@ impl PyCodeGenerator {
         self.emit_jump_backward_cache(); // counted in `lasti`
         self.fill_jump(idx + 1, self.lasti() - idx_for_iter);
         // 3.12+: emit END_FOR after the loop (FOR_ITER's exhausted path jumps to END_FOR)
-        if self.opcode_set.is_3_12_plus() {
+        if self.opcode_set.features().loop_exit.has_end_for() {
             self.write_instr(self.opcode_set.end_for());
             self.write_arg(0);
         }
         // Record idx_end BEFORE POP_ITER: FOR_ITER should jump to END_FOR, not past POP_ITER
         let idx_end = self.lasti();
-        if self.opcode_set.is_3_14_plus() {
-            // 3.14+: POP_ITER pops the exhausted iterator after END_FOR
-            self.write_instr(self.opcode_set.pop_iter());
-            self.write_arg(0);
-        } else if self.opcode_set.is_3_13_plus() {
-            // 3.13: END_FOR pops only the yielded value (in 3.12 it popped both
-            // the value and the iterator). A trailing POP_TOP is needed to pop
-            // the exhausted iterator. See CPython gh-121399.
-            self.write_opcode(POP_TOP);
-            self.write_arg(0);
+        match self.opcode_set.features().loop_exit {
+            LoopExit::ForIter | LoopExit::EndFor => {}
+            LoopExit::EndForPopTop => {
+                self.write_opcode(POP_TOP);
+                self.write_arg(0);
+            }
+            LoopExit::EndForPopIter => {
+                self.write_instr(self.opcode_set.pop_iter());
+                self.write_arg(0);
+            }
         }
-        if self.opcode_set.is_3_12_plus() {
-            // 3.12: FOR_ITER exhausted does JUMPBY(oparg+1) from after CACHE.
-            // next_instr = idx_for_iter + 6 (EXTENDED_ARG + FOR_ITER + CACHE)
-            // target = idx_end (END_FOR), so (oparg+1)*2 = idx_end - idx_for_iter - 6
-            // fill_jump value = oparg * 2 = idx_end - idx_for_iter - 6 - 2 = idx_end - idx_for_iter - 8
-            self.fill_jump(idx_for_iter + 1, idx_end - idx_for_iter - 2 - 2 - 4);
-        } else {
-            self.fill_jump(idx_for_iter + 1, idx_end - idx_for_iter - 2 - 2);
-        }
+        // The exhausted FOR_ITER jumps `oparg` from after its cache, and one
+        // more instruction where that is an END_FOR: to `idx_end`.
+        // `fill_jump` takes the bytes from after EXTENDED_ARG + FOR_ITER.
+        let skipped = for_iter_cache
+            + if self.opcode_set.features().loop_exit.has_end_for() {
+                2
+            } else {
+                0
+            };
+        self.fill_jump(idx_for_iter + 1, idx_end - idx_for_iter - 2 - 2 - skipped);
         self.stack_dec();
-        if self.opcode_set.is_3_15_plus() {
+        if self.opcode_set.features().iter_index {
             self.stack_dec();
         }
         self.emit_load_const(ValueObj::None);
@@ -3089,7 +3091,7 @@ impl PyCodeGenerator {
         let idx = self.lasti();
         self.write_opcode(EXTENDED_ARG);
         self.write_arg(0);
-        if self.opcode_set.is_3_12_plus() {
+        if !self.opcode_set.features().pop_jump_backward {
             // 3.12: POP_JUMP_BACKWARD_IF_TRUE was removed.
             // Use POP_JUMP_IF_FALSE (forward → end) + JUMP_BACKWARD (back → body).
             self.write_instr(self.opcode_set.pop_jump_if_false());
@@ -3451,7 +3453,7 @@ impl PyCodeGenerator {
             self.emit_kw_var_args_311(kw_len > 0, kw_var);
         }
         let has_kwargs = kw_len > 0 || args.kw_var.is_some();
-        if self.opcode_set.is_3_14_plus() {
+        if !self.opcode_set.features().call_function_ex_flag {
             // 3.14: CALL_FUNCTION_EX always takes 4 stack items (func, NULL, callargs, kwargs);
             // NULL fills the kwargs slot when there are no keyword args
             if !has_kwargs {
@@ -3478,7 +3480,7 @@ impl PyCodeGenerator {
             self.write_opcode(BUILD_TUPLE);
             self.write_arg(argc);
         }
-        if self.opcode_set.is_3_14_plus() {
+        if !self.opcode_set.features().binary_subscr {
             // 3.14: BINARY_SUBSCR removed; use BINARY_OP with NB_SUBSCR=26
             self.write_instr(self.opcode_set.binary_op());
             self.write_arg(26); // NB_SUBSCR
@@ -3682,7 +3684,7 @@ impl PyCodeGenerator {
         self.write_arg(0);
         let pjc = self.emit_pop_jump_cache();
         self.stack_dec();
-        if self.opcode_set.is_3_14_plus() {
+        if !self.opcode_set.features().load_assertion_error {
             // 3.14: LOAD_ASSERTION_ERROR removed; use LOAD_COMMON_CONSTANT 0
             self.write_instr(self.opcode_set.load_common_constant());
             self.write_arg(0); // 0 = AssertionError
@@ -4657,7 +4659,7 @@ impl PyCodeGenerator {
         // it from before to after. An attribute load leaves only the bound
         // method, so fill it here or the argument tuple slides into the callable
         // slot and the keyword dict is called instead.
-        let null = self.opcode_set.is_3_13_plus();
+        let null = self.opcode_set.features().null_after_callable;
         if null {
             self.write_instr(self.opcode_set.push_null());
             self.write_arg(0);
@@ -4675,7 +4677,7 @@ impl PyCodeGenerator {
 
         // Step 4: CALL_FUNCTION_EX with kwargs (flag=1; 3.14 dropped the flag,
         // where the keyword slot is always present)
-        self.emit_call_function_ex_instr(!self.opcode_set.is_3_14_plus() as usize);
+        self.emit_call_function_ex_instr(self.opcode_set.features().call_function_ex_flag as usize);
         // consumes func (+ NULL) + args + kwargs, produces the result
         self.stack_dec_n(2 + null as usize);
         // Stack: [return_value]

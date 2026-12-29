@@ -41,7 +41,7 @@ cargo run -- --py-command "$PY" --mode compile <file.er>
 ### `/pyver 3.12 test` — Run bytecode test suite
 
 ```bash
-bash tests/bytecode312/run_tests.sh
+bash tests/bytecode/run_tests.sh 3.12
 ```
 
 ### `/pyver 3.12 dis <file.er>` — Compile then disassemble
@@ -61,7 +61,7 @@ dis.dis(code)
 ### `/pyver 3.12 compare [test_name]` — Compare Erg vs CPython bytecode
 
 ```bash
-bash tests/bytecode312/compare_bytecode.sh [test_name]
+bash tests/bytecode/compare_bytecode.sh 3.12 [test_name]
 ```
 
 ### `/pyver 3.13 opcodes` — Dump opcode table from CPython
@@ -94,17 +94,10 @@ ls ~/.local/share/uv/python/
 
 ## Bytecode Test Suites
 
-| Version | Directory | Status |
-| ------- | --------- | ------ |
-| 3.12 | `tests/bytecode312/` | 16 pass |
-| 3.13 | `tests/bytecode313/` | 20 pass |
-| 3.14 | `tests/bytecode314/` | 20 pass |
-| 3.15 | `tests/bytecode315/` | 22 pass |
-
-Each suite contains:
+`tests/bytecode/` holds one suite, which passes on every supported version (3.11-3.15):
 - `*.er` — Erg test files
 - `python_ref/*.py` — CPython reference implementations
-- `run_tests.sh` — Compile + run all tests
+- `run_tests.sh` — Compile + run all tests, with every version installed or those given
 - `compare_bytecode.sh` — Disassemble and diff Erg vs CPython bytecode
 
 ## Debugging Bytecode Issues

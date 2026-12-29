@@ -12,7 +12,7 @@ use erg_common::style::{RESET, colors::DEBUG_MAIN};
 use erg_common::traits::{ExitStatus, Runnable};
 
 use erg_compiler::Compiler;
-use erg_compiler::error::CompileErrors;
+use erg_compiler::error::{CompileErrors, CompileWarnings};
 
 use erg::DummyVM;
 
@@ -150,31 +150,29 @@ pub(crate) fn expect_compile_failure(
     num_warns: usize,
     num_errs: usize,
 ) -> Result<(), ()> {
-    match exec_file(file_path) {
-        Ok(stat) => {
-            if stat.num_warns != num_warns {
-                println!(
-                    "err[{file_path}]: number of warnings should be {num_warns}, but got {}",
-                    stat.num_warns
-                );
-            }
-            println!(
-                "err[{file_path}]: compilation should fail, but end with {}",
-                stat.code
-            );
+    match compile_file(file_path) {
+        Ok(()) => {
+            println!("err[{file_path}]: compilation should fail, but succeeded");
             Err(())
         }
-        Err(errs) => {
-            if errs.len() == num_errs {
-                Ok(())
-            } else {
+        Err((warns, errs)) => {
+            if errs.len() != num_errs {
                 println!(
                     "err[{file_path}]: number of errors should be {num_errs}, but got {}",
                     errs.len()
                 );
                 println!("{errs}");
-                Err(())
+                return Err(());
             }
+            if warns.len() != num_warns {
+                println!(
+                    "err[{file_path}]: number of warnings should be {num_warns}, but got {}",
+                    warns.len()
+                );
+                println!("{warns}");
+                return Err(());
+            }
+            Ok(())
         }
     }
 }
@@ -323,6 +321,19 @@ pub fn _exec_compiler(file_path: &'static str) -> Result<ExitStatus, CompileErro
     let cfg = ErgConfig::with_main_path(PathBuf::from(file_path));
     let mut compiler = Compiler::new(set_cfg(cfg));
     compiler.exec()
+}
+
+/// Compiles without running. `Runnable::exec` answers with the errors only.
+fn compile_file(file_path: &'static str) -> Result<(), (CompileWarnings, CompileErrors)> {
+    let run = move || {
+        println!("{DEBUG_MAIN}[test] compile {file_path}{RESET}");
+        let cfg = ErgConfig::with_main_path(PathBuf::from(file_path));
+        Compiler::new(set_cfg(cfg))
+            .compile_module()
+            .map(|_| ())
+            .map_err(|art| (art.warns, art.errors))
+    };
+    exec_new_thread(run, file_path)
 }
 
 pub(crate) fn exec_file(file_path: &'static str) -> Result<ExitStatus, CompileErrors> {

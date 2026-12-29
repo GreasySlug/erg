@@ -172,7 +172,9 @@ fn test_builder() -> Result<(), ()> {
     let cfg = ErgConfig::string(src.clone());
     let shared = SharedCompilerResource::new(cfg.clone());
     let mut checker = HIRBuilder::inherit(cfg, shared);
-    let _res = checker.build(src, "exec");
+    checker.build(src, "exec").map_err(|art| {
+        art.errors.write_all_stderr();
+    })?;
     Ok(())
 }
 

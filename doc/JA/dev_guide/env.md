@@ -17,7 +17,7 @@ pre-commitを使ってclippyのチェックやテストを自動で行わせて�
 * Python3インタープリタ (3.11~3.15)
 
 様々なバージョンでErgの挙動を検査したい場合は [pyenv](https://github.com/pyenv/pyenv) や [uv](https://github.com/astral-sh/uv) 等の導入をお勧めします。
-CIはこのすべてのバージョンで回ります。バージョンごとのバイトコードテストは `tests/bytecode312` から `tests/bytecode315` にあります。
+CIはこのすべてのバージョンで回ります。`tests/bytecode/run_tests.sh` は、インストールされているすべてのバージョンでバイトコードテストを実行します(`run_tests.sh 3.14` のように1つだけ指定することもできます)。
 
 ## 推奨
 

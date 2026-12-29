@@ -150,7 +150,7 @@ to change `x`, and the message does not say how.
    }
    ```
 
-   `expect_error_hints` (tests/common.rs) checks the number of errors and the hint of
+   `expect_error_hints` (tests/common/mod.rs) checks the number of errors and the hint of
    each, in order; `expect_error_location_and_msg` checks where an error points and its
    main message. Styles (colors) are stripped before comparing.
 5. `cargo check --features japanese`, then the other two languages.

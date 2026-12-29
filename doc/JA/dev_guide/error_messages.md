@@ -152,7 +152,7 @@ switch_lang!(
    }
    ```
 
-   `expect_error_hints`(tests/common.rs)は、エラーの数と、それぞれのヒントを順番に確かめます。
+   `expect_error_hints`(tests/common/mod.rs)は、エラーの数と、それぞれのヒントを順番に確かめます。
    `expect_error_location_and_msg`は、エラーが指す場所とメインメッセージを確かめます。
    比較の前にスタイル(色)は取り除かれます。
 5. `cargo check --features japanese`、続けて残りの2言語。

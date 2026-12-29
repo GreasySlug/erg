@@ -80,6 +80,11 @@ jobs:
           cargo test --features backtrace --all --exclude els \
             --exclude erg_parser --exclude erg_fmt --exclude erg_pydecl \
             --lib --bins "${targets[@]}" --verbose -- --include-ignored --nocapture
+      # The version matters here and the OS does not. The compiler is the one that
+      # `cargo test` has built.
+      - name: bytecode tests
+        if: runner.os == 'Linux'
+        run: ERG=target/debug/erg bash tests/bytecode/run_tests.sh python
       # FIXME: Currently, when running ELS tests in the GitHub actions environment,
       # the tests fail probabilistically on Windows and MacOS.
       # This is likely due to a delay in processing timing.

@@ -1,0 +1,23 @@
+It|T: Type| = Trait { .nxt = (self: Self) -> T }
+Con = Trait { .c = (self: Self) -> Bool }
+S|T: Type| = Subsume It(T) and Con
+
+D = Class { .n = Int }
+D|<: S(Int)|.
+    nxt _ = "a" # ERR: `T` of the supertrait is `Int`
+    c _ = True
+
+E = Class { .n = Int }
+E|<: S(Int)|. # ERR: `c` is missing
+    nxt self = self.n
+
+F = Class { .n = Int }
+F|<: S(Int)|.
+    nxt self = self.n
+    c _ = True
+f(x: It(Str)): Str = x.nxt()
+print! f(F.new { .n = 1 }) # ERR: it is an `It(Int)`
+
+B|T: Type| = Class { .v = T }
+G = Inherit B(Int)
+print! G.new { .v = "a" } # ERR

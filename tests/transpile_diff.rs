@@ -326,6 +326,7 @@ f(1, 2, a := 4)
 ",
     ),
     ("glue_patch", include_str!("should_ok/glue_patch.er")),
+    ("poly_subsume", include_str!("should_ok/poly_subsume.er")),
     (
         "glue_patch_dispatch",
         include_str!("should_ok/glue_patch_dispatch.er"),
@@ -1547,6 +1548,31 @@ fn module_in_a_cycle() {
         ],
     );
     assert_eq!(bytecode.as_deref(), Ok("6 6\n"));
+    assert_eq!(transpiled, bytecode);
+}
+
+/// The traits of `abc` are defined in terms of each other (`Subsume .Collection(T) and ...`).
+#[test]
+fn std_abc() {
+    let main = "\
+abc = import \"abc\"
+Counter = Class { .n = Int }
+Counter|<: abc.Iterator(Int)|.
+    __next__ self = self.n
+Bag = Class { .n = Int }, Impl := abc.Sequence(Int)
+Bag|<: abc.Sequence(Int)|.
+    __contains__ self = self.n > 0
+    __iter__ self = Counter.new { .n = self.n }
+    __len__ _ = 1
+    __reversed__ self = Counter.new { .n = 0 - self.n }
+first|T: Type|(x: abc.Iterable(T)): T = x.__iter__().__next__()
+last|T: Type|(x: abc.Sequence(T)): T = x.__reversed__().__next__()
+size(x: abc.Sized): Nat = x.__len__()
+b = Bag.new { .n = 5 }
+print! first(b), last(b), size(b)
+";
+    let (bytecode, transpiled) = package_outputs("std_abc", &[("main.er", main)]);
+    assert_eq!(bytecode.as_deref(), Ok("5 -5 1\n"));
     assert_eq!(transpiled, bytecode);
 }
 

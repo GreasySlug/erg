@@ -2459,13 +2459,19 @@ impl PyScriptGenerator {
         {
             trait_call = inner;
         }
+        let is_poly = def.sig.ident().ref_t().is_poly_meta_type();
         let name = Self::transpile_ident(def.sig.into_ident());
         *out += &format!("class {name}(metaclass=ABCMeta__):\n");
         let attrs = match trait_call.args.remove_left_or_key("Requirement") {
             Some(Expr::Record(req)) => req.attrs.into_iter().collect(),
             _ => vec![],
         };
-        if attrs.is_empty() {
+        if is_poly {
+            // `It[Int]`, as in `write_classdef`
+            self.load_module_if_not("_erg_type");
+            push_indent(out, self.level + 1);
+            out.push_str("__class_getitem__ = classmethod(GenericAlias)\n");
+        } else if attrs.is_empty() {
             push_indent(out, self.level + 1);
             out.push_str("pass\n");
         }
@@ -2540,14 +2546,13 @@ impl PyScriptGenerator {
     }
 
     /// The expression the superclass of a `Subclass` is referred to by: the `Super`
-    /// argument of `Inherit` when it is a name, else the class's own name.
+    /// argument of `Inherit` when it is a name (or `B(Int)`), else the class's own name.
     fn sup_class_expr(obj: &GenTypeObj, require_or_sup: Option<Box<Expr>>) -> Option<Expr> {
         let GenTypeObj::Subclass(sub) = obj else {
             return None;
         };
         require_or_sup
-            .map(|expr| *expr)
-            .filter(|expr| expr.is_acc())
+            .and_then(|expr| expr.into_class_acc(sub.sup.typ()))
             .or_else(|| Expr::try_from_type(sub.sup.typ().derefine()).ok())
     }
 

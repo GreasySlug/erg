@@ -1276,7 +1276,7 @@ impl Context {
                 class,
             )));
         };
-        class_ctx.register_supertrait(trait_.clone(), &trait_ctx);
+        class_ctx.register_supertraits_of(trait_.clone(), &trait_ctx);
         Ok(())
     }
 
@@ -2573,50 +2573,60 @@ impl Context {
                 }
             }
             GenTypeObj::Subtrait(_) => {
-                if generator.typ().is_monomorphic() {
-                    let super_classes = generator
-                        .base_or_sup()
-                        .map_or(vec![], |t| vec![t.typ().clone()]);
-                    // let super_traits = generator.impls.iter().map(|to| to.typ().clone()).collect();
-                    let mut ctx = Self::mono_trait(
+                let is_mono = generator.typ().is_monomorphic();
+                let mut ctx = if is_mono {
+                    Self::mono_trait(
                         generator.typ().qual_name(),
                         self.cfg.clone(),
                         self.shared.clone(),
                         2,
                         self.level,
-                    );
-                    let additional = if let Some(TypeObj::Builtin {
-                        t: Type::Record(additional),
-                        ..
-                    }) = generator.additional()
-                    {
-                        Some(additional)
-                    } else {
-                        None
-                    };
-                    let res = if let Some(additional) = additional {
-                        self.register_instance_attrs(&mut ctx, additional, call)
-                    } else {
-                        Ok(())
-                    };
-                    for sup in super_classes.into_iter() {
-                        if let Some(sup_ctx) = self.get_nominal_type_ctx(&sup) {
-                            ctx.register_supertrait(sup, sup_ctx);
-                        } else {
-                            log!(err "{sup} not found");
-                        }
-                    }
-                    let res2 = self.register_gen_mono_type(ident, generator, ctx, Const);
-                    concat_result(res, res2)
-                } else {
-                    feature_error!(
-                        CompileErrors,
-                        CompileError,
-                        self,
-                        ident.loc(),
-                        "polymorphic trait definition"
                     )
+                } else {
+                    let params = generator
+                        .typ()
+                        .typarams()
+                        .into_iter()
+                        .map(|tp| {
+                            let name = tp.qual_name().unwrap_or(Str::ever("_"));
+                            ParamSpec::named_nd(name, self.get_tp_t(&tp).unwrap_or(Type::Obj))
+                        })
+                        .collect();
+                    Self::poly_trait(
+                        generator.typ().qual_name(),
+                        params,
+                        self.cfg.clone(),
+                        self.shared.clone(),
+                        2,
+                        self.level,
+                    )
+                };
+                let res = if let Some(TypeObj::Builtin {
+                    t: Type::Record(additional),
+                    ..
+                }) = generator.additional()
+                {
+                    self.register_instance_attrs(&mut ctx, additional, call)
+                } else {
+                    Ok(())
+                };
+                // `Subsume A and B` has both as its supertraits
+                for sup in generator.base_or_sup().map_or(vec![], |t| t.typ().ands()) {
+                    if let Some(sup_ctx) = self.get_nominal_type_ctx(&sup) {
+                        ctx.register_supertraits_of(sup, sup_ctx);
+                    } else {
+                        log!(err "{sup} not found");
+                    }
                 }
+                let res2 = if is_mono {
+                    self.register_gen_mono_type(ident, generator, ctx, Const)
+                } else {
+                    // see the case of `Trait`; the variables are shared with the supertraits, too
+                    generator.typ().lift();
+                    let _ = self.generalize_t(generator.typ().clone());
+                    self.register_gen_poly_type(ident, generator, ctx, Const)
+                };
+                concat_result(res, res2)
             }
             GenTypeObj::Patch(_) => {
                 if generator.typ().is_monomorphic() {
@@ -2714,12 +2724,23 @@ impl Context {
                         continue;
                     }
                 };
-                ctx.register_superclass(sup, sup_ctx);
+                ctx.register_superclasses_of(sup, sup_ctx);
             }
             let mut methods =
                 Self::methods(None, self.cfg.clone(), self.shared.clone(), 2, self.level);
             if let Some(sup) = generator.base_or_sup() {
+                // what the constructor of the superclass takes
+                let sup_call_t = self.get_nominal_type_ctx(sup.typ()).and_then(|ctx| {
+                    let vi = ctx.get_class_member(&VarName::from_static("__call__"), ctx)?;
+                    Some(vi.t.clone().specialize(&ctx.typ, sup.typ()))
+                });
+                let applied_base = sup_call_t
+                    .as_ref()
+                    .filter(|_| matches!(sup.typ(), Type::Poly { .. }))
+                    .and_then(|t| Some(t.non_default_params()?.first()?.typ().clone()));
                 let param_t = match sup {
+                    // `B(Int)`
+                    TypeObj::Builtin { .. } if applied_base.is_some() => applied_base.as_ref(),
                     TypeObj::Builtin { t, .. } => Some(t),
                     TypeObj::Generated(t) => t.base_or_sup().map(|t| t.typ()),
                 };
@@ -2765,16 +2786,14 @@ impl Context {
                                 .map_or(vec![], |t| vec![ParamTy::Pos(t)]);
                             (nd_params, None, vec![], None)
                         } else {
-                            self.get_nominal_type_ctx(sup.typ())
-                                .and_then(|ctx| {
-                                    ctx.get_class_member(&VarName::from_static("__call__"), ctx)
-                                })
-                                .and_then(|vi| {
+                            sup_call_t
+                                .as_ref()
+                                .and_then(|t| {
                                     Some((
-                                        vi.t.non_default_params()?.clone(),
-                                        vi.t.var_params().cloned(),
-                                        vi.t.default_params()?.clone(),
-                                        vi.t.kw_var_params().cloned(),
+                                        t.non_default_params()?.clone(),
+                                        t.var_params().cloned(),
+                                        t.default_params()?.clone(),
+                                        t.kw_var_params().cloned(),
                                     ))
                                 })
                                 .unwrap_or((vec![], None, vec![], None))
@@ -2806,17 +2825,19 @@ impl Context {
                     } else {
                         self.get_nominal_type_ctx(sup.typ())
                             .and_then(|ctx| {
-                                ctx.get_class_member(&VarName::from_static("new"), ctx)
+                                let vi = ctx
+                                    .get_class_member(&VarName::from_static("new"), ctx)
                                     .or_else(|| {
                                         ctx.get_class_member(&VarName::from_static("__call__"), ctx)
-                                    })
+                                    })?;
+                                Some(vi.t.clone().specialize(&ctx.typ, sup.typ()))
                             })
-                            .and_then(|vi| {
+                            .and_then(|t| {
                                 Some((
-                                    vi.t.non_default_params()?.clone(),
-                                    vi.t.var_params().cloned(),
-                                    vi.t.default_params()?.clone(),
-                                    vi.t.kw_var_params().cloned(),
+                                    t.non_default_params()?.clone(),
+                                    t.var_params().cloned(),
+                                    t.default_params()?.clone(),
+                                    t.kw_var_params().cloned(),
                                 ))
                             })
                             .unwrap_or((vec![], None, vec![], None))

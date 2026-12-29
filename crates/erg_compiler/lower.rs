@@ -4382,6 +4382,32 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         Ok(())
     }
 
+    /// The requirements of a polymorphic trait are written with its own type parameters:
+    /// `It T = Trait { .nxt = (self: Self) -> T }`. For `Seq U = Subsume It(U)`, those of the
+    /// supertrait `It(U)` are `(self: It(U)) -> Int` if it is `Seq(Int)` that is implemented.
+    fn specialize_trait_decls(
+        mut decls: Dict<VarName, VarInfo>,
+        def_t: &Type,
+        sup: &Type,
+        applied: &Type,
+    ) -> Dict<VarName, VarInfo> {
+        if def_t == sup || def_t.is_monomorphic() || sup.qual_name() != def_t.qual_name() {
+            return decls;
+        }
+        let self_t = mono(def_t.qual_name());
+        for vi in decls.values_mut() {
+            // that of a builtin trait has variables of its own
+            if matches!(vi.t, Type::Quantified(_)) {
+                continue;
+            }
+            vi.t = mem::take(&mut vi.t)
+                .specialize(def_t, applied)
+                .replace(applied, sup)
+                .replace(&self_t, sup);
+        }
+        decls
+    }
+
     fn check_methods_compatibility(
         &self,
         impl_trait: &Type,
@@ -4437,7 +4463,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                             for methods in &ctx.methods_list {
                                 super_impls.extend(methods.locals.keys());
                             }
-                            retained_decls(ctx, &super_impls)
+                            let decls = retained_decls(ctx, &super_impls);
+                            // `It(U)` of `Seq(U)` is `It(Int)` for `C|<: Seq(Int)|`
+                            let applied = sup.clone().specialize(trait_type, impl_trait);
+                            Self::specialize_trait_decls(decls, &ctx.typ, &sup, &applied)
                         });
                 (sup, decls)
             })

@@ -3412,6 +3412,21 @@ impl Expr {
         }
     }
 
+    /// The class as an accessor, if it is referred to by one: `B`, or `B` of `B(Int)` if `class` is
+    /// a user-defined one (the type parameters mean nothing at run time)
+    pub fn into_class_acc(self, class: &Type) -> Option<Self> {
+        match self {
+            acc if acc.is_acc() => Some(acc),
+            Self::Call(call) if class.qual_name() != class.local_name() => match call.attr_name {
+                Some(attr) => Some(Self::Accessor(Accessor::Attr(Attribute::new(
+                    *call.obj, attr,
+                )))),
+                None => Some(*call.obj).filter(|obj| obj.is_acc()),
+            },
+            _ => None,
+        }
+    }
+
     pub fn is_acc(&self) -> bool {
         match self {
             Self::Accessor(_) => true,

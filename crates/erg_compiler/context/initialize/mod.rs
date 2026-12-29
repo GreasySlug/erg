@@ -1058,9 +1058,29 @@ impl Context {
         unique_in_place(&mut self.super_traits);
     }
 
-    pub(crate) fn register_supertrait(&mut self, sup: Type, sup_ctx: &Context) {
-        self.super_traits.push(sup);
-        self.super_traits.extend(sup_ctx.super_traits.clone());
+    /// Registers `sup` and the supertraits of it. Those are kept in terms of the type parameters
+    /// of its definition: with `Seq T = Subsume Iter(T)`, a supertrait of `Seq(Int)` is `Iter(Int)`.
+    pub(crate) fn register_supertraits_of(&mut self, sup: Type, sup_ctx: &TypeContext) {
+        self.super_traits.push(sup.clone());
+        for super_trait in sup_ctx.super_traits.iter().cloned() {
+            self.super_traits
+                .push(super_trait.specialize(&sup_ctx.typ, &sup));
+        }
+        unique_in_place(&mut self.super_traits);
+    }
+
+    /// `register_supertraits_of` for a class
+    pub(crate) fn register_superclasses_of(&mut self, sup: Type, sup_ctx: &TypeContext) {
+        for super_trait in sup_ctx.super_traits.iter().cloned() {
+            self.super_traits
+                .push(super_trait.specialize(&sup_ctx.typ, &sup));
+        }
+        self.super_classes.push(sup.clone());
+        for super_class in sup_ctx.super_classes.iter().cloned() {
+            self.super_classes
+                .push(super_class.specialize(&sup_ctx.typ, &sup));
+        }
+        unique_in_place(&mut self.super_classes);
         unique_in_place(&mut self.super_traits);
     }
 

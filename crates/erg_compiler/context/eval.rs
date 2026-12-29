@@ -721,7 +721,7 @@ impl Context {
         })
     }
 
-    fn get_value_from_tv_cache(&self, ident: &Identifier) -> Option<ValueObj> {
+    pub(super) fn get_value_from_tv_cache(&self, ident: &Identifier) -> Option<ValueObj> {
         if let Some(val) = self.tv_cache.as_ref().and_then(|tv| {
             tv.get_tyvar(ident.inspect())
                 .map(|t| ValueObj::builtin_type(t.clone()))
@@ -1024,6 +1024,10 @@ impl Context {
                         .map_err(|(_val, _errs)| (TyParam::Failure, errs))?
                 }
             };
+            // `abc.Iterator(Int)`
+            if let Some(def) = Self::as_poly_type_def(&callee) {
+                return self.apply_poly_type(def, call);
+            }
             let ValueObj::Subr(subr) = callee else {
                 return Err((
                     TyParam::Failure,
@@ -1098,6 +1102,9 @@ impl Context {
                     )),
                 )),
             }?;
+            if let Some(def) = Self::as_poly_type_def(&callee) {
+                return self.apply_poly_type(def, call);
+            }
             // `C {.x = 1}` calls the class: its `__call__` is the constructor
             let callee = match callee {
                 ValueObj::Type(ref t) => {
@@ -1139,6 +1146,63 @@ impl Context {
             } else {
                 Err((tp, errs))
             }
+        }
+    }
+
+    /// `It` of `It T = Trait {...}`: a type that has to be given its parameters.
+    /// (Those of builtin types are subroutines.)
+    fn as_poly_type_def(callee: &ValueObj) -> Option<&GenTypeObj> {
+        let ValueObj::Type(TypeObj::Generated(generator)) = callee else {
+            return None;
+        };
+        let params = generator.typ().typarams();
+        let is_def = matches!(generator.typ(), Type::Poly { .. })
+            && params.iter().all(|param| param.has_unbound_var());
+        is_def.then_some(generator)
+    }
+
+    /// `It(Int)`
+    fn apply_poly_type(&self, def: &GenTypeObj, call: &Call) -> Failable<TyParam> {
+        let (args, mut errs) = match self.eval_args(&call.args) {
+            Ok(args) => (args, EvalErrors::empty()),
+            Err((args, es)) => (args, es),
+        };
+        let params = def.typ().typarams();
+        // the number and the types of the arguments are checked in lowering
+        let args = params
+            .iter()
+            .zip(args.pos_args)
+            .map(|(param, arg)| match param {
+                TyParam::Type(_) => match self.convert_value_into_type(arg) {
+                    Ok(t) => TyParam::t(t),
+                    Err(val) => TyParam::Value(val),
+                },
+                _ => TyParam::Value(arg),
+            })
+            .collect::<Vec<_>>();
+        if args.len() != params.len() {
+            errs.push(EvalError::args_missing_error(
+                self.cfg.input.clone(),
+                line!() as usize,
+                call.loc(),
+                &def.typ().local_name(),
+                self.caused_by(),
+                params[args.len()..]
+                    .iter()
+                    .map(|param| param.qual_name().unwrap_or(Str::ever("_")))
+                    .collect(),
+            ));
+            return Err((TyParam::Failure, errs));
+        }
+        let t = poly(def.typ().qual_name(), args);
+        let val = TyParam::Value(ValueObj::Type(TypeObj::Builtin {
+            t,
+            meta_t: def.meta_type(),
+        }));
+        if errs.is_empty() {
+            Ok(val)
+        } else {
+            Err((val, errs))
         }
     }
 

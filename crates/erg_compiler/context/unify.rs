@@ -843,6 +843,38 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
         match (sub_pred, sup_pred) {
             (Pred::Const(_), Pred::Const(_)) => Ok(()),
             (Pred::Value(sub), Pred::Value(sup)) => self.sub_unify_value(sub, sup),
+            // {T: Type | T == Int} <: {T: Type | T == ?T}: the values are the same, so `?T` is `Int`,
+            // not just a supertype of it
+            (
+                Pred::Equal {
+                    rhs: TyParam::Type(sub),
+                    ..
+                },
+                Pred::Equal {
+                    rhs: TyParam::Type(sup),
+                    ..
+                },
+            ) => {
+                let is_linkable = |sup: &Type| {
+                    sup.as_free().is_some_and(|fv| {
+                        fv.is_unbound()
+                            && !fv.is_generalized()
+                            && fv.level() >= Some(self.ctx.level)
+                    }) && !sub.contains_type(sup)
+                };
+                // not with `sub_unify`, which may link `sub` to `sup`
+                let is_unbounded = sup
+                    .as_free()
+                    .and_then(|fv| fv.get_subsup())
+                    .is_some_and(|(l, r)| l == Never && r == Obj);
+                if !(is_unbounded && is_linkable(sup)) {
+                    self.sub_unify(sub, sup)?;
+                }
+                if is_linkable(sup) {
+                    sup.link(sub, self.undoable);
+                }
+                Ok(())
+            }
             (Pred::Equal { rhs, .. }, Pred::Equal { rhs: rhs2, .. })
             | (Pred::GreaterEqual { rhs, .. }, Pred::GreaterEqual { rhs: rhs2, .. })
             | (Pred::LessEqual { rhs, .. }, Pred::LessEqual { rhs: rhs2, .. })
@@ -1954,6 +1986,12 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
             // {Int} <: Obj -> Int
             (Refinement(_), Subr(_) | Quantified(_))
                 if maybe_sub.is_singleton_refinement_type() => {}
+            // `Eq and Hash`: {T: Type | T == ?T and ?U} <: TraitType
+            // What the value is has been judged above; the class of the refinement (`Type`)
+            // says less than the value and must not be judged in its place.
+            (Refinement(sub), TraitType | ClassType)
+                if matches!(sub.pred.as_ref(), Predicate::Equal { rhs, .. }
+                    if self.ctx.convert_tp_into_type(rhs.clone()).is_ok()) => {}
             // {I: Int | I >= 1} <: Nat == {I: Int | I >= 0}
             (Refinement(_), sup) => {
                 let sup = sup.clone().into_refinement();

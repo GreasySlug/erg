@@ -1,0 +1,67 @@
+# A user-defined polymorphic type is applied in an expression, too, not only in a type specification
+.It|T: Type| = Trait { .nxt = (self: Self) -> T }
+.Iter|T: Type| = Trait { .itr = (self: Self) -> .It(T) }
+.Con = Trait { .has = (self: Self, x: Int) -> Bool }
+
+# the traits joined with `and` are all supertraits
+.EqHash = Subsume Eq and Hash
+.Sub1|T: Type| = Subsume .It(T)
+# this `T` is not the type variable `T` of `and`
+.Sub3|T: Type| = Subsume .It(T) and .Con and .Iter(T)
+.Two|T: Type| = Subsume .It(T), Additional := { .two = (self: Self) -> T }
+
+C = Class { .n = Int }, Impl := .It(Int)
+C|<: .It(Int)|.
+    nxt self = self.n
+
+D = Class { .n = Int }
+D|<: .Sub3(Int)|.
+    nxt self = self.n + 1
+    has self, x = self.n == x
+    itr self = C.new { .n = self.n }
+
+E = Class { .s = Str }
+E|<: .Two(Str)|.
+    nxt self = self.s
+    two self = self.s + self.s
+
+nxt|T: Type|(x: .It(T)): T = x.nxt()
+itr|T: Type|(x: .Iter(T)): T = x.itr().nxt()
+has(x: .Con): Bool = x.has 3
+every|T: Type|(x: .Sub3(T)): T = x.nxt()
+two|T: Type|(x: .Two(T)): T = x.two()
+
+d = D.new { .n = 3 }
+e = E.new { .s = "e" }
+n: Int = nxt d
+s: Str = nxt e
+assert n == 4
+assert s == "e"
+assert itr(d) == 3
+assert has d
+assert every(d) == 4
+assert two(e) == "ee"
+assert nxt(C.new { .n = 7 }) == 7
+
+# another name of the applied type
+IntIt = .It(Int)
+F = Class { .n = Int }
+F|<: IntIt|.
+    nxt self = self.n
+first(x: IntIt): Int = x.nxt()
+assert first(F.new { .n = 5 }) == 5
+
+# classes
+B|T: Type| = Class { .v = T }
+B(T).
+    get(self): T = self.v
+IntB = B(Int)
+assert IntB.new({ .v = 1 }).v == 1
+G = Inherit B(Int)
+H = Inherit B(Int), Additional := { .w = Str }
+g = G.new { .v = 2 }
+m: Int = g.get()
+assert m == 2
+h = H.new { .v = 3; .w = "w" }
+assert h.get() == 3
+assert h.w == "w"

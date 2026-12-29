@@ -3286,6 +3286,24 @@ impl Context {
         }
     }
 
+    /// `{T}` if `expr` is a type variable `T`: as a variable it is just a `Type`,
+    /// which does not say what `It(T)` is.
+    fn type_var_singleton(&self, expr: &hir::Expr) -> Option<Type> {
+        let hir::Expr::Accessor(hir::Accessor::Ident(ident)) = expr else {
+            return None;
+        };
+        if ident.ref_t() != &Type::Type {
+            return None;
+        }
+        let ValueObj::Type(t) = self.get_value_from_tv_cache(&ident.raw)? else {
+            return None;
+        };
+        Some(crate::ty::constructors::tp_enum(
+            Type::Type,
+            set! { TyParam::t(t.typ().clone()) },
+        ))
+    }
+
     fn substitute_pos_arg(
         &self,
         callee: &hir::Expr,
@@ -3295,7 +3313,8 @@ impl Context {
         param: &ParamTy,
         passed_params: &mut Set<Str>,
     ) -> TyCheckResult<()> {
-        let arg_t = arg.ref_t();
+        let ty_var_t = self.type_var_singleton(arg);
+        let arg_t = ty_var_t.as_ref().unwrap_or(arg.ref_t());
         let param_t = param.typ();
         if let Some(name) = param.name() {
             if passed_params.contains(name) {

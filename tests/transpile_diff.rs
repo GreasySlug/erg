@@ -330,6 +330,7 @@ f(1, 2, a := 4)
         "mut_conversion",
         include_str!("should_ok/mut_conversion.er"),
     ),
+    ("mut_pattern", include_str!("should_ok/mut_pattern.er")),
     ("poly_subsume", include_str!("should_ok/poly_subsume.er")),
     (
         "glue_patch_dispatch",

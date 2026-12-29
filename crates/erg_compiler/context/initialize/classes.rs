@@ -6086,18 +6086,48 @@ impl Context {
                 Const,
                 Some(FUNC_OBJECT),
             );
-            self.register_builtin_type(mono(MUT_INT), int_mut, vis.clone(), Const, Some(FUNC_INT));
-            self.register_builtin_type(mono(MUT_NAT), nat_mut, vis.clone(), Const, Some(NAT));
+            self.register_builtin_type(
+                mono(MUT_INT),
+                int_mut,
+                vis.clone(),
+                Const,
+                mono(MUT_INT).builtin_mut_class_py_name(),
+            );
+            self.register_builtin_type(
+                mono(MUT_NAT),
+                nat_mut,
+                vis.clone(),
+                Const,
+                mono(MUT_NAT).builtin_mut_class_py_name(),
+            );
             self.register_builtin_type(
                 mono(MUT_FLOAT),
                 float_mut,
                 vis.clone(),
                 Const,
-                Some(FUNC_FLOAT),
+                mono(MUT_FLOAT).builtin_mut_class_py_name(),
             );
-            self.register_builtin_type(mono(MUT_RATIO), ratio_mut, vis.clone(), Const, Some(RATIO));
-            self.register_builtin_type(mono(MUT_BOOL), bool_mut, vis.clone(), Const, Some(BOOL));
-            self.register_builtin_type(mono(MUT_STR), str_mut, vis, Const, Some(STR));
+            self.register_builtin_type(
+                mono(MUT_RATIO),
+                ratio_mut,
+                vis.clone(),
+                Const,
+                mono(MUT_RATIO).builtin_mut_class_py_name(),
+            );
+            self.register_builtin_type(
+                mono(MUT_BOOL),
+                bool_mut,
+                vis.clone(),
+                Const,
+                mono(MUT_BOOL).builtin_mut_class_py_name(),
+            );
+            self.register_builtin_type(
+                mono(MUT_STR),
+                str_mut,
+                vis,
+                Const,
+                mono(MUT_STR).builtin_mut_class_py_name(),
+            );
             self.register_builtin_type(
                 mono(NAMED_PROC),
                 named_proc,

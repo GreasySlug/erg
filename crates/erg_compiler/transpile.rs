@@ -1327,6 +1327,7 @@ impl PyScriptGenerator {
                     | "List!" => {
                         self.load_builtin_types_if_not();
                     }
+                    "Ratio!" => self.load_ratio_if_not(),
                     _ => {}
                 }
                 let name = Self::transpile_ident(ident);

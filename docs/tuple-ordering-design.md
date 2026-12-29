@@ -121,7 +121,7 @@ TypeError: the 2nd elements of the tuples cannot be compared: Nat and Str
 
 ## 残る穴
 
-最後のもの以外は、検査を通って実行時に `TypeError` になる。
+どれも検査を通って実行時に `TypeError` になる。
 
 - **長いタプルを短いタプルの型で受け取った場合。** Erg では `(Int, Int, Str)` が `(Int, Int)` の部分型なので、
   `f(x: (Int, Int), y: (Int, Int)) = x < y` に `(1, 2, "a")` と `(1, 2, 3)` を渡すと、見えない 3 番目で落ちる。
@@ -129,8 +129,6 @@ TypeError: the 2nd elements of the tuples cannot be compared: Nat and Str
 - **`x: Ord, y: Ord` の比較。** `f(1, "a")` は今も検査を通る。タプルが `Ord` になるので、タプルでも起きる。
 - **`max((1, 2), (1, "a"))`。** 1 つ目の引数を iterable、2 つ目を `default` とみなす多重定義が選ばれる。
   `max([1], 3)` も同じ理由で今から落ちる。Python の `default` はキーワード専用なので、`max` の型の問題として別に直す。
-
-- **`(1, 2.5) < (1, "a")` でコンパイラが落ちる。** `2.5 < "a"` でスタックがあふれる既存の不具合による。別に直す。
 
 ## 対象外
 

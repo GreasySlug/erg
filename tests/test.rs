@@ -1111,6 +1111,11 @@ fn exec_pyimport_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_ratio_mismatch_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/ratio_mismatch.er", 0, 6)
+}
+
+#[test]
 fn exec_recursive_const_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/recursive_const.er", 0, 3)
 }

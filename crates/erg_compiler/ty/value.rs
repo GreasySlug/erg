@@ -2087,6 +2087,8 @@ impl ValueObj {
             (l, Self::PlusEpsilon(r)) => l.try_cmp(r)
                 .map(|o| if matches!(o, Ordering::Equal) { Ordering::Greater } else { o }),
             */
+            // a ratio and what is not a number; `try_eq` would ask this function again
+            (Self::Ratio(..), _) | (_, Self::Ratio(..)) => None,
             (_s, _o) => {
                 if let Some(ValueObj::Bool(b)) = _s.clone().try_eq(_o.clone()) {
                     if b { Some(Ordering::Equal) } else { None }

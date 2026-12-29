@@ -1,0 +1,7 @@
+# comparing the value of a ratio with what is not a number used to overflow the stack
+discard(2.5 < "a")
+discard("a" == 2.5)
+discard(2.5 != Int)
+discard([2.5, "a"])
+discard(max(2.5, "a"))
+discard((1, 2.5) < (1, "a"))

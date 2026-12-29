@@ -1,7 +1,8 @@
 # タプルの大小比較 設計書
 
 状態: 段階 1 は実装済み(`tuple_implements_ord`、`unify_ordered_tuples`。テストは `tests/should_ok/tuple_ord.er` と
-`tests/should_err/tuple_ord.er`)。段階 2 と 3 は未着手。
+`tests/should_err/tuple_ord.er`)。段階 2 も実装済み(`availability.rs` の `compare_version`、テストは
+`tests/version_availability.rs` の `guarded`)。段階 3 は未着手。
 
 ## ゴール
 
@@ -66,6 +67,9 @@ if! sys.version_info >= (3, 13), do!:   # 型検査を通り、バージョン�
 - **型変数を含む型に `derefine` を使わない。** 型変数が複製され、制約が元の変数に届かない。
 
 この方式の試作では、型変数を含む例も、タプルを使わない `x < y` と同じ結果になった。
+
+タプルとの大小比較では、`if x < (1, 3)` の中で `x` の型を絞り込まない(`cmp_guard_operand`, lower.rs)。
+絞り込みは右辺の型 `(Nat, Nat)` を `x` に与えるので、`x` が `(1, 2.5)` なら `2.5` が `2` に変換されてしまう。
 
 ### 3. エラーメッセージ
 

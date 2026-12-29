@@ -330,6 +330,114 @@ fn guarded() {
             0,
             0,
         ),
+        // the whole of it, which is longer than `(3, 13)`
+        (
+            "if! sys.version_info >= (3, 13), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info > (3, 13), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! not((3, 13) <= sys.version_info), do!:\n    print! d.removed(1)\n",
+            0,
+            0,
+        ),
+        (
+            "if! not(sys.version_info < (3, 13)), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info > (3, 12, 9, \"final\", 0), do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+        (
+            "if! sys.version_info >= (3, 13, 1), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info >= (4,), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info >= (3,), do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+        (
+            "if! sys.version_info >= (3, 12), do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+        (
+            "if! sys.version_info <= (3, 12), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info == (3, 12), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info != (3, 12), do!:\n    print! d.New\n",
+            1,
+            0,
+        ),
+        (
+            "{version_info;} = sys\nif! version_info >= (3, 13), do!:\n    print! d.New\n",
+            0,
+            0,
+        ),
+        // `d.removed` is missing in 3.13
+        (
+            "if! sys.version_info < (3, 13), do!:\n    print! d.removed(1)\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info <= (3, 13), do!:\n    print! d.removed(1)\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info == (3, 13), do!:\n    print! d.removed(1)\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info >= (3, 13), do!:\n    print! d.removed(1)\n",
+            0,
+            1,
+        ),
+        // it depends on the micro version
+        (
+            "if! sys.version_info >= (3, 13, 1), do!:\n    print! d.removed(1)\n",
+            0,
+            1,
+        ),
+        (
+            "if! sys.version_info < (3, 13, 1), do!:\n    print! d.removed(1)\n",
+            0,
+            1,
+        ),
+        (
+            "if! sys.version_info < (3, 12, 1), do!:\n    print! d.removed(1)\n",
+            0,
+            0,
+        ),
+        (
+            "if! sys.version_info >= (3, 13):\n    do!: print! d.New\n    do!: print! d.removed(1)\n",
+            0,
+            0,
+        ),
         // both branches, each with what only its versions have
         (
             "if! sys.version_info.minor >= 13:\n    do!: print! d.New\n    do!: print! d.removed(1)\n",

@@ -1,5 +1,7 @@
 //! `@since("3.13")` / `@until("3.12")`: the versions of Python a declaration of a
 //! `.d.er` file is about. See `docs/version-availability-design.md`.
+use std::cmp::Ordering;
+
 use erg_common::dict::Dict;
 use erg_common::error::Location;
 use erg_common::python_util::VersionRange;
@@ -265,18 +267,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     }
 
     fn version_comparison(&self, bin: &hir::BinOp) -> Option<bool> {
-        let (part, number, flipped) = match (VersionPart::of(&bin.lhs), VersionPart::of(&bin.rhs)) {
-            (Some(part), None) => (part, literal_number(&bin.rhs)?, false),
-            (None, Some(part)) => (part, literal_number(&bin.lhs)?, true),
-            _ => return None,
+        let ord = match VersionPart::of(&bin.lhs) {
+            Some(part) => self.compare_version(part, &bin.rhs)?,
+            None => self
+                .compare_version(VersionPart::of(&bin.rhs)?, &bin.lhs)?
+                .reverse(),
         };
-        let target = self.cfg.python_version()?;
-        let version = match part {
-            VersionPart::Major => target.major,
-            VersionPart::Minor => target.minor?,
-        };
-        let ord = u64::from(version).cmp(&number);
-        let ord = if flipped { ord.reverse() } else { ord };
         match bin.op.kind {
             TokenKind::DblEq => Some(ord.is_eq()),
             TokenKind::NotEq => Some(ord.is_ne()),
@@ -285,6 +281,34 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             TokenKind::Gre => Some(ord.is_gt()),
             TokenKind::GreEq => Some(ord.is_ge()),
             _ => None,
+        }
+    }
+
+    /// Compares (a part of) the target version with a constant.
+    /// `None` if it depends on more than the minor version (`(3, 13, 1)`).
+    fn compare_version(&self, part: VersionPart, constant: &hir::Expr) -> Option<Ordering> {
+        let target = self.cfg.python_version()?;
+        let version = [u64::from(target.major), u64::from(target.minor?)];
+        match part {
+            VersionPart::Whole => {
+                let hir::Expr::Tuple(hir::Tuple::Normal(tuple)) = constant else {
+                    return None;
+                };
+                let elems = &tuple.elems.pos_args;
+                let numbers = elems
+                    .iter()
+                    .take(version.len())
+                    .map(|elem| literal_number(&elem.expr))
+                    .collect::<Option<Vec<_>>>()?;
+                match version[..numbers.len()].cmp(&numbers[..]) {
+                    // `version_info` has 5 elements: (3, 13, 0, ...) > (3, 13)
+                    Ordering::Equal if elems.len() <= version.len() => Some(Ordering::Greater),
+                    Ordering::Equal => None,
+                    ord => Some(ord),
+                }
+            }
+            VersionPart::Major => Some(version[0].cmp(&literal_number(constant)?)),
+            VersionPart::Minor => Some(version[1].cmp(&literal_number(constant)?)),
         }
     }
 
@@ -300,14 +324,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
 /// What a condition can ask about the version. (Not the micro version: programs run on
 /// others than the one compiled with.)
 enum VersionPart {
+    /// `sys.version_info`
+    Whole,
+    /// `sys.version_info.major`, `sys.version_info[0]`
     Major,
+    /// `sys.version_info.minor`, `sys.version_info[1]`
     Minor,
 }
 
 impl VersionPart {
-    /// `sys.version_info.minor` or `sys.version_info[1]`
     fn of(expr: &hir::Expr) -> Option<Self> {
         match expr {
+            expr if is_version_info(expr) => Some(Self::Whole),
             hir::Expr::Accessor(hir::Accessor::Attr(attr)) if is_version_info(&attr.obj) => {
                 match &attr.ident.inspect()[..] {
                     "major" => Some(Self::Major),

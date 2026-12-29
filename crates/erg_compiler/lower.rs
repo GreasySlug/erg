@@ -1637,11 +1637,20 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     /// `expr_to_tp` would mis-read `Float(..)` as a type application, producing a
     /// bogus `ClassType`-based guard. Returning `None` skips the narrowing
     /// refinement, leaving the comparison as a plain `Bool`.
+    ///
+    /// Nor is there anything to learn from a tuple: what is less than `(1, 3)` may be
+    /// `(1, 2.5)` or `(1, 2, "a")`, neither of which is a `(Nat, Nat)`.
     fn cmp_guard_operand(&self, expr: &ast::Expr) -> Option<TyParam> {
         if matches!(expr, ast::Expr::Call(_)) {
             return None;
         }
-        self.module.context.expr_to_tp(expr.clone()).ok()
+        let operand = self.module.context.expr_to_tp(expr.clone()).ok()?;
+        let is_tuple = self
+            .module
+            .context
+            .convert_type_to_tuple_type(self.cmp_guard_base(&operand))
+            .is_ok();
+        (!is_tuple).then_some(operand)
     }
 
     fn get_bin_guard_type(&self, op: &Token, lhs: &ast::Expr, rhs: &ast::Expr) -> Option<Type> {

@@ -167,8 +167,8 @@ ELS は `warns` を診断として出すので、追加の対応は要らない�
 「真・偽・不明」で評価し、実行されない式を lowering する間だけ警告を止める
 (`unreachable_depth`)。
 
-- 条件として読むのは `sys.version_info.major` / `.minor`(`[0]` / `[1]`)と整数リテラルの比較と、
-  その `and` / `or` / `not`。`{version_info;} = pyimport "sys"` のような別名でもよい。
+- 条件として読むのは `sys.version_info.major` / `.minor`(`[0]` / `[1]`)と整数リテラルの比較、
+  `sys.version_info` とタプルの比較(`sys.version_info >= (3, 13)`)と、その `and` / `or` / `not`。`{version_info;} = pyimport "sys"` のような別名でもよい。
 - 実行されない式になりうるのは、`if` / `if!` の両方の枝と、`and` / `or` の右辺(短絡評価される)。
 - 型検査は実行されない枝でも行う。止めるのはバージョンの警告だけ。
 
@@ -178,8 +178,8 @@ ELS は `warns` を診断として出すので、追加の対応は要らない�
 - `assert` や、関数を途中で抜ける形
 - `match sys.version_info.minor:`
 
-`sys.version_info >= (3, 13)` は書けない(型エラー)。Erg ではタプルどうしの大小比較自体が
-型付けされていないため、`version_info` に限らない別の課題として扱う。
+`(3, 13, 1)` のようにマイクロ版まで指定した条件は、対象が 3.13 なら「不明」になる。
+タプルの大小比較そのものは `docs/tuple-ordering-design.md` を参照。
 
 これらが残っているので、警告はエラーに上げない。
 

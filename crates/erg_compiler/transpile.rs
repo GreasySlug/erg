@@ -1725,11 +1725,16 @@ impl PyScriptGenerator {
         push_indent(code, self.level);
         *code += &format!("match {subject}:\n");
         self.level += 1;
-        for (arm, pattern) in arms.into_iter().zip(patterns) {
+        let last = arms.len().saturating_sub(1);
+        for (i, (arm, pattern)) in arms.into_iter().zip(patterns).enumerate() {
             push_indent(code, self.level);
+            // Python refuses a pattern that matches anything unless it is the last one
+            // ("makes remaining patterns unreachable"); with a guard it is none
+            let guard = if i < last { " if True" } else { "" };
             *code += &match Self::match_param_name(&arm.params) {
-                Some(param) if pattern == "_" => format!("case {param}:\n"),
+                Some(param) if pattern == "_" => format!("case {param}{guard}:\n"),
                 Some(param) => format!("case ({pattern}) as {param}:\n"),
+                None if pattern == "_" => format!("case _{guard}:\n"),
                 None => format!("case {pattern}:\n"),
             };
             self.write_block(arm.body, op.clone(), code);

@@ -1212,6 +1212,22 @@ print! d
 ",
     ),
     // `?` and `return` in a loop body that is a function, and in `with!`
+    // an arm that matches anything, followed by another: Python refuses it without a guard
+    (
+        "match_catch_all_not_last",
+        "\
+x = 5
+r = match x:
+    a -> \"first \\{a}\"
+    _ -> \"second\"
+print! r
+s = match x:
+    1 -> \"one\"
+    _ -> \"any\"
+    2 -> \"two\"
+print! s
+",
+    ),
     ("early_exit", include_str!("should_ok/early_exit.er")),
     // an exception goes through the `__exit__` of the blocks it leaves
     (

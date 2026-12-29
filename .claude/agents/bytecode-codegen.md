@@ -24,10 +24,12 @@ HIR → codegen.rs → CodeObj → serialize.rs → .pyc
 
 ### Opcode Definitions
 - `crates/erg_common/opcode.rs` — `CommonOpcode` enum (shared names, 3.11/3.12 numeric values)
-- `crates/erg_common/opcodeNNN.rs` — Per-version opcode enums (e.g., `Opcode312`, `Opcode313`)
-- `crates/erg_common/opcode_set.rs` — `OpcodeSetVersion`: version dispatch (~50 methods returning `u8`)
+- `crates/erg_common/opcodes/generate.py` — run by a Python, writes its `opcodes/3.NN.txt` and `opcode_table.rs`
+- `crates/erg_common/opcode_table.rs` — **generated, never edited**: `Op` (every instruction name) and a table per version
+- `crates/erg_common/opcode_set.rs` — `OpcodeSetVersion`: a method per opcode, which looks the table up
+  - `Features`: what each version changed in the meaning of the instructions; the codegen branches on its fields, never on a version
   - `translate_common(u8) -> u8`: maps CommonOpcode values to 3.13+ values (identity for ≤3.12)
-  - `cache_entries_*()`: inline cache sizes per instruction per version
+  - `cache_entries_*()`: inline cache sizes, from the table
   - `encode_compare_arg()`: version-dependent COMPARE_OP argument encoding
 
 ### Code Generation
@@ -49,7 +51,7 @@ HIR → codegen.rs → CodeObj → serialize.rs → .pyc
 
 **`write_instr(u8)`** — for opcode_set method returns (e.g., `self.opcode_set.call()`). Already version-correct, no translation.
 
-These CANNOT be merged: 3.13 values collide with CommonOpcode values (e.g., `CommonOpcode::UNARY_NEGATIVE=11` vs `Opcode313::END_FOR=11`).
+These CANNOT be merged: 3.13 values collide with CommonOpcode values (e.g., `CommonOpcode::UNARY_NEGATIVE=11` vs `END_FOR=11` in 3.13).
 
 ## Version-Specific Pitfalls
 
@@ -81,7 +83,6 @@ These CANNOT be merged: 3.13 values collide with CommonOpcode values (e.g., `Com
 - COMPARE_OP encoding: `(cmp << 5) | mask` — unchanged from 3.13 (the `<<4`→`<<5` shift happened in 3.13)
 - FOR_ITER exhaustion → END_FOR (pops 1) + POP_ITER (jump target = END_FOR, not past POP_ITER); 3.13 used POP_TOP instead of POP_ITER
 - `edit_code(idx, CommonOpcode::NOP as usize)` writes raw 9 (=END_FOR in 3.14) — must use `translate_common()`
-- `emit_binop_instr_311()` hardcoded Opcode311 values — must use `opcode_set.*()` methods
 
 ### Python 3.15
 

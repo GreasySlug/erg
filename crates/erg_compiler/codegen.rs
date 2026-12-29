@@ -5,8 +5,8 @@
 //! Version-specific opcodes are selected via [`erg_common::opcode_set::OpcodeSetVersion`].
 //! Never branch on the version here: an opcode is `self.opcode_set.<name>()`, and a
 //! difference in what the instructions mean is a field of `self.opcode_set.features()`
-//! (`erg_common::opcode_set::Features`), so that adding a CPython version only requires
-//! updating `opcode_set.rs` and adding `opcodeNNN.rs` in `erg_common`.
+//! (`erg_common::opcode_set::Features`). The numbers come from `opcode_table.rs`, which
+//! `erg_common/opcodes/generate.py` writes.
 use std::collections::HashSet;
 use std::fmt;
 use std::process;

@@ -24,3 +24,38 @@
 .unquote: (string: Str or Bytes, encoding := Str, errors := Str) -> Str
 .unquote_plus: (string: Str, encoding := Str, errors := Str) -> Str
 .urljoin: (base: Str, url: Str, allow_fragments := Bool) -> Str
+.quote_from_bytes: (bs: Bytes, safe := Str or Bytes) -> Str
+.unquote_to_bytes: (string: Str or Bytes) -> Bytes
+.urlsplit: (urlstring: Str, scheme := Str, allow_fragments := Bool) -> NamedTuple {
+    .scheme = Str;
+    .netloc = Str;
+    .path = Str;
+    .query = Str;
+    .fragment = Str;
+    .username = Str or NoneType;
+    .password = Str or NoneType;
+    .hostname = Str or NoneType;
+    .port = Int or NoneType;
+}
+.urlunparse: (components: Iterable(Str)) -> Str
+.urlunsplit: (components: Iterable(Str)) -> Str
+.urldefrag: (url: Str) -> NamedTuple {
+    .url = Str;
+    .fragment = Str;
+}
+.parse_qsl: (
+    qs: Str,
+    keep_blank_values := Bool,
+    strict_parsing := Bool,
+    encoding := Str,
+    errors := Str,
+    max_num_fields := Nat or NoneType,
+    separator := Str,
+) -> [(Str, Str); _]
+.urlencode: (
+    query: {Obj: Obj} or Iterable((Obj, Obj)),
+    doseq := Bool,
+    safe := Str or Bytes,
+    encoding := Str or NoneType,
+    errors := Str or NoneType,
+) -> Str

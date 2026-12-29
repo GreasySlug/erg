@@ -25,7 +25,7 @@ kind!(x): Str =
         (_: Int) => "immutable int"
         _ => "other"
 i as Int! = !1
-f as Float! = !1
+f = !1.0f64
 assert kind!(!True) == "bool"
 assert kind!(!1) == "nat"
 assert kind!(i) == "int"

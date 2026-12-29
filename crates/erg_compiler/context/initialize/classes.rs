@@ -4382,7 +4382,9 @@ impl Context {
         /* Int! */
         let mut int_mut = Self::builtin_mono_class(MUT_INT, 2);
         int_mut.register_superclass(Int, int);
-        int_mut.register_superclass(mono(MUT_FLOAT), &float_mut);
+        // `Int! <: Ratio!`, as `Int <: Ratio`. It was `Float!`, which made an `Int!`, a
+        // `Nat!` and a `Bool!` a `Float`: `Float` is independent of the other numbers
+        int_mut.register_superclass(mono(MUT_RATIO), &ratio_mut);
         let t = pr_met(
             ref_mut(mono(MUT_INT), None),
             vec![],

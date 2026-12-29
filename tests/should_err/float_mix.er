@@ -19,3 +19,11 @@ print! g(1.5) # ERR
 
 h(n: Int): Int = n
 print! h(x) # ERR
+
+# a mutable integer is no `Float` either
+n = !1
+print! g(n) # ERR
+print! x + n # ERR
+print! n > x # ERR
+b = !True
+print! g(b) # ERR

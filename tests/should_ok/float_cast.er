@@ -15,3 +15,15 @@ assert f(float(0)) == 1
 # without a `Float`, numbers are mixed as before
 assert 1 + 2.5 == 3.5
 assert 2.5 > 1
+
+# a mutable integer is an `Int` and a `Ratio`
+ratio(r: Ratio): Ratio = r
+int_(i: Int): Int = i
+n = !1
+n.inc!()
+assert ratio(n) == 2
+assert int_(n) == 2
+assert n + 1 == 3
+y = !1.0f64
+y.update! v -> v + 1.0f64
+assert y > 1.5f64

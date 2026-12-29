@@ -1873,14 +1873,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             determined.then_some(t)
         };
         let (lhs, rhs) = (class_of(lhs)?, class_of(rhs)?);
-        // by name: `Nat!` is a subtype of `Float!`, and so of `Float`
-        let is_float = |t: &Type| matches!(&t.qual_name()[..], "Float" | "Float!");
-        let is_ratio = |t: &Type| {
-            matches!(
-                &t.qual_name()[..],
-                "Ratio" | "Int" | "Nat" | "Bool" | "Ratio!" | "Int!" | "Nat!" | "Bool!"
-            )
-        };
+        let ctx = &self.module.context;
+        let is_float = |t: &Type| ctx.subtype_of(t, &Type::Float);
+        let is_ratio = |t: &Type| ctx.subtype_of(t, &Type::Ratio);
         let mixed = (is_float(&lhs) && is_ratio(&rhs)) || (is_ratio(&lhs) && is_float(&rhs));
         mixed.then_some((lhs, rhs))
     }

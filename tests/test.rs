@@ -1980,7 +1980,7 @@ fn exec_float_cast() -> Result<(), ()> {
 
 #[test]
 fn exec_float_mix_err() -> Result<(), ()> {
-    expect_compile_failure("tests/should_err/float_mix.er", 0, 11)
+    expect_compile_failure("tests/should_err/float_mix.er", 0, 15)
 }
 
 #[test]

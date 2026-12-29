@@ -2289,6 +2289,7 @@ pub(crate) fn resolve_path_func(mut args: ValueArgs, ctx: &Context) -> EvalValue
         )
         .into());
     };
+    let path = ctx.path_of_module(path);
     Ok(ValueObj::Str(path.to_string_lossy().into()).into())
 }
 

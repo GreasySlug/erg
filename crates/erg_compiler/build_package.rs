@@ -607,6 +607,10 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
     ) -> Result<CompleteArtifact, IncompleteArtifact> {
         let cfg = self.cfg.copy();
         log!(info "Start dependency resolution process");
+        // The language server has no main module, and its paths are absolute
+        if self.cfg.mode != ErgMode::LanguageServer {
+            self.shared.names.set_main(self.cfg.input.path());
+        }
         let res = self.resolve(&mut ast, &cfg);
         debug_assert!(res.is_ok(), "{:?}", res.unwrap_err());
         log!(info "Dependency resolution process completed");
@@ -869,6 +873,7 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
                 .resolve_decl_path(path, cfg)
                 .or_else(|| cfg.input.resolve_real_path(path, cfg))
         };
+        let resolved = resolved.map(|path| self.shared.names.path_of(path));
         if resolved.is_some() {
             VFS.cache_path(cfg.input.clone(), path.to_path_buf(), resolved.clone());
         }
@@ -906,7 +911,9 @@ impl<ASTBuilder: ASTBuildable, HIRBuilder: Buildable>
         } else {
             None
         };
-        let root_import_path = root_path.and_then(|path| cfg.input.resolve_path(path, cfg));
+        let root_import_path = root_path
+            .and_then(|path| cfg.input.resolve_path(path, cfg))
+            .map(|path| self.shared.names.path_of(path));
         if let Some(root_import_path) = root_import_path.map(NormalizedPathBuf::from)
             && project_entry_dir_of(&root_import_path) != project_entry_dir_of(&from_path)
         {

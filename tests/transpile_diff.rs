@@ -1549,6 +1549,88 @@ hid = 3
     assert_eq!(transpiled.as_deref(), Ok(expected));
 }
 
+/// The main module is not loaded once more by what it imports, whatever path it is given by
+#[test]
+fn main_module_in_a_cycle() {
+    let files = [
+        (
+            "app/main.er",
+            "\
+b = import \"b\"
+.k = 1
+@Inheritable
+.C = Class { .n = Int }
+.C.
+    inc(self): module.C = module.C.new { .n = self.n + 1 }
+.R = Patch Int
+.R.
+    dbl self = self * 2
+.even(n: Int): Bool =
+    if n == 0:
+        do: True
+        do: b.odd(n - 1)
+print! b.y, b.f(), b.c.q, b.c.g(), .even(4), b.dd(4)
+print! b.inc2(.C.new { .n = 3 }).n, b.mk() in .C, module.k
+",
+        ),
+        (
+            "app/b.er",
+            "\
+a = import \"main\"
+.c = import \"sub/c\"
+.k = 5
+.y = module.k + 1
+.f() = a.k + module.k
+.odd(n: Int): Bool =
+    if n == 0:
+        do: False
+        do: a.even(n - 1)
+.dd(n: Int) = a.R.dbl n
+.inc2(x: a.C): a.C = x.inc().inc()
+.mk(): a.C = a.C.new { .n = 0 }
+",
+        ),
+        (
+            "app/sub/c.er",
+            "\
+a = import \"../main\"
+b = import \"../b\"
+.k = 9
+.q = module.k
+.g() = a.k + b.k + module.k
+",
+        ),
+        ("other/x.er", ""),
+    ];
+    let expected = "6 6 9 15 True 8\n5 True 1\n";
+    // by its absolute path
+    let (bytecode, transpiled) = package_outputs("main_cycle", &files);
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+    // by a relative path
+    let dir = tmp_path("main_cycle_relative").with_extension("");
+    for (file, source) in files {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    for (cwd, main) in [
+        ("app", "main.er"),
+        ("app", "./main.er"),
+        ("", "app/main.er"),
+        ("other", "../app/main.er"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+            .arg(main)
+            .current_dir(dir.join(cwd))
+            .output()
+            .expect("failed to run the compiler");
+        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, expected, "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn module_in_a_cycle() {
     let (bytecode, transpiled) = package_outputs(

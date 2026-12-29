@@ -1359,7 +1359,7 @@ impl Context {
         }
     }
 
-    fn init_module_consts(&mut self) {
+    pub(crate) fn init_module_consts(&mut self) {
         let vis = if PYTHON_MODE {
             Visibility::BUILTIN_PUBLIC
         } else {

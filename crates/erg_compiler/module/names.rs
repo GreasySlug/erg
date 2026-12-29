@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use erg_common::Str;
 use erg_common::dict::Dict;
@@ -17,6 +17,8 @@ pub struct SharedModuleNames(Shared<ModuleNames>);
 struct ModuleNames {
     names: Dict<NormalizedPathBuf, Str>,
     paths: Dict<Str, NormalizedPathBuf>,
+    /// The full path of the main module, and the one it was given by
+    main: Option<(PathBuf, PathBuf)>,
 }
 
 impl SharedModuleNames {
@@ -52,6 +54,26 @@ impl SharedModuleNames {
         this.names.insert(path.clone(), name.clone());
         this.paths.insert(name.clone(), path.clone());
         name
+    }
+
+    /// `path`: as the user wrote it. The module goes by it, in error messages too.
+    pub fn set_main(&self, path: &Path) {
+        let main = path.canonicalize().ok().and_then(|full| {
+            let is_same = NormalizedPathBuf::from(&full) == NormalizedPathBuf::from(path);
+            (!is_same).then(|| (full, path.to_path_buf()))
+        });
+        self.0.borrow_mut().main = main;
+    }
+
+    /// The path the module that an `import` was resolved to goes by. An `import` of the main
+    /// module, `main.er`, is resolved to `/foo/main.er`, and would load it as another module.
+    pub fn path_of(&self, resolved: PathBuf) -> PathBuf {
+        match &self.0.borrow().main {
+            Some((full, main)) if resolved.canonicalize().is_ok_and(|path| &path == full) => {
+                main.clone()
+            }
+            _ => resolved,
+        }
     }
 
     pub fn get(&self, path: &NormalizedPathBuf) -> Option<Str> {

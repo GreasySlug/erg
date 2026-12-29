@@ -803,6 +803,46 @@ impl Parser {
         self.fail(ParseError::unclosed_error(Self::errno(), loc, closer, ty))
     }
 
+    /// Fails because the arguments of a call, opened by `lparen`, do not go on with a `,`
+    /// or a `)` where the cursor is; the rest of the expression is skipped.
+    ///
+    /// If there is no matching `)` at all, that is what is reported, at `lparen`: a newline
+    /// is not a token inside parentheses, so the cursor can be anywhere below by now.
+    #[track_caller]
+    fn skip_and_throw_invalid_args_err<T>(&mut self, lparen: &Token) -> ParseResult<T> {
+        if self.paren_is_closed_ahead() {
+            let found = self.peek_kind().unwrap_or(EOF);
+            return self.skip_and_throw_invalid_seq_err(&[",", ")"], found);
+        }
+        self.next_expr();
+        let args = switch_lang!(
+            "japanese" => "引数リスト",
+            "simplified_chinese" => "参数列表",
+            "traditional_chinese" => "參數列表",
+            "english" => "argument list",
+        );
+        self.fail(ParseError::unclosed_error(
+            Self::errno(),
+            lparen.loc(),
+            ")",
+            args,
+        ))
+    }
+
+    /// Whether the innermost open parenthesis has its `)` at or after the cursor.
+    fn paren_is_closed_ahead(&self) -> bool {
+        let mut depth = 0usize;
+        for token in self.tokens.iter() {
+            match token.kind {
+                LParen => depth += 1,
+                RParen if depth == 0 => return true,
+                RParen => depth -= 1,
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Fails because a sequence continues with `found` where one of `expected` (an
     /// element, a closing bracket) should be; the rest of the expression is skipped.
     #[track_caller]
@@ -1152,6 +1192,7 @@ impl Parser {
     fn try_reduce_block(&mut self) -> ParseResult<Block> {
         trace!(self);
         let mut block = Block::with_capacity(2);
+        let errs_before = self.errs.len();
         // single line block
         if !self.cur_is(Newline) {
             let expr = self.try_reduce_expr(ExprCtx {
@@ -1217,7 +1258,10 @@ impl Parser {
                 }
             }
         }
-        if block.is_empty() {
+        if block.is_empty() && self.errs.len() > errs_before {
+            // the block is empty because of what has already been reported
+            Err(())
+        } else if block.is_empty() {
             let loc = if let Some(u) = self.peek() {
                 u.loc()
             } else {
@@ -1625,7 +1669,8 @@ impl Parser {
     /// # Errors
     ///
     /// Mixing the layouts: a `:` after `(`, or a comma inside the colon layout. A
-    /// parenthesized call whose `)` is missing at the end of the line.
+    /// parenthesized call whose `)` is missing, or whose arguments are not separated by
+    /// a `,`.
     fn try_reduce_args(&mut self, in_type_args: bool) -> ParseResult<Args> {
         trace!(self);
         let lp = self.cur_is(LParen).then(|| self.lpop());
@@ -1654,6 +1699,9 @@ impl Parser {
                 }
                 // no `(` was consumed; this `)` belongs to an outer expression
                 return Ok(Args::empty());
+            }
+            Some(RBrace | RSqBr | Dedent | EOF) if lp.is_some() => {
+                return self.skip_and_throw_invalid_args_err(&lp.unwrap());
             }
             Some(RBrace | RSqBr | Dedent) => {
                 return Ok(Args::empty());
@@ -1697,6 +1745,9 @@ impl Parser {
                         let rp = self.lpop();
                         args.set_parens((lp.unwrap().loc(), rp.loc()));
                         break;
+                    }
+                    if let Some(lp) = lp.as_ref().filter(|_| self.at_eof()) {
+                        return self.skip_and_throw_invalid_args_err(lp);
                     }
                     self.push_next_arg(&mut args, in_type_args)?;
                 }
@@ -1743,7 +1794,12 @@ impl Parser {
                 None => {
                     return self.unexpected_none();
                 }
-                _ => break,
+                _ => {
+                    if let Some(lp) = &lp {
+                        return self.skip_and_throw_invalid_args_err(lp);
+                    }
+                    break;
+                }
             }
         }
         Ok(args)

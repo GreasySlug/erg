@@ -682,7 +682,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 expr.unwrap_or(hir::Expr::Dummy(hir::Dummy::empty()))
             }
         };
-        let list_t = self.gen_list_with_length_type(&elem, &list.len);
+        let list_t = match self.gen_list_with_length_type(&elem, &list.len) {
+            Ok(list_t) => list_t,
+            Err((list_t, errs)) => {
+                errors.extend(errs);
+                list_t
+            }
+        };
         let len = match *list.len {
             ast::Expr::Accessor(ast::Accessor::Ident(ident)) if ident.is_discarded() => None,
             len => match self.lower_expr(len, Some(&Type::Nat)) {
@@ -701,18 +707,32 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
-    fn gen_list_with_length_type(&self, elem: &hir::Expr, len: &ast::Expr) -> Type {
+    fn gen_list_with_length_type(&self, elem: &hir::Expr, len: &ast::Expr) -> Failable<Type> {
         match len {
             ast::Expr::Accessor(ast::Accessor::Ident(ident)) if ident.is_discarded() => {
-                return unsized_list_t(elem.t());
+                return Ok(unsized_list_t(elem.t()));
             }
             _ => {}
         }
         let maybe_len = self.module.context.eval_const_expr(len);
         match maybe_len {
-            Ok(v @ ValueObj::Nat(_)) => list_t(elem.t(), TyParam::Value(v)),
-            Ok(other) => todo!("{other} is not a Nat object"),
-            Err((_, err)) => todo!("{err}"),
+            Ok(v @ ValueObj::Nat(_)) => Ok(list_t(elem.t(), TyParam::Value(v))),
+            Ok(other) => Err((
+                list_t(elem.t(), TyParam::erased(Type::Nat)),
+                LowerErrors::from(LowerError::type_mismatch_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    len.loc(),
+                    self.module.context.caused_by(),
+                    "length",
+                    None,
+                    &Type::Nat,
+                    &other.t(),
+                    None,
+                    None,
+                )),
+            )),
+            Err((_, errs)) => Err((list_t(elem.t(), TyParam::erased(Type::Nat)), errs)),
         }
     }
 
@@ -4857,12 +4877,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             unreachable!()
         };
         let patch_name = *methods.name.split_with(&["::", "."]).last().unwrap();
-        let patch_root = self
-            .module
-            .context
-            .patches
-            .get_mut(patch_name)
-            .unwrap_or_else(|| todo!("{} not found", methods.name));
+        // not registered if the definition has an error, which is already reported
+        let Some(patch_root) = self.module.context.patches.get_mut(patch_name) else {
+            return;
+        };
         for (newly_defined_name, vi) in methods.locals.clone().into_iter() {
             for already_defined_methods in patch_root.methods_list.iter_mut() {
                 // TODO: 特殊化なら同じ名前でもOK

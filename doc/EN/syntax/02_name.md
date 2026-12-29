@@ -48,17 +48,19 @@ This kind of functionality is generally referred to as shadowing. However, unlik
 ```python
 x = 0
 # x = 1 # AssignError: cannot assign twice
-if x.is_zero(), do:
+if True, do:
     x = 1 # different from outer x with same name
     assert x == 1
 assert x == 0
 ```
 
-The following may seem possible at first glance, but it is still not possible. This is a design decision, not a technical constraint.
+The following may seem possible at first glance, but the design of Erg does not allow it. This is a design decision, not a technical constraint.
 
-```python,compile_fail
+> __Note__: This check is not implemented yet. Currently the compiler accepts the code, and `x` on the right side is the outer variable.
+
+```python,checker_ignore
 x = 0
-if x.is_zero(), do:
+if True, do:
     x = x + 1 # NameError: cannot define variables refer to variables with the same name
     assert x == 1
 assert x == 0
@@ -69,20 +71,25 @@ A fully qualified name is a form of name that explicitly specifies the namespace
 
 ```erg
 x = 0
-if True, do: if
+if True, do:
     x = 1
     assert x == 1
     assert module::x == 0
 
 C = Class()
+C::
     x = 2
+C.
     f() =
         x = 3
         assert C::x == 2
-        assert C::f::x == 3
+        assert x == 3
+C.f()
 ```
 
-Variables defined directly under a module belong to a special namespace called `module`. So you can refer to it as `module::x` and so on.
+Variables defined directly under a module belong to a special namespace called `module`. So you can refer to it as `module::x` and so on. Private attributes of a class are referred to as `C::x`.
+
+> __Note__: The variables of a function or a block cannot be referred to by a fully qualified name (such as `f::x`) yet.
 
 The special namespace includes `module`, which refers to the module itself, and `global`, which refers to the global namespace.
 
@@ -107,7 +114,7 @@ The `N` part is called the constant name (or identifier). Otherwise, it is the s
 N = 0
 if True, do:
     N = 1 # AssignError: constants cannot be shadowed
-    pass()
+    None
 ```
 
 Constants are immutable beyond the defined scope. They cannot be shadowed. Because of this property, constants can be used in pattern matching. Pattern matching is explained later.
@@ -124,12 +131,18 @@ CHOICES = ["a", "b", "c"]
 
 ```python
 PI = 3.141592653589793
-match! x:
-    PI => print! "π"
-    other => print! "other"
+name(x: Ratio) =
+    match x:
+        (_: {PI}) -> "π"
+        _ -> "other"
+assert name(PI) == "π"
+assert name(1.0) == "other"
 ```
 
-The above code prints `π` when `x` is `3.141592653589793`. If `x` is changed to any other number, it prints `other`.
+The above function returns `π` when `x` is `3.141592653589793`. If `x` is changed to any other number, it returns `other`.
+`{PI}` is a type whose only element is `PI` (see [Set](./15_set.md)).
+
+> __Note__: A constant itself as a pattern (`PI -> ...`) is not implemented properly yet: such an arm matches any value.
 
 Some objects cannot be bound as constants. Mutable objects, for example. Mutable objects are objects whose states can be changed, as described in detail later.
 This is because of the rule that only constant expressions can be assigned to constants. Constant expressions are also discussed later.
@@ -144,48 +157,70 @@ X = !1 # TypeError: cannot define Int! object as a constant
 
 ## Delete a Variable
 
-You can delete a variable by using the `Del` function. All other variables that depend on the variable (that is, that refer directly to the value of the variable) are also removed.
+You can delete a variable by using the `Del` function.
 
-```python,checker_ignore
+```python
 x = 1
 y = 2
-z = 3
 f a = x + a
 
 assert f(2) == 3
 Del x
-Del y, z
+Del y
+```
 
-f(2) # NameError: f is not defined (deleted in line 6)
+A deleted variable cannot be used any more.
+
+```python,compile_fail
+x = 1
+Del x
+print! x # NameError: cannot access deleted variable x
+```
+
+All other variables that depend on the variable (that is, that refer directly to the value of the variable) are also to be removed.
+
+> __Note__: This is not implemented yet. Currently `f(2)` is a run-time error.
+
+```python,checker_ignore
+x = 1
+f a = x + a
+Del x
+
+f(2) # NameError: f is not defined (deleted in line 3)
 ```
 
 Note that `Del` can only delete variables defined in the user-defined module. Built-in constants such as `True` cannot be deleted.
 
 ```python,compile_fail
-Del True # TypeError: cannot delete built-in constants
-Del print! # TypeError: cannot delete built-in variables
+Del True # SyntaxError: expected identifier, but found literal
+Del print! # NameError: built-in variable print! cannot be deleted
 ```
 
 ## Appendix: Assignment and Equivalence
 
-Note that `x == a` is not necessarily true when `x = a`. An example is `Float.NaN`. This is the formal specification of floating-point numbers as defined by IEEE 754.
+Note that `x == a` is not necessarily true when `x = a`. An example is NaN of `Float`. This is the formal specification of floating-point numbers as defined by IEEE 754.
+For this reason `Float` has no `==` in Erg.
 
 ```python
-x = Float.NaN
-assert x != NaN
-assert x != x
+nan = float "nan"
+assert not nan.nearly_eq(nan)
+assert not(nan <= nan)
 ```
 
 There are other objects for which no equivalence relation is defined in the first place.
 
 ```python,compile_fail
-f = x -> x**2 + 2x + 1
-g = x -> (x + 1)**2
+f = (x: Int) -> x**2 + 2x + 1
+g = (x: Int) -> (x + 1)**2
 f == g # TypeError: cannot compare function objects
+```
 
-C = Class {i: Int}
-D = Class {i: Int}
-C == D # TypeError: cannot compare class objects
+Classes can be compared, but two classes are different even if they have the same definition.
+
+```python
+C = Class {i = Int}
+D = Class {i = Int}
+assert C != D
 ```
 
 Strictly speaking, `=` does not assign the right-hand side value directly to the left-hand side identifier.
@@ -193,12 +228,12 @@ In the case of function and class objects, "modification" such as giving variabl
 
 ```python
 f x = x
-print! f # <function f>
+print! f # <function f at 0x...>
 g x = x + 1
-print! g # <function g>
+print! g # <function g at 0x...>
 
-C = Class {i: Int}
-print! C # <class C>
+C = Class {i = Int}
+print! C # <class '<module>.C'>
 ```
 
 <p align='center'>

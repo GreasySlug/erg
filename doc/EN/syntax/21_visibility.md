@@ -9,10 +9,10 @@ For example, a private variable defined in the `foo` module cannot be referenced
 x = "this is an invisible variable"
 ```
 
-```python,compile_fail
+```python,checker_ignore
 # bar.er
 foo = import "foo"
-foo.x # AttributeError: Module 'foo' has no attribute 'x' ('x' is private)
+foo.x # VisibilityError: x is a private variable
 ```
 
 On the other hand, there are also __public variables__, which can be referenced from the outside.
@@ -29,12 +29,11 @@ foo = import "foo"
 assert foo.x == "this is a visible variable"
 ```
 
-You don't need to add anything to private variables, but you can also add `::` or `self::` (`Self::` for types etc.) to indicate that they are private. increase. It can also be `module::` if it is a module.
+You don't need to add anything to private variables, but you can also add `::` to indicate that they are private. It can also be `module::` if it is defined at the top level of a module. In a method, private attributes of the object are referred to as `self::x`.
 
 ```python
 ::x = "this is an invisible variable"
 assert ::x == x
-assert self ::x == ::x
 assert module::x == ::x
 ```
 
@@ -43,7 +42,7 @@ In the context of purely sequential execution, private variables are almost syno
 ```python
 ::x = "this is a private variable"
 y =
-    x + 1 # exactly module::x
+    x + "!" # exactly module::x
 ```
 
 By using `::`, you can distinguish variables with the same name within the scope.
@@ -51,26 +50,39 @@ Specify the scope of the variable you want to refer to on the left. Specify `mod
 If not specified, the innermost variable is referenced as usual.
 
 ```python
-::x = 0
+x = 0
 assert x == 0
 y =
-    ::x = 1
+    x = 1
     assert x == 1
     z =
-        ::x = 2
-        assert ::x == 2
-        assert z::x == 2
-        assert y::x == 1
+        x = 2
+        assert x == 2
         assert module::x == 0
+        x
+    z
+assert y == 2
 ```
-
-In the anonymous subroutine scope, `self` specifies its own scope.
 
 ```python
 x = 0
 f = x ->
-    log module::x, self::x
-f1# 0 1
+    log module::x, x
+f 1 # 0 1
+```
+
+> __Note__: Specifying a scope other than `module`, such as `y::x`, or `self::x` for the scope of an anonymous subroutine, is not implemented yet.
+
+```python,checker_ignore
+x = 0
+y =
+    x = 1
+    z =
+        x = 2
+        assert z::x == 2
+        assert y::x == 1
+        x
+    z
 ```
 
 `::` is also responsible for accessing private instance attributes.
@@ -79,43 +91,47 @@ f1# 0 1
 x = 0
 C = Class {x = Int}
 C.
-    # Top-level x is referenced (warning to use module::x)
+    # Top-level x is referenced
     f1 self = x
     # instance attribute x is referenced
     f2 self = self::x
+
+c = C.new {x = 1}
+assert c.f1() == 0
+assert c.f2() == 1
 ```
 
 ## Visibility in external modules
 
 A class defined in one module can actually define methods from an external module.
 
+> __Note__: This is not implemented yet. Currently the definition of the methods in `bar.er` is a `MethodError`. Use a [patch](./type/07_patch.md) as shown below.
+
 ```python
 # foo.er
 .Foo = Class()
 ```
 
-```python
+```python,checker_ignore
 # bar.er
 {Foo;} = import "foo"
 
 Foo::
-    private self = pass
+    private self = None
 Foo.
     public self = self::private()
-```
 
-```python,compile_fail
 .f() =
     foo = Foo.new()
     foo.public()
-    foo::private() # AttributeError
+    foo::private() # VisibilityError
 ```
 
 However, both of those methods are only available within that module.
 Private methods defined externally are visible to methods of the `Foo` class only within the defining module.
 Public methods are exposed outside the class, but not outside the module.
 
-```python,compile_fail
+```python,checker_ignore
 # baz.er
 {Foo;} = import "foo"
 
@@ -126,30 +142,30 @@ foo.public() # AttributeError: 'Foo' has no attribute 'public' ('public' is defi
 Also, methods cannot be defined in the type to be re-exported.
 This is to avoid confusion about methods being found or not found depending on the module they are imported from.
 
-```python,compile_fail
+```python,checker_ignore
 # bar.er
 {.Foo;} = import "foo"
 
 .Foo::
-    private self = pass # Error
-Foo.
+    private self = None # Error
+.Foo.
     public self = self::private() # Error
 ```
 
 If you want to do something like this, define a [patch](./type/07_patch.md).
 
-```python
+```python,checker_ignore
 # bar.er
 {Foo;} = import "foo"
 
-FooImpl = Patch Foo
-FooImpl :=:
-    private self = pass
-Foo Impl.
+.FooImpl = Patch Foo
+.FooImpl::
+    private self = None
+.FooImpl.
     public self = self::private()
 ```
 
-```python
+```python,checker_ignore
 # baz.er
 {Foo;} = import "foo"
 {FooImpl;} = import "bar"
@@ -163,49 +179,70 @@ foo.public()
 Variable visibility is not limited to complete public/private.
 You can also publish with restrictions.
 
-Add `.[]` and specify "the identifier of a namespace [<sup id="f1">1</sup>](#1) you want allow accessing" in it.
-In the example below, `.[.record]` is only exposed within the `.record` namespace, and `.[module]` is only exposed within the module.
+Add `::[]` before the name of an attribute and specify "the identifier of a namespace [<sup id="f1">1</sup>](#1) you want allow accessing" in it.
+In the example below, `x` is only exposed within the namespace of `f`.
+
+```python
+rec = {
+    ::[f]x = 1
+    .z = 0
+}
+
+f y = rec::x + y # OK
+assert f(1) == 2
+assert rec.z == 0 # OK
+```
+
+```python,compile_fail
+rec = {
+    ::[f]x = 1
+}
+
+f y = rec::x + y # OK
+g y = rec::x + y # VisibilityError
+```
+
+> __Note__: Only the name of a function is currently supported as the namespace. The following are not implemented yet: the name of a record (`::[.record]`), the module (`::[module]`), and multiple namespaces separated by commas.
 
 ```python,checker_ignore
 # foo.er
 .record = {
     .a = {
-        .[.record]x = 0
-        .[module]y = 0
+        ::[.record]x = 0
+        ::[module]y = 0
         .z = 0
     }
-    _ = .a.x # OK
-    _ = .a.y # OK
+    _ = .a::x # OK
+    _ = .a::y # OK
     _ = .a.z # OK
 }
 
 func x =
-    _ = .record.a.x # VisibilityError
-    _ = .record.a.y # OK
+    _ = .record.a::x # VisibilityError
+    _ = .record.a::y # OK
     _ = .record.a.z # OK
     None
 
-_ = .record.a.x # VisibilityError
-_ = .record.a.y # OK
+_ = .record.a::x # VisibilityError
+_ = .record.a::y # OK
 _ = .record.a.z # OK
 ```
 
 ```python,checker_ignore
 foo = import "foo"
-_ = foo.record.a.x # VisibilityError
-_ = foo.record.a.y # VisibilityError
+_ = foo.record.a::x # VisibilityError
+_ = foo.record.a::y # VisibilityError
 _ = foo.record.a.z # OK
 ```
 
-Multiple namespaces can be specified by separating them with commas.
-
 ```python,checker_ignore
-.[.record, func]x = 0
+::[.record, func]x = 0
 ```
 
 By the way, private attributes of a class are not accessible to subclasses.
 
 ```python,compile_fail
+@Inheritable
 C = Class {i = Int}
 
 D = Inherit C
@@ -213,21 +250,32 @@ D.
     f self = self::i # VisibilityError
 ```
 
-If you want to be able to access from some subclass, specify as follows.
-
-```python
-C = Class {.[D]i = Int}
-
-D = Inherit C
-D.
-    f self = self.i
-```
-
-If you want to expose it to all subclasses, use `.[<:Self]`.
+If you want to expose it to all subclasses, use `::[<: Self]`.
 This is the equivalent of `protected` in other languages.
 
 ```python
-C = Class {.[<: C]i = Int}
+@Inheritable
+C = Class {::[<: Self]i = Int}
+
+D = Inherit C
+D.
+    f self = self::i
+
+d = D.new {i = 1}
+assert d.f() == 1
+```
+
+If you want to be able to access from some subclass only, specify its name.
+
+> __Note__: This is not implemented yet.
+
+```python,checker_ignore
+@Inheritable
+C = Class {::[D]i = Int}
+
+D = Inherit C
+D.
+    f self = self::i
 ```
 
 <p align='center'>

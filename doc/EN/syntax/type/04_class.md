@@ -10,19 +10,20 @@ Person.
 
 john = Person.new "John Smith", 25
 print! john # <Person object>
-print! classof(john) # Person
+print! classof(john) # <class 'Person'>
 ```
 
 The type given to `Class` (normally a record type) is called the requirement type (in this case `{.name = Str; .age = Nat}`).
-Instances can be created with `<Class name> {<attribute name> = <value>; ...}`.
+Instances can be created with `<Class name>.new {<attribute name> = <value>; ...}`.
 `{.name = "John Smith"; .age = 25}` is just a record, but it is converted to a `Person` instance by passing it to the constructor / `Person.new`.
 The subroutine that creates such an instance is called a constructor.
 In the class above, the `.new` method is defined so that field names, etc. can be omitted.
 
-Note that the following definition without line breaks will result in a syntax error.
+Note that the following definition without line breaks will result in an error: it is taken as a definition of `Person`.
 
 ```python,compile_fail
-Person.new name, age = ... # SyntaxError: cannot define attributes directly on an object
+Person = Class {.name = Str; .age = Nat}
+Person.new name, age = Person::{.name; .age} # AssignError: variable Person cannot be assigned more than once
 ```
 
 ## Newtype notation
@@ -35,15 +36,15 @@ Also, the constructor/`new` can be passed directly to a `T` type object without 
 Id = Class {base = Int}
 i = Id.new {base = 1}
 # ↓
-Id = Class Int
-i = Id.new 1
+Id2 = Class Int
+j = Id2.new 1
 ```
 
 ## Instance and class attributes
 
 In Python and other languages, instance attributes are often defined on the block side as follows, but note that such writing has a different meaning in Erg.
 
-```python
+```python,checker_ignore
 # Python
 class Person:
     name: str
@@ -51,17 +52,17 @@ class Person:
 ```
 
 ```python
-# In Erg, this notation implies the declaration of a class attribute (not an instance attribute)
+# In Erg, this notation implies the definition of a class attribute (not an instance attribute)
 Person = Class()
 Person.
-    name: Str
-    age: Int
+    name: Str = "John"
+    age: Int = 20
 ```
 
 ```python
 # Erg code for the Python code above
 Person = Class {
-    .name = Str
+    .name = Str;
     .age = Nat
 }
 ```
@@ -78,27 +79,36 @@ Person::
     species = "human"
 Person.
     describe() =
-        log "species: \{species}"
+        log "species: \{Person::species}"
     greet self =
         log "Hello, My name is \{self::name}."
 
 Person.describe() # species: human
-Person.greet() # TypeError: unbound method Person.greet needs an argument
 
 john = Person.new {name = "John"}
-john.describe() # species: human
 john.greet() # Hello, My name is John.
 
 alice = Person.new {name = "Alice"}
-alice.describe() # species: human
 alice.greet() # Hello, My name is Alice.
 ```
 
-Incidentally, if an instance attribute and a type attribute have the same name and the same type, a compile error occurs. This is to avoid confusion.
+A method that takes `self` needs an instance, and one that does not take it is called on the class.
 
-```python
+```python,compile_fail
+Person = Class {name = Str}
+Person.
+    greet self =
+        log "Hello, My name is \{self::name}."
+
+Person.greet() # TypeError: missing 1 argument for Person.greet: self
+```
+
+Incidentally, if an instance attribute and a type attribute have the same name, the compiler gives a warning. This is to avoid confusion.
+
+```python,compile_warn
 C = Class {.i = Int}
-C.i = 1 # AttributeError: `.i` is already defined in instance fields
+C.
+    i = 1 # NameWarning: an instance attribute named i already exists
 ```
 
 ## Class, Type
@@ -106,8 +116,8 @@ C.i = 1 # AttributeError: `.i` is already defined in instance fields
 The question "What is the type of `1`?" requires a slightly longer answer.
 
 There is only one __class__ `Nat` from which `1` belongs. The class to which an object belongs can be obtained by `classof(obj)` or `obj.__class__`.
-In contrast, there are countless __types__ to which `1` belongs. Examples are `{1}, {0, 1}, 0..12, Nat, Int, Num`.
-The reason an object can belong to more than one type is that Erg has a subtype system. `Nat` is a subtype of `Int` and `Int` is a subtype of `Num`.
+In contrast, there are countless __types__ to which `1` belongs. Examples are `{1}, {0, 1}, 0..12, Nat, Int, Ratio`.
+The reason an object can belong to more than one type is that Erg has a subtype system. `Nat` is a subtype of `Int` and `Int` is a subtype of `Ratio`.
 
 ## Difference from structural types
 
@@ -117,9 +127,10 @@ We said that a class is a type that can generate its own elements, but that is n
 Person = {.name = Str; .age = Nat}
 PersonImpl = Patch Person
 PersonImpl.
-    new name, age = {.name; .age}
+    new name, age: Nat = {.name; .age}
 
-john = Person.new("John Smith", 25)
+john = PersonImpl.new("John Smith", 25)
+assert john.name == "John Smith"
 ```
 
 There are four advantages to using classes.
@@ -140,53 +151,67 @@ When writing large programs, it is often the case that the structure of an objec
 Dog = {.name = Str; .age = Nat}
 DogImpl = Patch Dog
 DogImpl.
-    bark = log "Yelp!"
-...
+    bark self = log "\{self.name}: Yelp!"
+
 Person = {.name = Str; .age = Nat}
 PersonImpl = Patch Person
 PersonImpl.
     greet self = log "Hello, my name is \{self.name}."
 
 john = {.name = "John Smith"; .age = 20}
-john.bark() # "Yelp!"
+john.greet() # Hello, my name is John Smith.
+john.bark() # John Smith: Yelp!
 ```
 
 The structure of `Dog` and `Person` is exactly the same, but it is obviously nonsense to allow animals to greet and humans to bark.
 The former is impossible, so it is safer to make it inapplicable. In such cases, it is better to use classes.
 
-```python
+```python,compile_fail
 Dog = Class {.name = Str; .age = Nat}
-Dog.bark = log "Yelp!"
-...
+Dog.
+    bark self = log "\{self.name}: Yelp!"
+
 Person = Class {.name = Str; .age = Nat}
-Person.greet self = log "Hello, my name is \{self.name}."
+Person.
+    greet self = log "Hello, my name is \{self.name}."
 
 john = Person.new {.name = "John Smith"; .age = 20}
-john.bark() # TypeError: `Person` object has no method `.bark`.
+john.greet()
+john.bark() # TypeError: `Dog` is expected, but `Person` is found
 ```
 
 Another feature is that the type attributes added by the patch are virtual and are not held as entities by the implementing class.
-That is, `T.x`, `T.bar` are objects that can be accessed (compile-time bound) by types compatible with `{i = Int}`, and are not defined in `{i = Int}` or `C`.
+That is, `T.x`, `T.bar` are objects that can be accessed (compile-time bound) by types compatible with `{.i = Int}`, and are not defined in `{.i = Int}` or `C`.
 In contrast, class attributes are held by the class itself. Therefore, they cannot be accessed by classes that are not in an inheritance relationship, even if they have the same structure.
 
 ```python
-C = Class {i = Int}
+C = Class {.i = Int}
 C.
-    foo self = ...
-print! dir(C) # ["foo", ...].
+    foo self = self.i
 
-T = Patch {i = Int}
+T = Patch {.i = Int}
 T.
     x = 1
-    bar self = ...
-print! dir(T) # ["bar", "x", ...].
+    bar self = self.i
+
+c = C.new {.i = 1}
+assert "foo" in c.__dir__()
+assert "bar" notin c.__dir__()
+
 assert T.x == 1
-assert {i = 1}.x == 1
+assert {.i = 1}.x == 1
 print! T.bar # <function bar>
-{i = Int}.bar # TypeError: Record({i = Int}) has no method `.bar`.
-C.bar # TypeError: C has no method `.bar` print!
-print! {i = 1}.bar # <method bar>
-C.new({i = 1}).bar # <method bar>
+assert {.i = 1}.bar() == 1
+```
+
+```python,compile_fail
+C = Class {.i = Int}
+
+T = Patch {.i = Int}
+T.
+    bar self = self.i
+
+C.bar # AttributeError: ClassType object has no attribute bar
 ```
 
 ## Difference from Data Class
@@ -198,51 +223,89 @@ On the other hand, if you want to define your own equivalence relations or forma
 ```python
 C = Class {i = Int}
 c = C.new {i = 1}
-d = C.new {i = 2}
 print! c # <C object>
-c == d # TypeError: `==` is not implemented for `C`
+```
 
+```python,compile_fail
+C = Class {i = Int}
+c = C.new {i = 1}
+d = C.new {i = 2}
+c == d # TypeError: the type of `==`::lhs (the 1st argument) is mismatched (expected: Eq)
+```
+
+> __Note__: Data classes are not implemented yet. The definition is accepted, but no instance can be created.
+
+```python,checker_ignore
 D = Inherit {i = Int}
 e = D::{i = 1} # same as `e = D.new {i = 1}`
 f = D::{i = 2}
 print! e # D(i=1)
-assert e ! = f
+assert e != f
 ```
 
 ## Enum Class
 
 To facilitate defining classes of type `Or`, an `Enum` is provided.
+Each type can be accessed as `XorY.X`, `XorY.Y` and the constructor can be obtained as `X.new |> XorY.new`.
 
-```python
+> __Note__: `Enum` and the composition of constructors are not implemented yet.
+
+```python,checker_ignore
 X = Class()
 Y = Class()
 XorY = Enum X, Y
-```
 
-Each type can be accessed as `XorY.X`, `XorY.Y` and the constructor can be obtained as `X.new |> XorY.new`.
-
-```python
 x1 = XorY.new X.new()
-x2 = (X.new |> XorY.new())()
-x3 = (Y.new |> XorY.new())()
+x2 = (X.new |> XorY.new)()
+x3 = (Y.new |> XorY.new)()
 assert x1 == x2
 assert x1 != x3
 ```
 
-## Class Relationships
-
-A class is a subtype of a requirement type. methods (including patch methods) of the requirement type can be used in the class.
+The same can be written with the newtype notation. The object is accessed by `::base`.
 
 ```python
-T = Trait {.foo = Foo}
-C = Class(... , impl: T)
-C.
-    foo = foo
-    bar x = ...
-assert C < T
-assert C.foo == foo
-assert not T < C
-assert T.foo == Foo
+X = Class()
+Y = Class()
+XorY = Class X or Y
+XorY.
+    is_x self =
+        match self::base:
+            (_: X) -> True
+            _ -> False
+
+x = XorY.new X.new()
+y = XorY.new Y.new()
+assert x.is_x()
+assert not y.is_x()
+```
+
+## Class Relationships
+
+A class is a subtype of the traits it implements. An object of the class can be used where the trait is required, but not the other way around.
+
+```python
+T = Trait {.foo = Int}
+C = Class()
+C|<: T|.
+    foo = 1
+
+get_foo x: T = x.foo
+assert get_foo(C.new()) == 1
+```
+
+A class is also a subtype of a requirement type. Methods (including patch methods) of the requirement type can be used in the class.
+
+> __Note__: This is not implemented yet.
+
+```python,checker_ignore
+C = Class {.i = Int}
+
+T = Patch {.i = Int}
+T.
+    bar self = self.i
+
+assert C.new({.i = 1}).bar() == 1
 ```
 
 <p align='center'>

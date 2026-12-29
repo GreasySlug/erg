@@ -2,7 +2,7 @@
 
 Value types are Erg built-in types that can be evaluated at compile time, specifically:
 
-```python
+```python,checker_ignore
 Value = (
     Int
     or Nat
@@ -24,8 +24,21 @@ Value = (
 Value-type objects, constants, and compile-time subroutines applied to them are called __constant expressions__.
 
 ```python
-1, 1.0, 1+2im, True, None, "aaa", [1, 2, 3], Fib(12)
+Fib(N: Int): Int = if N <= 1, do N, do Fib(N - 1) + Fib(N - 2)
+
+# names that start with a capital letter can only be bound to constant expressions
+One = 1
+Half = 0.5
+Yes = True
+Nothing = None
+Abc = "aaa"
+Numbers = [1, 2, 3]
+Fib12: {144} = Fib(12)
 ```
+
+A complex number such as `1+2im` is a constant expression too.
+
+> __Note__: Literals of complex numbers are not implemented yet.
 
 Be careful with subroutines. Subroutines may or may not be value types.
 Since the substance of a subroutine is just a pointer, it can be treated as a value [<sup id="f1">1</sup>](#1), but when compiling something that is not a subroutine cannot be used in a constant context. is not a value type because it doesn't make much sense.

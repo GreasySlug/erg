@@ -8,19 +8,28 @@ One of the unique features of Erg is that there is not much difference in syntax
 
 ```python
 f i: Int = i + 1
-f # <function f>
-f(1) # 2
-f.method self = ... # SyntaxError: cannot define a method to a subroutine
+print! f # <function f>
+assert f(1) == 2
 
-T I: Int = {...}
-T # <kind 'T'>
-T(1) # Type T(1)
-T.method self = ...
+T(I: Int) = {I}
+print! T # <function T>
+one: T(1) = 1
+
 D = Class {private = Int; .public = Int}
-D # <class 'D'>
+print! D # <class 'D'>
 o1 = {private = 1; .public = 2} # o1 is an object that does not belong to any class
 o2 = D.new {private = 1; .public = 2} # o2 is an instance of D
-o2 = D.new {.public = 2} # InitializationError: class 'D' requires attribute 'private'(: Int) but not defined
+```
+
+```python,compile_fail
+f i: Int = i + 1
+f.
+    method self = 1 # MethodError: cannot define methods for f
+```
+
+```python,compile_fail
+D = Class {private = Int; .public = Int}
+o2 = D.new {.public = 2} # TypeError: the type of D.new (the 1st argument) is mismatched (missing: ::private: Int)
 ```
 
 ## Classification
@@ -64,16 +73,27 @@ Erg's array (List) is what Python calls a list. `[Int; 3]` is an array class tha
 
 > __Note__: `(Type; N)` is both a type and a value, so it can be used like this.
 >
-> ```python.
+> ```python
 > Types = (Int, Str, Bool)
 >
 > for! Types, T =>
->     print! T
-> # Int Str Bool
+>     print! T # prints the classes Int, Str and Bool
 > a: Types = (1, "aaa", True)
 > ```
 
 ```python
+lpop|T|(l: [T; _]): (T, [T; _]) =
+    [first, *rest] = l
+    (first, rest)
+
+assert lpop([1, 2, 3]) == (1, [2, 3])
+```
+
+With the length as a type argument, the type of the result can be stated exactly.
+
+> __Note__: This is not implemented yet. Neither is a pattern in which other elements follow `*l`.
+
+```python,checker_ignore
 pop|T, N|(l: [T; N]): ([T; N-1], T) =
     [*l, last] = l
     (l, last)
@@ -83,18 +103,21 @@ lpop|T, N|(l: [T; N]): (T, [T; N-1]) =
     (first, l)
 ```
 
-A type ends with `!` can be rewritten internal structure. For example, the `[T; !N]` class is a dynamic array.
+A type ends with `!` can be rewritten internal structure. For example, the `[T; N]!` class is a dynamic array.
 To create an object of type `T!` from an object of type `T`, use the unary operator `!`.
 
 ```python
 i: Int! = !1
 i.update! i -> i + 1
 assert i == 2
+mut_arr = ![1, 2, 3]
+mut_arr.push! 4
+assert mut_arr == [1, 2, 3, 4]
+```
+
+```python,compile_fail
 arr = [1, 2, 3]
-arr.push! 4 # ImplError:
-mut_arr = [1, 2, 3].into [Int; !3]
-mut_arr.push4
-assert mut_arr == [1, 2, 3, 4].
+arr.push! 4 # TypeError: cannot determine the type of attribute .push!
 ```
 
 ## Type Definitions
@@ -116,41 +139,41 @@ The following is a definition of the `Add` type, which requires `+` (the middle 
 Type parameters can also be used for types other than type objects. For example, the array type `[Int; 3]` is a syntax sugar for `List Int, 3`. If the type implementations overlap, the user must explicitly choose one.
 
 ```python
-Add R = Trait {
-    .AddO = Type
-    . `_+_` = Self.(R) -> Self.AddO
+# `Add` is already defined, so another name is used here
+MyAdd R = Trait {
+    .Output = Type;
+    .`_+_` = (self: Self, other: R) -> .Output
 }
 ```
 
 .`_+_` is an abbreviation for Add.`_+_`. The prefix operator .`+_` is a method of type `Num`.
 
 ```python
-Num = Add and Sub and Mul and Eq
+MyNum R = Add(R) and Sub(R) and Mul(R)
+
 NumImpl = Patch Num
 NumImpl.
-    `+_`(self): Self = self
-    ...
+    ident(self) = self
+assert 1.ident() == 1
 ```
 
 Polymorphic types can be treated like functions. They can be monomorphic by specifying them as `Mul Int, Str`, etc. (in many cases, they are inferred with real arguments without specifying them).
 
 ```python
-1 + 1
-`_+_` 1, 1
-Nat.`_+_` 1, 1
-Int.`_+_` 1, 1
+assert 1 + 1 == 2
+assert `_+_`(1, 1) == 2
+assert Nat.`_+_`(1, 1) == 2
+assert Int.`_+_`(1, 1) == 2
 ```
 
-The top four lines return the same result (to be exact, the bottom one returns `Int`), but it is common to use the top one.
-```Ratio.`_+_`(1, 1)``` will return `2.0` without error.
-This is because `Int <: Ratio`, so `1` is downcast to `Ratio`.
+The four lines return the same result (to be exact, the bottom one returns `Int`), but it is common to use the top one.
+`1` can also be used where a `Ratio` is required. This is because `Int <: Ratio`.
 But this is not cast.
 
-```python
-i = 1
-if i: # TypeError: i: Int cannot be cast to Bool, use Int.is_zero() instead.
+```python,compile_fail
+i = 2
+if i, do: # TypeError: the type of if::cond (the 1st argument) is mismatched
     log "a"
-    log "b"
 ```
 
 This is because `Bool <: Int` (`True == 1`, `False == 0`). Casts to subtypes generally require validation.
@@ -161,6 +184,8 @@ Erg uses static duck typing, so there is little need to explicitly specify the t
 
 ```python
 f x, y = x + y
+assert f(1, 2) == 3
+assert f("a", "b") == "ab"
 ```
 
 In the case of the code above, the type with `+`, i.e., `Add` is automatically inferred; Erg first infers the smallest type. If `f 0, 1`, it will infer `f x: {0}, y: {1}`, if `n: Nat; f n, 1`, it will infer `f x: Nat, y: {1}`. After minimization, the type is increased until an implementation is found. In the case of `{0}, {1}`, `Nat` is monomorphic to `Nat` since `Nat` is the smallest type with a `+` implementation.
@@ -172,27 +197,27 @@ Enumerated types, for example, can be given names and request/implementation met
 Binary = Patch {0, 1}
 Binary.
     # self contains an instance. In this example, either 0 or 1.
-    # If you want to rewrite self, you must append ! must be added to the type name and method name.
     is_zero(self) = match self:
         0 -> True
         1 -> False # You can also use _ -> False
-    is_one(self) = not self.is_zero()
     to_bool(self) = match self:
         0 -> False
         1 -> True
+
+assert 0.is_zero()
+assert 1.to_bool()
 ```
 
 Thereafter, the code `0.to_bool()` is possible (although `0 as Bool == False` is defined built-in).
-Here is an example of a type that can actually rewrite `self` as shown in the code.
+If you want to rewrite `self`, the type has to be mutable and `!` must be added to the method name.
+Here is an example of a type that can actually rewrite `self`.
 
 ```python
-Binary! = Patch {0, 1}!
-Binary!
-    switch! ref! self = match! self:
-        0 => self = 1
-        1 => self = 0
+Switch = Patch Int!
+Switch.
+    switch! ref! self = self.update! i -> 1 - i
 
-b = !1
+b: Int! = !1
 b.switch!()
 print! b # => 0
 ```
@@ -209,18 +234,18 @@ Such types are called structural types. When we want to emphasize its use as the
 
 ### Type Identity
 
-The following cannot be specified. For example, you cannot specify `Int` and `Int` and `Int` and `Int` and `Int` and `Int`.
+A combination of types that may not be compatible with each other cannot be specified.
 For example, `Int` and `Str` are both `Add`, but `Int` and `Str` cannot be added.
 
-```python
-add l: Add, r: Add =
-    l + r # TypeError: there is no implementation of `_+_`: |T, U <: Add| (T, U) -> <Failure>
+```python,compile_fail
+# TypeError: cannot add Int and Str
+add l: Int or Str, r: Int or Str = l + r
 ```
 
 Also, the types `A` and `B` below are not considered the same type. However, the type `O` is considered to match.
 
-```python
-... |R1, R2, O, A <: Add(R1, O); B <: Add(R2, O)|
+```python,checker_ignore
+... |R1, R2, O, A <: Add(R1, O), B <: Add(R2, O)|
 ```
 
 <p align='center'>

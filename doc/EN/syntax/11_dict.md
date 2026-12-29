@@ -21,14 +21,14 @@ Order does not matter for Dict. It also cannot have duplicate elements. In this 
 You could say that a Dict is a Set with values.
 
 ```python
-{"Alice": 145, "Bob": 214, "Charlie": 301} == {"Alice": 145, "Charlie": 301, "Bob": 214}
+assert {"Alice": 145, "Bob": 214, "Charlie": 301} == {"Alice": 145, "Charlie": 301, "Bob": 214}
 ```
 
 When generating a dict from a dict literal, it is checked for duplicate keys.
 Any duplicates will result in a compile error.
 
 ```python,compile_fail
-{"Alice": 145, "Alice": 1} # KeyError: Duplicate key "Alice"
+{"Alice": 145, "Alice": 1} # SyntaxError: a key can be used only once
 ```
 
 Empty Dict is created with `{:}`. Note that `{}` denotes an empty set.
@@ -50,16 +50,15 @@ assert d["a"] == 1
 assert d[1] == "a"
 ```
 
-However, it is not possible to assign values of the same type to keys of different types, or values of different types to keys of the same type.
-In such cases, use the type Or instead.
+The types of the values can also be different for each key, and keys of different types can have values of the same type.
+If you want a dictionary with a single key/value type, use the type Or.
 
 ```python
-invalid1 = {1: "a", "a": "b"}
-invalid2 = {1: "a", 2: 2}
+d1 = {1: "a", "a": "b"}
+d2 = {1: "a", 2: 2}
 
-# Erg type inference does not infer Or type, so type specification is required
-valid1: {Int or Str: Str} = {1: "a", "a": "b"}
-valid2: {Int: Int or Str} = {1: "a", 2: 2}
+d3: {Int or Str: Str} = {1: "a", "a": "b"}
+d4: {Int: Int or Str} = {1: "a", 2: 2}
 ```
 
 ## Use with type ascription

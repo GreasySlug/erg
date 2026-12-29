@@ -3,25 +3,25 @@
 Erg allows type narrowing by conditional branching.
 
 ```python,compile_fail
-x: Int or NoneType
-y = x + 1 # TypeError
+f(x: Int or NoneType) =
+    x + 1 # TypeError
 ```
 
 The type of `x` is `Int or NoneType`. Because it may be `None`, ``x + 1`` will cause a type error.
 
 ```python
-if x != None, do:
-    x + 1 # OK
-    ...
+f(x: Int or NoneType) =
+    if x != None, do:
+        x + 1 # OK
 ```
 
 However, by checking the conditional branch to make sure that `x` is not `None`, as above, the type of `x` is narrowed down to `Int`.
 The `isinstance` function does the same thing.
 
 ```python
-if isinstance(x, Int), do:
-    x + 1 # OK
-    ...
+f(x: Int or NoneType) =
+    if isinstance(x, Int), do:
+        x + 1 # OK
 ```
 
 ## Subroutines and operators that cause the narrowing effect
@@ -33,10 +33,9 @@ Currently, only the following subroutines and operators can cause the narrowing 
 The expression `x in T` determines if `x` is an instance of `T`.
 
 ```python
-x: Int or Str
-if x in Int, do:
-    x + 1 # OK
-    ...
+f(x: Int or Str) =
+    if x in Int, do:
+        x + 1 # OK
 ```
 
 ### `notin`
@@ -48,10 +47,17 @@ Has the opposite meaning of `in`.
 Similar to `x in T`, but only if the type is a simple class.
 
 ```python
-x in 1.. # OK
-isinstance(x, 1..) # TypeError
-isinstance(x, Int) # OK
+f(x: Int or Str) =
+    if x in 1..10, do: # OK
+        x + 1
+g(x: Int or Str) =
+    if isinstance(x, Int), do: # OK
+        x + 1
+assert f(3) == 4
+assert g(3) == 4
 ```
+
+`isinstance(x, 1..10)` is a run-time error.
 
 ### `==`/`is!`
 
@@ -66,9 +72,12 @@ The opposite of `==`/`is!`.
 Refinement type methods may be used.
 
 ```python
-i: Int
-if i >= 0, do:
-    log i.times! # <bound method ... >
+f(i: Int): Nat =
+    if i >= 0:
+        do i # OK, i is a Nat
+        do 0
+assert f(3) == 3
+assert f(-3) == 0
 ```
 
 ## Subroutines that consume the narrowing effect
@@ -80,27 +89,29 @@ For `assert`, narrowing occurs only within the block after the `assert` call.
 ### `if`/`if!`
 
 ```python
-x: Int or Str
-if x in Int, do:
-    x + 1 # OK
-    ...
+f(x: Int or Str) =
+    if x in Int, do:
+        x + 1 # OK
 ```
 
 ### `while!`
 
-```python
-x: Int! or NoneType
-while! do x != None, do!:
-    x.inc!() # OK
-    ...
+> __Note__: The narrowing by `while!` is not implemented yet. Use `if!` in the block.
+
+```python,checker_ignore
+f!(x: Int! or NoneType) =
+    while! do! x != None, do!:
+        x.inc!() # OK
 ```
 
 ### `assert`
 
 ```python
-x: Int or NoneType
-assert x != None
-x: Int
+f(x: Int or NoneType) =
+    assert x != None
+    y: Int = x
+    y
+assert f(1) == 1
 ```
 
 <p align='center'>

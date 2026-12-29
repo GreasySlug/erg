@@ -129,31 +129,40 @@ None
 Unlike Python's `range`, it can treat not only `Int` but also any object of type that allows comparisons (subtype of `Ord`, e.g. `Str`, `Ratio`, etc.).
 
 ```python
-assert 0..10 in 5
-assert 0..<10 notin 10
-assert 0..9 == 0..<10
-assert (0..5).to_set() == {1, 2, 3, 4, 5}
+assert 5 in 0..10
+assert 10 notin 0..<10
+assert set(0..9) == set(0..<10)
+assert set(0..5) == {0, 1, 2, 3, 4, 5}
 assert "a" in "a".."z"
 ```
 
 ### Float Object
 
 ```python
-assert 0.0f64 == 0
-assert 0.0f32 == 0.0f64
+assert float(0).nearly_eq(0.0f64)
+assert 0.5f64 > 0.4f32
 ```
 
-This is a `Ratio` object multiplied by `f64`, a `Float 64` unit object. You can also use `f32` to indicate `Float 32`.
-They are basically performant than `Ratio`, but may introduce errors.
+This is a number literal with the suffix `f64`, which stands for `Float 64`. You can also use the suffix `f32` to indicate `Float 32`.
+`Float` is independent of `Ratio`, `Int` and `Nat`. They are not mixed implicitly; convert them with `float(x)` or `int(x)`.
+A `Float` has no `==`, since it is only an approximation.
+
+```python,compile_fail
+assert 0.0f64 == 0 # TypeError: Float has no equivalence relation defined
+```
+
+They are basically more performant than `Ratio`, but may introduce errors.
 
 ```python
 assert 0.1 + 0.2 == 0.3
-assert 0.1f64 + 0.2f64 != 0.3f64 # Oops!
+assert(0.1f64 + 0.2f64 > 0.3f64) # Oops!
 ```
 
 ### Complex Object
 
-```python
+> __Note__: This is not implemented yet. There is a type `Complex`, but no `Im`.
+
+```python,checker_ignore
 1+2Im, 0.4-1.2Im, 0Im, Im
 ```
 
@@ -164,8 +173,13 @@ A `Complex` object is simply an arithmetic combination of an imaginary unit obje
 In Erg, you can omit the `*` to indicate multiplication as long as there is no confusion in interpretation. However, the combined strength of the operators is set stronger than `*`.
 
 ```python
+{m; s;} = import "unit"
+
 # same as `assert (1*m) / (1*s) == 1*(m/s)`
-assert 1m / 1s == 1 (m/s)
+assert 1m / 1s == 1(m/s)
+
+x = 3
+assert 6 / 2x == 1 # 6 / (2*x)
 ```
 
 <p align='center'>

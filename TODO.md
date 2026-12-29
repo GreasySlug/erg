@@ -189,4 +189,36 @@ Last checked at `df1a01d2`. Remove an entry when it is fixed, and leave a regres
 - [ ] `sum` accepts what cannot be added (`sum(["a", "b"])`) and `sorted` what cannot be ordered. Bounding them (`Num`, `Ord`) was tried and reverted: `Float` is `PartialOrd` only, and the result of `sum` lost its `Add`. `zip` takes two iterables only, since an overload makes a list literal passed to it lose its expected type.
 - [ ] An overloaded function is chosen by keyword arguments only if they follow the positional ones in the order of the parameters: `o.f(y := "a", x := 1)` finds no overload.
 - [ ] `round(1.25, 1)` is `6/5` (the literal is a `Ratio`), where Python has `1.2`.
-- [ ] The documentation (`doc/EN/syntax`) describes much that does not exist or works differently: `Float` literals written `1.0`, `for` without `!`, `...rest` patterns, constant patterns in `match`, `yield!`, the `try!:` block, set operators `or`/`and`/`not`, `x |> g |> f()`. Of 335 code blocks 87 run.
+- [ ] A named constant as a pattern matches anything: `N = 3`, then `match x: N -> "three"; _ -> "other"` is `"three"` for 5. `(_: {N})` is the way around, but a constant that is used nowhere else is eliminated as unused, and the program ends in `NameError: ::N_L1`.
+- [ ] Record patterns: with a literal (`{name = "Alice"; age}`) the generated check reads `::name`, a run-time `AttributeError`, and a general last arm (`{x; y}`) is "not all patterns are covered". Of `{x = (_: {0}); y = (_: {0})}` and `{x = _; y = (_: {0})}` the second is taken for `{.x = 0; .y = 0}`.
+- [ ] The predicate of a refinement type is not tested at run time: with `Odd = {N: Int | N % 2 == 1}`, `4 in Odd` is `True` and the arm `(_: Odd)` takes 4; the arm `(_: {N: Int | N >= 1})` takes nothing. `S = {I: 1..6 | I <= 3}; x: S = 4` passes the check, and of `E = {"ok"} or {"no"}` only `"ok"` is left.
+- [ ] A type constructor that does not exist is accepted in the type of a parameter, and accepts anything: `f(x: Foo(Int)) = x; f "a"`.
+- [ ] `f(l: [Int; _]): [Int; 2] = l` is accepted, whatever the length of `l`.
+- [ ] A function with other parameter names is accepted for `f: (x: Int, y: Int) -> Int`, and `f(x := 1, y := 2)` fails at run time.
+- [ ] `assert x.get() in Int` for a `Cell!(Int or Str)` still holds after `x.set! "a"`.
+- [ ] Two glue patches of the same trait for the same type: a call through the trait takes the last one, without a word. `x: Cell!(Int or Str) = Cell!(1)` takes the type of the value, not the one stated (`x as ...` works).
+- [ ] A type variable used as a value (`f|X|(x: X) = log X`) is a `NameError` at run time.
+- [ ] The type `[Int; N + 1]` of a result comes out as `[Int; N]`; `M + N` works.
+- [ ] `f(x: Iterable(Int)) = iter x` is "Iterable(Int) does not implement Iterable(Int)", and `f|T <: Add(Int)|(x: T): T.Output = x + 1` cannot be called with 1.
+- [ ] A constant cannot be a `Float`: `F = 1.0f64` is "the type of Float is mismatched".
+- [ ] `(i: 1..10)` in a `match` takes the `Ratio` 2.5 of an `Int or Ratio` and calls it an `Int`.
+- [ ] `match` on `n: 0..1` with the arms 0 and 1 is "not all patterns are covered"; `n: {0, 1}` works.
+- [ ] `f 0 = 0` with `f(n: Nat): Nat = f(n - 1)` is "not all patterns of type ?126 are covered"; with `Int` it works.
+- [ ] Names that exist for the compiler only pass the check and are a `NameError` at run time: `[1] in Iterable(Int)`, `1 in Num`, the decorator `@Deprecated`.
+- [ ] More that passes the check and fails at run time: `i.times! do!: ...` for a variable `i: Int`; ``Ratio.`_+_`(1, 1)``; printing a record that has a procedure as an attribute (`{.greet! = () => ...}`); `({1} or {2}) == {1, 2}` is false; `1 in Ratio` is false.
+- [ ] `todo()` ends the program silently, with the status 0.
+- [ ] `C|<: T|.` with a trait that has a data attribute (`T = Trait {.x = Int}`) panics in link_ast.rs if the block defines nothing but `_`.
+- [ ] `Class {...}, Impl := T` does nothing: missing methods are not reported and the class is no subtype of `T`. `Class(), Impl := T` cannot be given methods.
+- [ ] `Inherit`: `Inherit Str` and `Inherit {.i = Int}` get a `.new` that takes no argument; a second `Inherit ..., Additional := ...` gets one that takes `Never`.
+- [ ] A method of a patch cannot call another method of the same patch on `self`.
+- [ ] A trait with a type parameter and an associated type defined by the user (`MyAdd R = Trait {.Output = Type; .plus = (self: Self, other: R) -> .Output}`) cannot be implemented: `R` is not substituted.
+- [ ] A type parameter that is a value cannot be used in the base type of a class: `Vec|N: Nat| = Class {.arr = [Int; N]}` is "N is not defined".
+- [ ] A polymorphic lambda is monomorphic after its first call: `id = |T|(x: T) -> x; id(1); id("a")`.
+- [ ] In a block narrowed by `if x == 0, do:`, `x = 1` is "already declared"; in any other block it shadows.
+- [ ] `f l = ([a, *r] = l; a)` with a list pattern on a parameter without a type is a type error.
+- [ ] `{I: Int | 1 < I}` (the literal on the left) and `0.0<..<1.0` for a `Ratio` are refused.
+- [ ] `{::[module]x = 1}`: `module` is the module of the builtins, so `x` cannot be read.
+- [ ] The `__init__.er` of a package cannot import a private module of the package: `import "./qux"` is "not public".
+- [ ] Not checked: a procedure that changes `self` in a method that takes `ref self`, a mutable default value (`f x := !1`), a type as a constant pattern (`K Int = ...; K Str`), the use of an object after a method took its ownership.
+- [ ] A dictionary literal with the same key twice is refused with "Values of Dict must be the same type".
+- [ ] The examples of `doc/EN/syntax` are checked by `tests/doc_examples.rs`. What the documentation describes and does not exist has a note "not implemented yet" (`grep -rn "__Note__" doc/EN/syntax`). `doc/EN` outside of `syntax` (the API, the compiler) is not checked, and the translations are behind the English text.

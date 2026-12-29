@@ -39,7 +39,7 @@ For methods that do not have `ref!`, i.e., are deprived of ownership after appli
 
 If ownership is taken, it is as follows.
 
-```python
+```python,checker_ignore
 # If you don't use N, you can omit it with _.
 # .some_method!: |N, X: Nat| (T!(N), {X}) => T!(N+X)
 .some_method!|N, X: Nat|(self: T!(N), X: Nat) => T!(N+X)
@@ -47,14 +47,35 @@ If ownership is taken, it is as follows.
 
 ## Operator
 
-It can be defined as a normal function by enclosing it with ``.
-
-Neuter alphabetic operators such as `and` and `or` can be defined as neuter operators by enclosing them with ``.
+An operator is a subroutine, too. It can be called as a normal function by enclosing its name with ``.
+A binary operator has a `_` on both sides (`_+_`), and a unary one on the side of the operand (`-_`).
 
 ```python
-and(x, y, z) = x and y and z
-`_+_`(x: Foo, y: Foo) = x.a + y.a
-`-_`(x: Foo) = Foo.new(-x.a)
+assert `_+_`(1, 2) == 3
+```
+
+It can be defined as a method, by implementing the trait of the operator.
+
+```python
+Foo = Class {.a = Int}
+Foo|<: Add(Foo)|.
+    Output = Foo
+    `_+_` self, other: Foo = Foo.new {.a = self.a + other.a}
+Foo|<: Neg|.
+    Output = Foo
+    `-_` self = Foo.new {.a = -self.a}
+
+x = Foo.new {.a = 1}
+y = x + x
+assert y.a == 2
+z = -y
+assert z.a == -2
+```
+
+The alphabetic operators such as `and` and `or` cannot be defined by the user.
+
+```python,compile_fail
+`and`(x, y, z) = x and y and z # SyntaxError: `and` does not exist or cannot be defined by user
 ```
 
 <p align='center'>

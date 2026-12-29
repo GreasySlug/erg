@@ -9,58 +9,56 @@ Erg has an ownership system inspired by Rust.
 Rust's ownership system is generally considered esoteric, but Erg's is simplified to be intuitive.
 In Erg, __mutable objects__ are owned and cannot be referenced after ownership is lost.
 
-```python
-v = [1, 2, 3].into [Int; !3]
-
-push! vec, x =
+```python,compile_fail
+push!(vec: List!(Int, _), x: Int) =
     vec.push!(x)
     vec
 
+v = ![1, 2, 3]
 # The contents of v ([1, 2, 3]) are owned by w
 w = push! v, 4
-print! v # error: v was moved
-print!w # [1, 2, 3, 4]
+print! w # [1, 2, 3, 4]
+print! v # MoveError: v was moved in line 7
 ```
 
 Ownership transfer occurs, for example, when an object is passed to a subroutine.
-If you want to still have ownership after giving it away, you'll need to clone, freeze, or borrow.
+If you want to still have ownership after giving it away, you'll need to copy, freeze, or borrow.
 However, as will be explained later, there are limited situations in which it can be borrowed.
 
 ## replication
 
-Duplicate an object and transfer its ownership. It does this by applying the `.clone` method to the actual arguments.
+Duplicate an object and transfer its ownership. It does this by applying the `.copy` method to the actual arguments.
 The duplicated object is exactly the same as the original, but independent of each other and unaffected by changes.
 
 Duplication is equivalent to Python's deep copy, and since it recreates the same object entirely, the computation and memory costs are generally higher than freezing and borrowing.
 A subroutine that needs to duplicate an object is said to be an "argument consuming" subroutine.
 
 ```python
-capitalize s: Str!=
-    s.capitalize!()
+greet! s: Str! =
+    s.push! ", world"
     s
 
 s1 = !"hello"
-s2 = capitalize s1.copy()
-log s2, s1 # !"HELLO hello"
+s2 = greet! s1.copy()
+log s2, s1 # hello, world hello
 ```
 
 ## freeze
 
 We take advantage of the fact that immutable objects can be referenced from multiple places and convert mutable objects to immutable objects.
-This is called freezing. Freezing is used, for example, when creating an iterator from a mutable array.
-Since you can't create an iterator directly from a mutable array, convert it to an immutable array.
-If you don't want to destroy the array, use the [`.freeze_map` method](./type/18_mut.md).
+This is called freezing. Freezing is used, for example, when a mutable array is needed as an immutable one.
+A list is frozen with the function `list`, which leaves the original as it is.
 
 ```python
-# Compute the sum of the values ​​produced by the iterator
-sum|T <: Add + HasUnit| i: Iterator T = ...
-
-x = [1, 2, 3].into [Int; !3]
+x = ![1, 2, 3]
+y = list x
 x.push!(4)
-i = x.iter()
-assert sum(i) == 10
-y # y can still be touched
+y: [Int; _]
+assert y == [1, 2, 3]
+assert x == [1, 2, 3, 4] # x can still be touched
 ```
+
+> __Note__: Methods dedicated to freezing, such as `.freeze` and `.freeze_map`, are not implemented yet.
 
 ## borrow
 
@@ -68,27 +66,32 @@ Borrowing is cheaper than duplicating or freezing.
 Borrowing can be done in the following simple cases:
 
 ```python
-peek_str ref(s: Str!) =
+peek_str(ref s: Str!) =
     log s
 
 s = !"hello"
 peek_str s
+print! s # s can still be touched
 ```
 
 A borrowed value is called a __reference__ to the original object.
 You can "sublease" the reference to another subroutine, but you cannot consume it because you are only borrowing it.
 
 ```python,compile_fail
-steal_str ref(s: Str!) =
+consume s: Str! = s
+
+steal_str(ref s: Str!) =
     # Since the log function only borrows the arguments, it can be sub-leased
     log s
-    # error because the discard function consumes arguments
-    discard s # OwnershipError: cannot consume a borrowed value
-    # hint: use `clone` method
+    # error because the consume function consumes arguments
+    consume s # TypeError: expected Str!, but found Ref(Str!)
+    # hint: use `copy` method
 ```
 
-```python,compile_fail
-steal_str ref(s: Str!) =
+> __Note__: Consuming a borrowed value by an assignment is not checked yet.
+
+```python,checker_ignore
+steal_str(ref s: Str!) =
     # This is no good either (= consumes the right side)
     x = s # OwnershipError: cannot consume a borrowed value
     x
@@ -101,7 +104,14 @@ However, such restrictions are a natural specification in languages ​​withou
 
 ## circular references
 
-Erg is designed to prevent unintentional memory leaks, and will issue an error if the memory checker detects a circular reference. In most cases, this error can be resolved with a weak reference `Weak`. However, since it is not possible to generate objects with circular structures such as cyclic graphs, we plan to implement an API that can generate circular references as unsafe operations.
+Erg is designed to prevent unintentional memory leaks, and will issue an error if the memory checker detects a circular reference.
+
+```python,compile_fail
+a as List!(Obj, _) = ![]
+a.push! a # a mutable object must not contain itself
+```
+
+In most cases, this error can be resolved with a weak reference `Weak`. However, since it is not possible to generate objects with circular structures such as cyclic graphs, we plan to implement an API that can generate circular references as unsafe operations.
 
 <p align='center'>
     <a href='./19_mutability.md'>Previous</a> | <a href='./21_visibility.md'>Next</a>

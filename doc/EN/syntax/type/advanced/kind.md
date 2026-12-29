@@ -10,25 +10,45 @@ Note that `->` itself, which is an anonymous function operator, can also be seen
 Also note that a kind that is not an atomic kind is not a type. Just as `-1` is a number but `-` is not, `Option Int` is a type but `Option` is not. `Option` etc. are sometimes called type constructors.
 
 ```python
-assert not Option in Type
-assert Option in Type -> Type
+assert Int in Type
+assert not(Option in Type)
 ```
 
-So code like the following will result in an error:
-In Erg, methods can only be defined in atomic kinds, and the name `self` cannot be used anywhere other than the first argument of a method.
+```python
+f(K: (Type -> Type)): Str = "\{K} is a unary kind"
+_ = f Option
+```
+
+```python,compile_fail
+f(K: (Type -> Type)): Str = "\{K} is a unary kind"
+
+f Int # TypeError: expected: (Type) -> Type, but found: {Int}
+```
+
+A polymorphic class `K` is a unary kind, and `K(Int)` is a type. Only a type has instances.
+Attributes defined with `K.` are those of `K(T)` for any `T`.
 
 ```python
 # K is an unary kind
-K: Type -> Type
-K T = Class ...
+K|T: Type| = Class {.value = T}
 K.
-    foo x = ... # OK, this is like a so-called static method
-    bar self, x = ... # TypeError: cannot define a method to a non-type object
+    increment(x: Int) = x + 1 # this is like a so-called static method
 K(T).
-    baz self, x = ... # OK
+    get(self): T = self.value
+
+assert K(Int).increment(1) == 2
+assert K.new({.value = 1}).get() == 1
 ```
 
-Examples of binary or higher kinds are `{T: U}`(: `(Type, Type) -> Type`), `(T, U, V)`(: `(Type, Type, Type) - > Type`), ... and so on.
+```python,compile_fail
+K|T: Type| = Class {.value = T}
+K.
+    increment(x: Int) = x + 1
+
+K.increment 1 # AttributeError: K itself is not a type
+```
+
+Examples of binary or higher kinds are `{T: U}`(: `(Type, Type) -> Type`), `(T, U, V)`(: `(Type, Type, Type) -> Type`), ... and so on.
 
 There is also a zero-term kind `() -> Type`. This is sometimes equated with an atomic kind in type theory, but is distinguished in Erg. An example is `Class`.
 
@@ -40,15 +60,20 @@ Nil = Class()
 
 There is also a partial type relation, or rather a partial kind relation, between multinomial kinds.
 
-```python
-K T = ...
-L = Inherit K
-L<: K
+> __Note__: This is not implemented yet for user-defined kinds: `L` below can be defined, but not used with a type argument.
+
+```python,checker_ignore
+@Inheritable
+K|T: Type| = Class {.value = T}
+L|T: Type| = Inherit K(T)
+
+# L <: K
+f(x: L(Int)): K(Int) = x
 ```
 
 That is, for any `T`, if `L T <: K T`, then `L <: K`, and vice versa.
 
-```python
+```python,checker_ignore
 ∀T. L T <: K T <=> L <: K
 ```
 
@@ -57,10 +82,11 @@ That is, for any `T`, if `L T <: K T`, then `L <: K`, and vice versa.
 There is also a higher-order kind. This is a kind of the same concept as a higher-order function, a kind that receives a kind itself. `(Type -> Type) -> Type` is a higher kind. Let's define an object that belongs to a higher kind.
 
 ```python
-IntContainerOf K: Type -> Type = K Int
-assert IntContainerOf Option == Option Int
-assert IntContainerOf Result == Result Int
-assert IntContainerOf in (Type -> Type) -> Type
+IntContainerOf(K: Type -> Type): Type = K(Int)
+
+_: IntContainerOf(Option) = None # Option Int
+_: IntContainerOf(Result) = 1 # Result Int
+_: IntContainerOf(List) = [1, 2] # List Int
 ```
 
 The bound variables of a polynomial kind are usually denoted as K, L, ..., where K is K for Kind.
@@ -82,7 +108,9 @@ assert {x = 1; y = 2} in {x = Int; y = Int}
 
 A record type types a record. A good guesser might have thought that there should be a "record kind" to type the record type. Actually it exists.
 
-```python
+> __Note__: `Typeof` is not implemented yet.
+
+```python,checker_ignore
 log Typeof {x = Int; y = Int} # {{x = Int; y = Int}}
 ```
 
@@ -91,21 +119,40 @@ A type like `{{x = Int; y = Int}}` is a record kind. This is not a special notat
 ```python
 Point = {x = Int; y = Int}
 Pointy = {Point}
+
+P: Pointy = Point
 ```
 
 An important property of record kind is that if `T: |T|` and `U <: T` then `U: |T|`.
 This is also evident from the fact that enums are actually syntactic sugar for refinement types.
 
-```python
+```python,checker_ignore
 # {c} == {X: T | X == c} for normal objects, but
 # Equality may not be defined for types, so |T| == {X | X <: T}
 {Point} == {P | P <: Point}
 ```
 
+For example, a function that takes `Int` or a subtype of it as an argument can be written as follows.
+
+```python
+name_of|T <: Int|(t: {T}): Str = str t
+
+_ = name_of Int
+_ = name_of Nat
+```
+
+```python,compile_fail
+name_of|T <: Int|(t: {T}): Str = str t
+
+name_of Str # TypeError
+```
+
 `U <: T` in type constraints is actually syntactic sugar for `U: |T|`.
 A kind that is a set of such types is commonly called a set kind. Setkind also appears in the Iterator pattern.
 
-```python
+> __Note__: An associated type cannot be constrained by a set kind yet.
+
+```python,checker_ignore
 Iterable T = Trait {
     .Iterator = {Iterator}
     .iter = (self: Self) -> Self.Iterator T
@@ -114,9 +161,11 @@ Iterable T = Trait {
 
 ## Type inference for polynomial kinds
 
-```python
+> __Note__: Patches that take type arguments are not implemented yet.
+
+```python,checker_ignore
 Container K: Type -> Type, T: Type = Patch K(T, T)
-Container (K).
+Container(K).
     f self = ...
 Option T: Type = Patch T or NoneType
 Option(T).
@@ -138,8 +187,8 @@ In this case, patches are selected according to the following priority criteria.
 
 * Any `K(T)` (e.g. `T or NoneType`) preferentially matches `Type -> Type` over `Type`.
 * Any `K(T, U)` (e.g. `T -> U`) matches `(Type, Type) -> Type` preferentially over `Type`.
-*Similar criteria apply for kind of 3 or more.
-* The one that requires fewer type variables to replace is chosen. For example, `Int -> Int` is `T -> T` rather than `K(T, T)` (replacement type variables: K, T) or `T -> U` (replacement type variables: T, U). `(replacement type variable: T) is matched preferentially.
+* Similar criteria apply for kind of 3 or more.
+* The one that requires fewer type variables to replace is chosen. For example, `Int -> Int` is matched preferentially by `T -> T` (replacement type variable: T) rather than `K(T, T)` (replacement type variables: K, T) or `T -> U` (replacement type variables: T, U).
 * If the number of replacements is also the same, an error is given as being unselectable.
 
 ---

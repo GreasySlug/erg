@@ -17,7 +17,7 @@ assert NewInt.new(1) + NewInt.new(1) == 2
 Unlike Python, classes are non-inheritable (final) by default.
 If you want the newly defined class to be inheritable, you must give it the `Inheritable` decorator.
 
-You can specify an optional argument `Additional` to allow the class to have additional instance attributes, but only if the class is a value class. However, you cannot add instance attributes if the class is a value class.
+You can specify an optional argument `Additional` to allow the class to have additional instance attributes. However, you cannot add instance attributes if the class is a value class.
 
 ```python
 @Inheritable
@@ -25,37 +25,44 @@ Person = Class {name = Str}
 Student = Inherit Person, Additional := {id = Int}
 
 john = Person.new {name = "John"}
-alice = Student.new {name = "Alice", id = 123}
+alice = Student.new {name = "Alice"; id = 123}
+```
 
-MailAddress = Inherit Str, Additional := {owner = Str} # TypeError: instance variables cannot be added to a value class
+```python,compile_fail
+# instance variables cannot be added to a value class: there is no value `.new` accepts
+MailAddress = Inherit Str, Additional := {owner = Str}
+m = MailAddress.new {owner = "John"} # TypeError: the type of MailAddress.new (the 1st argument) is mismatched
 ```
 
 ## Inheritance of Enumerated Classes
 
-[Or type](./13_algebraic.md) can also be inherited. In this case, you can remove any of the choices (multiple choices are possible with `or`) by specifying the optional argument `Excluding`.
-No additional choices can be added. The class to which you add an option is not a subtype of the original class.
+[Or type](./13_algebraic.md) can also be inherited.
 
 ```python
-Number = Class Int or Float or Complex
-Number
-    .abs(self): Float =
-        match self:
-            i: Int -> i.abs().into Float
-            f: Float -> f.abs()
-            c: Complex -> c.abs().into Float
+@Inheritable
+Number = Class Int or Ratio
+Number.
+    abs self =
+        match self::base:
+            (i: Int) -> i.abs()
+            (r: Ratio) -> r.abs()
 
-# c: Complex cannot appear in match choices
-RealNumber = Inherit Number, Excluding: Complex
+MyNumber = Inherit Number
 ```
 
+In this case, you can remove any of the choices (multiple choices are possible with `or`) by specifying the optional argument `Excluding`.
+No additional choices can be added. The class to which you add an option is not a subtype of the original class.
 Similarly, [refinement type](./12_refinement.md) can also be specified.
 
-```python
-Months = Class 0..12
-MonthsNot31Days = Inherit Months, Excluding: {1, 3, 5, 7, 8, 10, 12}
+> __Note__: `Excluding` is not implemented yet.
 
-StrMoreThan3 = Class StrWithLen N | N >= 3
-StrMoreThan4 = Inherit StrMoreThan3, Excluding: StrWithLen N | N == 3
+```python,checker_ignore
+# Ratio cannot appear in match choices
+IntNumber = Inherit Number, Excluding := Ratio
+
+@Inheritable
+Months = Class 0..12
+MonthsNot31Days = Inherit Months, Excluding := {1, 3, 5, 7, 8, 10, 12}
 ```
 
 ## Overriding
@@ -75,45 +82,51 @@ Next, consider the second condition. This is for type consistency. Since the der
 
 Finally, consider the third condition. This condition is unique to Erg and not often found in other object-oriented languages, again for safety. Let's look at what could go wrong if this were not the case.
 
-```python
+```python,checker_ignore
 # Bad example
 @Inheritable
-Base! = Class {x = Int!}
+Base! = Class {.x = Int!}
 Base!.
     f! ref! self =
-        print! self::x
+        print! self.x
         self.g!()
-    g! ref! self = self::x.update! x -> x + 1
+    g! ref! self = self.x.update! x -> x + 1
 
 Inherited! = Inherit Base!
 Inherited!.
     @Override
     g! ref! self = self.f!() # InfiniteRecursionWarning: This code falls into an infinite loop
-    # OverrideError: method `.g` is referenced by `.f` but not overridden
+    # OverrideError: method `.g!` is referenced by `.f!` but not overridden
 ```
 
-In the inherited class `Inherited!`, the `.g!` method is overridden to transfer processing to `.f!`. However, the `.f!` method in the base class transfers its processing to `.g!`, resulting in an infinite loop. `.f` was a problem-free method in the `Base!` class, but it was used in an unexpected way by the override, and it was broken.
+In the inherited class `Inherited!`, the `.g!` method is overridden to transfer processing to `.f!`. However, the `.f!` method in the base class transfers its processing to `.g!`, resulting in an infinite loop. `.f!` was a problem-free method in the `Base!` class, but it was used in an unexpected way by the override, and it was broken.
 
 Erg has built this rule into the specification.
+
+> __Note__: The third condition is not checked by the compiler yet: the example above is accepted.
 
 ```python
 # OK.
 @Inheritable
-Base! = Class {x = Int!}
+Base! = Class {.x = Int!}
 Base!.
     f! ref! self =
-        print! self::x
+        print! self.x
         self.g!()
-    g! ref! self = self::x.update! x -> x + 1
+    g! ref! self = self.x.update! x -> x + 1
 
 Inherited! = Inherit Base!
 Inherited!.
     @Override
     f! ref! self =
-        print! self::x
-        self::x.update! x -> x + 1
+        print! self.x
+        self.x.update! x -> x + 1
     @Override
     g! ref! self = self.f!()
+
+i = Inherited!.new {.x = !1}
+i.g!()
+assert i.x == 2
 ```
 
 However, this specification does not completely solve the override problem. However, this specification does not completely solve the override problem, since the compiler cannot detect if the override fixes the problem.
@@ -125,7 +138,7 @@ Although it is not possible to replace traits at inheritance time, there are exa
 
 For example, `Int`, a subtype of `Real` (which implements `Add()`), appears to reimplement `Add()`.
 
-```python
+```python,checker_ignore
 Int = Class ... , Impl := Add() and ...
 ```
 
@@ -134,16 +147,20 @@ They are two different traits (`Add` is a [covariate](./advanced/variance.md), s
 
 ## Multiple Inheritance
 
-Erg does not allow intersection, diff, and complement between normal classes.
+No object belongs to two normal classes at once. So the intersection of them is `Never`, the type without elements.
 
 ```python,compile_fail
-Int and Str # TypeError: cannot unite classes
+i: Int and Str = 1 # TypeError: Int and Str is `Never`: no value is both Int and Str
 ```
 
-This rule prevents inheritance from multiple classes, i.e., multiple inheritance.
+This prevents inheritance from multiple classes, i.e., multiple inheritance.
 
 ```python,compile_fail
-IntAndStr = Inherit Int and Str # SyntaxError: multiple inheritance of classes is not allowed
+@Inheritable
+A = Class {.x = Int}
+@Inheritable
+B = Class {.y = Int}
+C = Inherit A and B # InheritanceError: Never is not inheritable
 ```
 
 However, multiple inherited Python classes can be used.
@@ -155,6 +172,8 @@ Inheritable classes that inherit from an `Object` may exceptionally inherit.
 
 Also in this case, Python's multi-layered inherited classes can be used.
 
+> __Note__: This is not checked by the compiler yet.
+
 ## Rewriting Inherited Attributes
 
 Erg does not allow rewriting the attributes inherited from the base class. This has two implications.
@@ -163,42 +182,52 @@ The first is an update operation on the inherited source class attribute. It can
 
 Overriding is different from rewriting because it is an operation to override with a more specialized method. Overrides must also be replaced by compatible types.
 
-```python
+```python,compile_fail
 @Inheritable
-Base! = Class {.pub = !Int; pri = !Int}
-Base!
-    var = !1
+Base! = Class {.pub = Int!}
+Base!.
     inc_pub! ref! self = self.pub.update! p -> p + 1
 
 Inherited! = Inherit Base!
-Inherited!
-    var.update! v -> v + 1
-    # TypeError: can't update base class variables
+Inherited!.
     @Override
-    inc_pub! ref! self = self.pub + 1
-    # OverrideError: `.inc_pub!` must be subtype of `Self! () => ()`
+    inc_pub! ref! self = self.pub + 1 # TypeError: the type of inc_pub! is mismatched
 ```
 
 The second is an update operation on the (variable) instance attribute of the inherited source. This is also prohibited. Instance attributes of the base class may only be updated from methods provided by the base class.
-Regardless of the visibility of the attribute, it cannot be updated directly. However, they can be read.
+Regardless of the visibility of the attribute, it cannot be updated directly. However, public ones can be read.
 
 ```python
 @Inheritable
-Base! = Class {.pub = !Int; pri = !Int}
+Base! = Class {.pub = Int!; pri = Int!}
 Base!.
     inc_pub! ref! self = self.pub.update! p -> p + 1
     inc_pri! ref! self = self::pri.update! p -> p + 1
 
-self = self.pub.update!
+Inherited! = Inherit Base!
 Inherited!.
     # OK
     add2_pub! ref! self =
         self.inc_pub!()
         self.inc_pub!()
-    # NG, `Child` cannot touch `self.pub` and `self::pri`.
-    add2_pub! ref! self =
-        self.pub.update! p -> p + 2
+
+i = Inherited!.new {.pub = !1; pri = !1}
+i.add2_pub!()
+assert i.pub == 3
 ```
+
+```python,compile_fail
+@Inheritable
+Base! = Class {.pub = Int!; pri = Int!}
+
+Inherited! = Inherit Base!
+Inherited!.
+    # NG, `Inherited!` cannot touch `self::pri`.
+    add2_pri! ref! self =
+        self::pri.update! p -> p + 2 # VisibilityError: pri is a private variable
+```
+
+> __Note__: The compiler does not reject an update of a public attribute (`self.pub.update! p -> p + 2`) yet.
 
 After all, Erg inheritance can only add new attributes and override base class methods.
 
@@ -209,46 +238,58 @@ The reason Erg prohibits multiple and multi-layer inheritance is to reduce this 
 
 So, conversely, where should inheritance be used? One indicator is when "semantic subtypes of the base class are desired.
 Erg allows the type system to automatically do part of the subtype determination (e.g., Nat, where Int is greater than or equal to 0).
-However, for example, it is difficult to create a "string type representing a valid e-mail address" relying solely on Erg's type system. You should probably perform validation on a normal string. Then, we would like to add some kind of "warrant" to the string object that has passed validation. That is the equivalent of downcasting to an inherited class. Downcasting a `Str object` to `ValidMailAddressStr` is a one-to-one correspondence with validating that the string is in the correct email address format.
+However, for example, it is difficult to create a "string type representing a valid e-mail address" relying solely on Erg's type system. You should probably perform validation on a normal string. Then, we would like to add some kind of "warrant" to the object that has passed validation. That is the equivalent of downcasting to an inherited class. Downcasting a `MailAddress` object to `ValidMailAddress` is a one-to-one correspondence with validating that the string is in the correct email address format.
 
 ```python
-ValidMailAddressStr = Inherit Str
-ValidMailAddressStr.
+@Inheritable
+MailAddress = Class {.address = Str}
+
+ValidMailAddress = Inherit MailAddress
+ValidMailAddress.
     init s: Str =
-        validate s # mail-address validation
-        Self.new s
+        assert "@" in s, "invalid mail address" # mail-address validation
+        ValidMailAddress.new {.address = s}
 
 s1 = "invalid mail address"
 s2 = "foo@gmail.com"
-_ = ValidMailAddressStr.init s1 # panic: invalid mail address
-valid = ValidMailAddressStr.init s2
-valid: ValidMailAddressStr # assurance that it is in the correct email address format
+# ValidMailAddress.init s1 # AssertionError: invalid mail address
+valid: ValidMailAddress = ValidMailAddress.init s2 # assurance that it is in the correct email address format
 ```
 
 Another indicator is when you want to achieve a nominal polymorphism.
-For example, the `greet!` procedure defined below will accept any object of type `Named`.
-But obviously it is wrong to apply a `Dog` type object. So we will use the `Person` class for the argument type.
+For example, the `structural_greet!` procedure defined below will accept any object that has the attribute `.name`.
+But obviously it is wrong to apply a `Dog` type object. So we will use the `Person` class for the argument type, as `greet!` does.
 This way, only `Person` objects, classes that inherit from them, and `Student` objects will be accepted as arguments.
 This is more conservative and avoids unnecessarily assuming too much responsibility.
 
 ```python
-Named = {name = Str; ...}
-Dog = Class {name = Str; breed = Str}
-Person = Class {name = Str}
-Student = Inherit Person, additional: {id = Int}
-structural_greet! person: Named =
-    print! "Hello, my name is \{person::name}."
+Dog = Class {.name = Str; .breed = Str}
+@Inheritable
+Person = Class {.name = Str}
+Student = Inherit Person, Additional := {.id = Int}
+
+structural_greet! person: Structural {.name = Str} =
+    print! "Hello, my name is \{person.name}."
 greet! person: Person =
-    print! "Hello, my name is \{person::name}."
+    print! "Hello, my name is \{person.name}."
 
-max = Dog.new {name = "Max", breed = "Labrador"}
-john = Person.new {name = "John"}
-alice = Student.new {name = "Alice", id = 123}
+rex = Dog.new {.name = "Rex"; .breed = "Labrador"}
+john = Person.new {.name = "John"}
+alice = Student.new {.name = "Alice"; .id = 123}
 
-structural_greet! max # Hello, my name is Max.
+structural_greet! rex # Hello, my name is Rex.
 structural_greet! john # Hello, my name is John.
 greet! alice # Hello, my name is Alice.
-greet! max # TypeError:
+```
+
+```python,compile_fail
+Dog = Class {.name = Str; .breed = Str}
+Person = Class {.name = Str}
+
+greet! person: Person =
+    print! "Hello, my name is \{person.name}."
+
+greet! Dog.new({.name = "Rex"; .breed = "Labrador"}) # TypeError: the type of greet!::person (the 1st argument) is mismatched
 ```
 
 <p align='center'>

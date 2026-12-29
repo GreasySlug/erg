@@ -9,7 +9,11 @@ john = {.name = "John"; .age = 21}
 assert john.name == "John"
 assert john.age == 21
 assert john in {.name = Str; .age = Nat}
-john["name"] # Error: john is not subscribable
+```
+
+```python,compile_fail
+john = {.name = "John"; .age = 21}
+john["name"] # TypeError: john is not subscriptable
 ```
 
 The `.name` and `.age` parts are called attributes, and the `"John"` and `21` parts are called attribute values.
@@ -40,9 +44,20 @@ anonymous.name.set! "John Doe"
 assert anonymous.name.get() == "John Doe"
 ```
 
-A record can also have the method.
+A record can also have functions as its attributes.
 
 ```python
+o = {
+    .n = 2
+    .double = (x: Int) -> x * 2
+}
+
+assert o.double(o.n) == 4
+```
+
+> __Note__: A method, that is, a function taking `self`, is not implemented yet for bare records. Use a [class](./type/04_class.md) for this.
+
+```python,checker_ignore
 o = {
     .i = !0
     .inc! ref! self = self.i.inc!()
@@ -61,33 +76,37 @@ Such a type is called a record type. See the section [Record](../API/types/class
 john = {.name = "John"}
 # record type
 john: {.name = Str}
-Named = {.name = Str}
-john: Named
+Person = {.name = Str}
+john: Person
 
-greet! n: Named =
+greet! n: Person =
     print! "Hello, I am \{n.name}"
-john # "Hello, I am John" print!
+greet! john # "Hello, I am John"
 
-Named.name # Str
+assert Person.name == Str
 ```
 
 ## Deconstructing a record
 
-Records can be deconstructed as follows.
+Records can be deconstructed as follows. Only public attributes can be extracted.
 
 ```python
-record = {x = 1; y = 2}
+record = {.x = 1; .y = 2}
 {x = a; y = b} = record
 assert a == 1
 assert b == 2
 
-point = {x = 2; y = 3; z = 4}
-match point:
-    {x = 0; y = 0; z = 0} -> "origin"
-    {x = _; y = 0; z = 0} -> "on the x axis"
-    {x = 0; ...} -> "x = 0"
-    {x = x; y = y; z = z} -> "(\{x}, \{y}, \{z})"
+describe(shape: Obj) =
+    match shape:
+        {x; y} -> "point (\{x}, \{y})"
+        {radius = r;} -> "circle of radius \{r}"
+        _ -> "other"
+assert describe({.x = 2; .y = 3}) == "point (2, 3)"
+assert describe({.radius = 1}) == "circle of radius 1"
+assert describe(0) == "other"
 ```
+
+> __Note__: A value as the pattern of an attribute (`{x = 0; y = 0}`) and the omission of the remaining attributes (`{x = 0; ...}`) are not implemented properly yet.
 
 `x = ...` can also be abbreviated to `x` when there is a variable with the same name as the attribute, for example, `x = x` or `x = .x` to `x`, and `.x = .x` or `.x = x` to `.x`.
 However, when there is only one attribute, it must be followed by `;` to distinguish it from a set.
@@ -102,19 +121,17 @@ ab = {.a; .b}
 assert ab.a == 1
 assert ab.b == 2
 
-record = {x;}
-tuple = {x}
-assert tuple.1 == 1
+record = {.x;}
+set_ = {x}
+assert record.x == 1
+assert 1 in set_
 ```
 
 This syntax can be used to deconstructed a record and assign it to a variable.
 
 ```python
-# same as `{x = x; y = y} = xy`
-{x; y} = xy
-assert x == 1
-assert y == 2
-# same as `{.a = a; .b = b} = ab`
+ab = {.a = 1; .b = 2}
+# same as `{a = a; b = b} = ab`
 {a; b} = ab
 assert a == 1
 assert b == 2
@@ -127,28 +144,34 @@ An empty record is represented by `{=}`. An empty record is also its own class, 
 ```python
 empty_record = {=}
 empty_record: {=}
-# Object: Type = {=}
-empty_record: Object
+empty_record: Obj
 empty_record: Structural {=}
-{x = 3; y = 5}: Structural {=}
+xy = {x = 3; y = 5}
+xy: Structural {=}
 ```
 
-An empty record is different from an empty Dict `{:}` or empty set `{}`. In particular, note that it is the opposite of `{}` in meaning (in Python, `{}` is an empty dictionary, while in Erg it is `!{:}` in Erg).
+An empty record is different from an empty Dict `{:}` or empty set `{}`. In particular, note that it is the opposite of `{}` in meaning (in Python, `{}` is an empty dictionary, while in Erg it is `{:}`).
 As an enumerated type, `{}` is an empty type that contains nothing in its elements. The `Never` type is a classification of this type.
-Conversely, the record class `{=}` has no required instance attribute, so all objects are elements of it. An `Object` is an alias of this.
-An `Object` (a patch of `Object`) is an element of `.__sizeof__` and other very basic provided methods.
+Conversely, the structural type `Structural {=}` has no required instance attribute, so all objects are elements of it, as they are of `Obj`.
+Therefore, a patch of `Structural {=}` adds methods to every object.
 
 ```python
 AnyPatch = Patch Structural {=}
-    . __sizeof__ self = ...
-    .clone self = ...
-    ...
-Never = Class {}
+AnyPatch.
+    is_int self = self in Int
+
+assert 1.is_int()
+assert not "a".is_int()
 ```
 
 Note that no other type or class can be structurally equivalent to the `{}`, `Never` type, and it is an error if the user defines a type with `{}`, `Class {}` on the right side.
-This means that, for example, `1..10 or -10. -1`, but `1..10 and -10... -1`. `-1` when it should be `1..10 or -10...-1`, for example.
-Also, if you define a type (such as `Int and Str`) that results in a composition `Object`, you will be warned to simply set it to `Object`.
+This prevents mistakes such as writing `1..10 and -10..-1`, which is empty, when it should be `1..10 or -10..-1`.
+
+> __Note__: This check is not implemented yet.
+
+```python,checker_ignore
+Empty = Class {} # NG
+```
 
 ## Instant Block
 
@@ -160,9 +183,11 @@ x =
     y = x + 1
     y ** 3
 assert x == 8
+```
 
+```python,compile_fail
 y =
-    .x = 1 # SyntaxError: cannot define an attribute in an entity block
+    .x = 1 # SyntaxError: cannot define a variable at the end of a block
 ```
 
 ## Data Class
@@ -172,27 +197,32 @@ This is inefficient, and as the number of attributes increases, error messages a
 
 ```python,compile_fail
 john = {
-    name = "John Smith"
-    age = !20
-    .greet! ref self = print! "Hello, my name is \{self::name} and I am \{self::age} years old."
-    .inc_age! ref! self = self::age.update! x -> x + 1
+    .name = "John Smith"
+    .greeting = () -> "Hello, my name is John Smith."
 }
 print! john + 1
-# TypeError: + is not implemented for {name = Str; age = Int; .greet! = Ref(Self). () => None; inc_age! = Ref! () => None}, Int
+# TypeError: + is not implemented for {.name = {"John Smith"}; .greeting = () -> {"Hello, my name is John Smith."}} and Int
 ```
 
-So, in such a case, you can inherit a record class. Such a class is called a data class.
+So, in such a case, you can define a class whose base is a record. Such a class is called a data class.
 This is described in [class](./type/04_class.md).
 
-```python,checker_ignore
-Person = Inherit {name = Str; age = Nat}
-Person.
+```python
+Person! = Class {name = Str; age = Int!}
+Person!.
     greet! ref self = print! "Hello, my name is \{self::name} and I am \{self::age} years old."
     inc_age! ref! self = self::age.update! x -> x + 1
 
+john = Person!.new {name = "John Smith"; age = !20}
+john.inc_age!()
+john.greet!() # Hello, my name is John Smith and I am 21 years old.
+```
+
+```python,compile_fail
+Person = Class {name = Str; age = Nat}
+
 john = Person.new {name = "John Smith"; age = 20}
-print! john + 1
-# TypeError: + is not implemented for Person, Int
+print! john + 1 # TypeError: + is not implemented for Person and Int
 ```
 
 # Conversion with Dict

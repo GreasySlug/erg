@@ -25,19 +25,30 @@ This is almost identical to Python and other languages in the same family. The m
 In Erg, parentheses `()` can be omitted unless there is some confusion in interpretation.
 The omission of parentheses is similar to Ruby, but it is not possible to omit parentheses that can be interpreted in more than one way.
 
-```python,checker_ignore
+```python
+f x = x
+g x, y = x + y
+x, y = 1, 2
+
 print! "Hello, World!" # OK
 print! "Hello,", "World!" # OK
 print!() # OK
 print! # OK, but this does not mean to call, simply to get `print!` as a callable object
 
 print! f x # OK, interpreted as `print!(f(x))`
-print!(f(x, y)) # OK
-print! f(x, y) # OK
-print! f(x, g y) # OK
-print! f x, y # NG, can be taken to mean either `print!(f(x), y)` or `print!(f(x, y))`
-print!(f x, y) # NG, can be taken to mean either `print!(f(x), y)` or `print!(f(x, y))`
-print! f(x, g y, z) # NG, can be taken to mean either `print!(x, g(y), z)` or `print!(x, g(y, z))`
+print!(g(x, y)) # OK
+print! g(x, y) # OK
+print! g(x, f y) # OK
+print! g x, y # OK, interpreted as `print!(g(x, y))`
+```
+
+An inner call without parentheses takes all the arguments that follow it. If this is not what you want, use parentheses.
+
+```python,compile_fail
+f x = x
+h x, y, z = x + y + z
+
+print! h(1, f 2, 3) # NG, taken to mean `h(1, f(2, 3))`
 ```
 
 ## Scripts
@@ -99,18 +110,18 @@ This function returns twice the given number.
 '''
 twice x = x * 2
 
-print! twice.__doc__
-# This function returns twice the given number.
-
 '''
 Documentation comments for the entire class
 '''
 C = Class {x = Int}
+C.
     '''
     Method documentation comments
     '''
-    .method self = ...
+    double self = self::x * 2
 ```
+
+> __Note__: Documentation comments are for tools such as the language server. They cannot be read from a program as `twice.__doc__` yet (it is `None`).
 
 You can specify the language of the document by writing the language code immediately after the `'''`. The [Erg Language Server](https://github.com/erg-lang/erg/tree/main/crates/els) will then display documents in the Markdown format for each language version (The default language is English).
 See [here](https://github.com/erg-lang/erg/blob/main/doc/EN/dev_guide/i18n_messages.md) for registered language codes.
@@ -179,30 +190,35 @@ f x, y =
     x + y
 
 for! 0..9, i =>
-    print!
+    print! i
 
 for! 0..9, i =>
     print! i; print! i
 
+x: Int = 5
 ans = match x:
     0 -> "zero"
-    _: 0..9 -> "1 dight"
-    _: 10..99 -> "2 dights"
+    (_: 1..9) -> "1 digit"
+    (_: 10..99) -> "2 digits"
     _ -> "unknown"
+assert ans == "1 digit"
 ```
 
 If a line is too long, it can be broken using `\`.
 
 ```python
-# this does not means `x + y + z`, but means `x; +y; +z`
+x, y, z = 1, 2, 3
+
+# this does not mean `x + y + z`, but means `x; +y; +z`
 x
 + y
 + z
 
 # this means `x + y + z`
-x \
+sum_ = x \
 + y \
 + z
+assert sum_ == 6
 ```
 
 <p align='center'>

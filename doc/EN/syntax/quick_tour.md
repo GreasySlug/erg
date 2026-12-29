@@ -10,42 +10,53 @@ Please think that the parts not mentioned are the same as Python.
 
 Erg has a strict type. However, types are automatically casting if subtypes due to the flexibility provided by classes and traits (see [API](../API) for details).
 
-In addition, different types can be calculated for each other as long as the type is a numeric type.
+In addition, the numeric types `Nat`, `Int` and `Ratio` can be calculated for each other. (`Float` cannot be mixed with them implicitly, convert it with `float`, `int`, etc.)
 
 ```python
 a = 1 # 1: Nat
 b = a - 10 # -9: Int
-c = b / 2 # -4.5: Float
-d = c * 0 # -0.0: Float
-e = f // 2 # 0: Nat
+c = b / 2 # -4.5: Ratio
+d = c * 0 # 0: Ratio
+e = a // 2 # 0: Nat
+assert b == -9
+assert c == -4.5
+assert d == 0
+assert e == 0
 ```
 
 If you do not want to allow unexpected type widening, you can specify the type at declaration time to detect them as errors at compile time.
 
-```python
+```python,compile_fail
 a = 1
-b: Int = a / 2
-# error message
-Error[#0047]: File <stdin>, line 1, in <module>
-2│ b: Int = a / 2
-   ^
-TypeError: the type of b is mismatched:
-expected:  Int
-but found: Float
+b: Int = a / 2 # TypeError: the type of b is mismatched
+```
+
+The error message looks like this:
+
+```console
+Error[#0041]: File <stdin>, line 2, <module>::b
+
+2 | b: Int = a / 2
+  :      |- expected: Int
+  :      `- but found: {i: Ratio | (i >= 0) and (i <= 1)}
+
+TypeError: the type of b is mismatched
 ```
 
 ## Boolean type
 
 `True` and `False` are singletons of the Boolean type, but they can also be cast to the Int type.
 
-Therefore, they can be compared if they are of type Int, but comparisons with other types will result in an error.
+Therefore, they can be compared with numbers, but comparisons with other types will result in an error.
 
 ```python
-True == 1 # OK
-False == 0 # OK
-True == 1.0 # NG
-False == 0.0 # NG
-True == "a" # NG
+assert True == 1
+assert False == 0
+assert True == 1.0
+```
+
+```python,compile_fail
+True == "a" # TypeError: the type of `==`::rhs (the 2nd argument) is mismatched
 ```
 
 ## Variables, constants
@@ -54,8 +65,9 @@ Variables are defined with `=`. As with Haskell, variables once defined cannot b
 
 ```python
 i = 0
-if True:
+if True, do:
     i = 1
+    assert i == 1
 assert i == 0
 ```
 
@@ -64,10 +76,12 @@ Also, a constant is identical in all scopes since its definition.
 This property allows constants to be used in pattern matching.
 
 ```python
+random = pyimport "random"
+
 PI = 3.141592653589793
-match random.random!(0..10):
-    PI ->
-        log "You get PI, it's a miracle!"
+match! random.choice!([1.0, 2.0, 3.141592653589793]):
+    PI => print! "You get PI, it's a miracle!"
+    _ => print! "You get another number"
 ```
 
 ## declaration
@@ -88,13 +102,15 @@ You can define it just like in Haskell.
 fib 0 = 0
 fib 1 = 1
 fib n = fib(n - 1) + fib(n - 2)
+assert fib(10) == 55
 ```
 
 An anonymous function can be defined like this:
 
 ```python
-i -> i + 1
-assert [1, 2, 3].map(i -> i + 1).to_arr() == [2, 3, 4]
+succ = i -> i + 1
+assert succ(1) == 2
+assert [1, 2, 3].map(i -> i + 1).to_list() == [2, 3, 4]
 ```
 
 ## operator
@@ -127,8 +143,8 @@ print! 1 # 1
 
 ```python
 id|T|(x: T): T = x
-id(1): Int
-id("a"): Str
+i: Int = id 1
+s: Str = id "a"
 ```
 
 ## Records
@@ -136,7 +152,7 @@ id("a"): Str
 You can use the equivalent of records in ML-like languages ​​(or object literals in JS).
 
 ```python
-p = {x = 1; y = 2}
+p = {.x = 1; .y = 2}
 assert p.x == 1
 ```
 
@@ -144,11 +160,11 @@ assert p.x == 1
 
 Ergs are owned by mutable objects (objects mutated with the `!` operator) and cannot be rewritten from multiple places.
 
-```python
+```python,compile_fail
 i = !0
 j = i
 assert j == 0
-i# MoveError
+i # MoveError: i was moved in line 2
 ```
 
 Immutable objects, on the other hand, can be referenced from multiple places.
@@ -163,10 +179,10 @@ Prefixing a variable with `.` makes it a public variable and allows it to be ref
 y = 1
 ```
 
-```python
+```python,checker_ignore
 foo = import "foo"
 assert foo.x == 1
-foo.y # VisibilityError
+foo.y # VisibilityError: y is a private variable
 ```
 
 ## Pattern matching
@@ -177,27 +193,29 @@ foo.y # VisibilityError
 # basic assignments
 i = 1
 # with type
-i: Int = 1
+j: Int = 1
 # functions
-fn x = x + 1
-fn: Int -> Int = x -> x + 1
+f x = x + 1
+g: Int -> Int = x -> x + 1
 ```
 
 ### Literal patterns
 
 ```python
+i = 1
 # if `i` cannot be determined to be 1 at compile time, TypeError occurs.
-# shorthand of `_: {1} = i`
-1 = i
+_: {1} = i
 # simple pattern matching
-match x:
+x = 2
+s = match x:
     1 -> "1"
     2 -> "2"
     _ -> "other"
+assert s == "2"
 # fibonacci function
 fib 0 = 0
 fib 1 = 1
-fib n: Nat = fibn-1 + fibn-2
+fib n = fib(n - 1) + fib(n - 2)
 ```
 
 ### Constant pattern
@@ -251,26 +269,27 @@ length [_, *rest] = 1 + length rest
 
 ```python
 {sin; cos; tan} = import "math"
-{*} = import "math" # import all
 
-person = {name = "John Smith"; age = 20}
-age = match person:
-    {name = "Alice"; _} -> 7
-    {_; age} -> age
+person = {.name = "John Smith"; .age = 20}
+greeting = match person:
+    {name; age} -> "\{name} is \{age}"
+assert greeting == "John Smith is 20"
 ```
 
 ### Data class pattern
 
 ```python
-Point = Inherit {x = Int; y = Int}
-p = Point::{x = 1; y = 2}
+Point = Class {.x = Int; .y = Int}
+p = Point::{.x = 1; .y = 2}
 Point::{x; y} = p
+assert x == 1 and y == 2
 ```
 
 ## Comprehensions
 
 ```python
-odds = [i | i <- 1..100; i % 2 == 0]
+odds = [i | i <- 1..10 | i % 2 == 1]
+assert odds == [1, 3, 5, 7, 9]
 ```
 
 ## Class
@@ -281,9 +300,11 @@ Classes are non-inheritable by default, and you must define inheritable classes 
 
 ```python
 @Inheritable
-Point2D = Class {x = Int; y = Int}
+Point2D = Class {.x = Int; .y = Int}
 
-Point3D = Inherit Point2D, Base := {x = Int; y = Int; z = Int}
+Point3D = Inherit Point2D, Additional := {.z = Int}
+p = Point3D.new {.x = 1; .y = 2; .z = 3}
+assert p.z == 3
 ```
 
 ## Trait
@@ -292,15 +313,18 @@ They are similar to Rust traits, but in a more literal sense, allowing compositi
 Also, it does not involve implementation.
 
 ```python
-XY = Trait {x = Int; y = Int}
-Z = Trait {z = Int}
-XYZ = XY and Z
-Show = Trait {show: Self.() -> Str}
+HasArea = Trait {.area = (self: Self) -> Int}
+HasName = Trait {.name = (self: Self) -> Str}
+Shape = HasArea and HasName
 
-@Impl XYZ, Show
-Point = Class {x = Int; y = Int; z = Int}
-Point.
-    ...
+Square = Class {.side = Int}
+Square|<: HasArea|.
+    area self = self.side * self.side
+Square|<: HasName|.
+    name _ = "square"
+
+describe shape: Shape = "\{shape.name()}: \{shape.area()}"
+assert describe(Square.new {.side = 3}) == "square: 9"
 ```
 
 ## Patch
@@ -320,13 +344,15 @@ assert False.invert()
 A predicate expression can be type-restricted.
 
 ```python
-Nat = {I: Int | I >= 0}
+Natural = {I: Int | I >= 0}
+
+i: Natural = 1
 ```
 
 ## parametric type with value (dependent type)
 
 ```python
-a: [Int; 3]
-b: [Int; 4]
-a + b: [Int; 7]
+a: [Int; 3] = [1, 2, 3]
+b: [Int; 4] = [4, 5, 6, 7]
+c: [Int; 7] = a + b
 ```

@@ -8,22 +8,23 @@ id x: Int = x
 ```
 
 The `id` function that returns the input as is is defined for the type `Int`, but this function can obviously be defined for any type.
-Let's use `Object` for the largest class.
+Let's use `Obj` for the largest class.
 
 ```python
-id x: Object = x
+id x: Obj = x
 
 i = id 1
 s = id "foo"
 b = id True
 ```
 
-Sure, it now accepts arbitrary types, but there is one problem: the return type is expanded to `Object`. The return type is expanded to `Object`.
+Sure, it now accepts arbitrary types, but there is one problem: the return type is expanded to `Obj`.
 I would like to see the return type `Int` if the input is of type `Int`, and `Str` if it is of type `Str`.
 
-```python
-print! id 1 # <Object object>
-id(1) + 1 # TypeError: cannot add `Object` and `Int
+```python,compile_fail
+id x: Obj = x
+
+id(1) + 1 # TypeError: cannot add `Obj` and `Int`
 ```
 
 To ensure that the type of the input is the same as the type of the return value, use a __type variable__.
@@ -39,7 +40,7 @@ assert id(True) == True
 This is called the __universal quantification (universalization)__ of the function. There are minor differences, but it corresponds to the function called generics in other languages. A universalized function is called a __polymorphic function__.
 Defining a polymorphic function is like defining a function of the same form for all types (Erg prohibits overloading, so the code below cannot really be written).
 
-```python
+```python,checker_ignore
 id|T: Type| x: T = x
 # pseudo code
 id x: Int = x
@@ -57,104 +58,131 @@ You can also provide constraints if the type is too large for an arbitrary type.
 Constraints also have advantages, for example, a subtype specification allows certain methods to be used.
 
 ```python
-# T <: Add
-# => T is a subclass of Add
-# => can do addition
-add|T <: Add| l: T, r: T = l + r
+# T <: Add(T)
+# => T is a subtype of Add(T)
+# => can do addition with another T
+add|T <: Add(T)| l: T, r: T = l + r
+
+assert add(1, 2) == 3
+assert add("a", "b") == "ab"
 ```
 
-In this example, `T` is required to be a subclass of type `Add`, and the actual types of `l` and `r` to be assigned must be the same.
-In this case, `T` is satisfied by `Int`, `Ratio`, etc. So, the addition of `Int` and `Str`, for example, is not defined and is therefore rejected.
+In this example, `T` is required to be a subtype of `Add(T)`, and the actual types of `l` and `r` to be assigned must be the same.
+In this case, `T` is satisfied by `Int`, `Ratio`, etc. The addition of `Int` and `Str`, for example, is not defined and is therefore rejected.
 
-You can also type it like this.
+```python,compile_fail
+add|T <: Add(T)| l: T, r: T = l + r
+
+add 1, "a" # TypeError
+```
+
+You can also use a type variable in the constraint of another one. `X.Output` is the type of the result of the addition.
 
 ```python
-f|
-    Y, Z: Type
-    X <: Add Y, O1
-    O1 <: Add Z, O2
-    O2 <: Add X, _
-| x: X, y: Y, z: Z =
-    x + y + z + x
+f|Y: Type, X <: Add(Y)|(x: X, y: Y): X.Output = x + y
+
+assert f(1, 2) == 3
 ```
 
 If the annotation list is long, you may want to pre-declare it.
 
 ```python
-f: |Y, Z: Type, X <: Add(Y, O1), O1 <: Add(Z, O2), O2 <: Add(X, O3)| (X, Y, Z) -> O3
-f|X, Y, Z| x: X, y: Y, z: Z =
-    x + y + z + x
+f: |Y: Type, X <: Add(Y)| (X, Y) -> X.Output
+f x, y = x + y
+
+assert f(1, 2) == 3
 ```
 
 ```python
-# T is a subclass of Int or Str
+# T is Int or Str
 f|T: {Int, Str}|(x: T, _: T): T = x
 
 _: Int = f 1, 2
 _: Str = f "a", "b"
-_ = f None, None # ERROR
 ```
 
-Unlike many languages with generics, all declared type variables must be used either in the temporary argument list (the `x: X, y: Y, z: Z` part) or in the arguments of other type variables.
+```python,compile_fail
+f|T: {Int, Str}|(x: T, _: T): T = x
+
+_ = f None, None # TypeError
+```
+
+Unlike many languages with generics, all declared type variables must be used either in the parameter list (the `x: T, _: T` part) or in the arguments of other type variables.
 This is a requirement from Erg's language design that all type variables are inferrable from real arguments.
 So information that cannot be inferred, such as the return type, is passed from real arguments; Erg allows types to be passed from real arguments.
 
 ```python
+# the type passed as `t` decides the return type
+empty|T: Type|(t: {T}): List(T, 0) = []
+
+_: List(Int, 0) = empty Int
+_: List(Str, 0) = empty Str
+```
+
+A kind such as `List` could be passed in the same way.
+
+> __Note__: `.collect` is not implemented yet.
+
+```python,checker_ignore
 Iterator T = Trait {
-    # Passing return types from arguments.
-    # .collect: |K: Type -> Type| (self: Self, {K}) -> K(T)
-    .collect(self, K: Type -> Type): K(T) = ...
+    .collect = |K: Type -> Type|(self: Self, {K}) -> K(T)
     ...
 }
 
 it = [1, 2, 3].iter().map i -> i + 1
-it.collect(List) # [2, 3, 4].
+it.collect(List) # [2, 3, 4]
 ```
 
-Type variables can only be declared during `||`. However, once declared, they can be used anywhere until they exit scope.
+Type variables can only be declared in `||`. However, once declared, they can be used in type specifications anywhere until they exit scope.
 
 ```python
-f|X|(x: X): () =
-    y: X = x.clone()
-    log X.__name__
-    log X
+f|X|(x: X): X =
+    y: X = x
+    y
 
-f 1
-# Int
-# <class Int>
+assert f(1) == 1
 ```
 
 You can also explicitly monophasize at the time of use as follows
 
 ```python
+id|T: Type| x: T = x
 f: Int -> Int = id|Int|
+assert f(1) == 1
 ```
 
 In that case, the specified type takes precedence over the type of the actual argument (failure to match will result in a type error that the type of the actual argument is wrong).
-That is, if the actual object passed can be converted to the specified type, it will be converted; otherwise, a compile error will result.
+That is, if the actual object passed belongs to a subtype of the specified type, it is treated as an object of the specified type; otherwise, a compile error will result.
 
 ```python
-assert id(1) == 1
-assert id|Int|(1) in Int
-assert id|Ratio|(1) in Ratio
+id|T: Type| x: T = x
+
+assert id|Int|(1) == 1
+one: Ratio = id|Ratio|(1)
 # You can also use keyword arguments
 assert id|T: Int|(1) == 1
-id|Int|("str") # TypeError: id|Int| is type `Int -> Int` but got Str
 ```
 
-When this syntax is batting against comprehensions, you need to enclose it in `()`.
+```python,compile_fail
+id|T: Type| x: T = x
 
-```python
-# {id|Int| x | x <- 1..10} would be interpreted as {id | ...} will be interpreted as.
-{(id|Int| x) | x <- 1..10}
+id|Int|("str") # TypeError: expected: Int, but found: Str
 ```
 
-A type variable cannot be declared with the same name as a type that already exists. This is because all type variables are constants.
+This syntax can be used in comprehensions as well. Enclose it in `()` to make it easier to read.
 
 ```python
-I: Type
+id|T: Type| x: T = x
+
+assert {(id|Int| x) | x <- 1..3} == {1, 2, 3}
+```
+
+A type variable cannot be declared with the same name as a constant that already exists in the scope. This is because all type variables are constants.
+
+```python,compile_fail
+N = 1
 # ↓ invalid type variable, already exists
-f|I: Type| ... = ...
+K|N: Nat| = Class() # AssignError: variable N cannot be assigned more than once
 ```
 
 ## Type arguments in method definitions
@@ -162,44 +190,59 @@ f|I: Type| ... = ...
 Type arguments on the left-hand side are treated as bound variables by default.
 
 ```python
-K(T: Type, N: Nat) = ...
-K(T, N).
-    foo(x) = ...
+K|T: Type| = Class {.value = T}
+K(T).
+    get(self): T = self.value
+
+assert K.new({.value = 1}).get() == 1
 ```
 
-Using another type variable name will result in a warning.
+Another name can be used for the type variable, but it is less confusing to use that of the definition.
 
 ```python
-K(T: Type, N: Nat) = ...
-K(U, M). # Warning: K's type variable names are 'T' and 'N'
-    foo(x) = ...
+K|T: Type| = Class {.value = T}
+K(U).
+    get(self): U = self.value
+
+assert K.new({.value = 1}).get() == 1
 ```
 
-Constants are the same in all namespaces since their definition, so of course they cannot be used for type variable names.
+If a type is given instead of a type variable, the methods are defined only for that type argument.
 
 ```python
-N = 1
-K(N: Nat) = ... # NameError: N is already defined
-
-L(M: Nat) = ...
-# Defined only if M == N == 1
-L(N).
-    foo(self, x) = ...
-# defined for any M: Nat
-L(M).
-    .bar(self, x) = ...
-```
-
-You cannot have multiple definitions for each type argument, but you can define methods with the same name because there is no relationship between dependent types that are not assigned type arguments (non-primitive-kind) and dependent types that are assigned (primitive-kind).
-
-```python
-K(I: Int) = ...
+K|I: Int| = Class {.value = Int}
+# defined for any I
 K.
-    # K is not a true type (atomic Kind), so we cannot define a method
-    # This is not a method (more like a static method)
-    foo(x) = ...
+    name self = "K"
+# defined only if I == 0
 K(0).
-    foo(self, x): Nat = ...
+    zero_name self = "K(0)"
+
+k0: K(0) = K.new {.value = 1}
+assert k0.name() == "K"
+assert k0.zero_name() == "K(0)"
+
+k1: K(1) = K.new {.value = 1}
+assert k1.name() == "K"
+```
+
+```python,compile_fail
+K|I: Int| = Class {.value = Int}
+K(0).
+    zero_name self = "K(0)"
+
+k1: K(1) = K.new {.value = 1}
+k1.zero_name() # TypeError: expected: K(0), but found: K(1)
+```
+
+You cannot have multiple definitions of a method with the same name, one for each type argument.
+
+```python,compile_fail
+K|I: Int| = Class {.value = Int}
+K(0).
+    name self = "zero"
+K(1).
+    name self = "one" # NameError: name is already defined
 ```
 
 ## For-all types
@@ -207,17 +250,22 @@ K(0).
 The `id` function defined in the previous section is a function that can be of any type. So what is the type of the `id` function itself?
 
 ```python
-print! classof(id) # |T: Type| T -> T
+id|T: Type| x: T = x
+
+f: (|T: Type|(T) -> T) = id
 ```
 
-We get a type `|T: Type| T -> T`. This is called a __closed universal quantified type/universal type__, which is `['a. ...]'` in ML, and `forall t. ...` in Haskell. Why the adjective "closed" is used is discussed below.
+The type is `|T: Type|(T) -> T`. This is called a __closed universal quantified type/universal type__, which is `['a. ...]'` in ML, and `forall t. ...` in Haskell. Why the adjective "closed" is used is discussed below.
 
 There is a restriction on the closed universal quantified type: only subroutine types can be made universal quantified, i.e., only subroutine types can be placed in the left clause. But this is sufficient, since subroutines are the most basic control structure in Erg, so when we say "I want to handle arbitrary X," i.e., I want a subroutine that can handle arbitrary X. So, the quantified type has the same meaning as the polymorphic function type. From now on, this type is basically called polymorphic function type.
 
 Like anonymous functions, polymorphic types have arbitrary type variable names, but they all have the same value.
 
 ```python
-assert (|T: Type| T -> T) == (|U: Type| U -> U)
+id|T: Type| x: T = x
+
+f: (|T: Type|(T) -> T) = id
+g: (|U: Type|(U) -> U) = f
 ```
 
 The equality is satisfied when there is an alpha equivalence, as in the lambda calculus. Since there are some restrictions on operations on types, equivalence determination is always possible (if we don't consider the stoppage property).
@@ -231,7 +279,7 @@ In contrast, a type in which type variables are defined and used on the right-ha
 
 An open universal type is a supertype of all isomorphic "true" types. In contrast, a closed universal type is a subtype of all isomorphic true types.
 
-```python
+```python,checker_ignore
 (|T: Type| T -> T) < (Int -> Int) < (T -> T)
 ```
 
@@ -246,20 +294,21 @@ id|T|(x: T): T = x
 iid(x: Int): Int = x
 
 # return arbitrary function as is
-id_arbitrary_fn|T|(f1: T -> T): (T -> T) = f
-# id_arbitrary_fn(id) == id
-# id_arbitrary_fn(iid) == iid
+id_arbitrary_fn|T|(f1: T -> T): (T -> T) = f1
+_ = id_arbitrary_fn id
+_ = id_arbitrary_fn iid
 
-# return the poly correlation number as it is
-id_poly_fn(f2: (|T| T -> T)): (|T| T -> T) = f
-# id_poly_fn(id) == id
-id_poly_fn(iid) # TypeError
+# return the polymorphic function as it is
+id_poly_fn(f2: (|T|(T) -> T)): (|T|(T) -> T) = f2
+_ = id_poly_fn id
 
 # Return Int type function as is
-id_int_fn(f3: Int -> Int): (Int -> Int) = f
-# id_int_fn(id) == id|Int|
-# id_int_fn(iid) == iid
+id_int_fn(f3: Int -> Int): (Int -> Int) = f3
+_ = id_int_fn id
+_ = id_int_fn iid
 ```
+
+> __Note__: Passing `iid` to `id_poly_fn` is a type error by these rules, but the current compiler does not report it.
 
 Since `id`, which is of type `|T: Type| T -> T`, can be assigned to a parameter `f3` of type `Int -> Int`, we may consider `(|T| T -> T) < (Int -> Int)`.
 Conversely, `iid`, which is of type `Int -> Int`, cannot be assigned to parameter `f2` of type `(|T| T -> T)`, but it can be assigned to parameter `f1` of type `T -> T`, so `(Int -> Int) < (T -> T)`.
@@ -274,7 +323,9 @@ The important point is that there are no type arguments in the closed, polymorph
 
 In Erg, the type itself is also a value, so types that take arguments, such as function types, will probably be dependent types. In other words, polymorphic function types are both a quantified type and a dependent type.
 
-```python
+> __Note__: Patches for function types are not implemented yet.
+
+```python,checker_ignore
 PolyFn = Patch(|T| T -> T)
 PolyFn.
     type self = T # NameError: cannot find 'T'

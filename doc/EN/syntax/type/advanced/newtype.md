@@ -18,12 +18,18 @@ The newtype pattern is a good design pattern for such cases.
 UserId = Class {id = Nat}
 UserId.
     new id: Nat =
-        assert id.dights().len() == 8, else: "UserId must be a positive number with length 8"
-        UserId {id;}
+        assert len(str(id)) == 8, "UserId must be a positive number with length 8"
+        Self {id;}
 
 i = UserId.new(10000000)
-print! i # <__main__.UserId object>
-i + UserId.new(10000001) # TypeError: + is not implemented between `UserId` and `UserId
+print! i # <<module>.UserId object at 0x...>
+```
+
+```python,compile_fail
+UserId = Class {id = Nat}
+
+i = UserId.new {id = 10000000}
+i + UserId.new {id = 10000001} # TypeError: cannot add `UserId`
 ```
 
 The constructor guarantees the pre-condition of an 8-digit number.

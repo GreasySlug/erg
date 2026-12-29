@@ -3,8 +3,14 @@
 Pipeline operators are used like this:
 
 ```python
-assert f(g(x)) == (x |> g |> f())
-assert f(g(x, y)) == (x |> g(y) |> f())
+f(x: Int) = x + 1
+g(x: Int) = x * 2
+h(x: Int, y: Int) = x * y
+
+x = 3
+y = 4
+assert f(g(x)) == (x |> g() |> f())
+assert f(h(x, y)) == (x |> h(y) |> f())
 ```
 
 In other words, the order `Callable(object)` can be changed to `object |> Callable()`.
@@ -12,19 +18,19 @@ The pipeline operator can also be used on methods. For methods, `object.method(a
 It looks like just more `|>`, but since the bond strength is low, you may be able to reduce the amount of `()`.
 
 ```python
-rand = -1.0..1.0 |>.sample!()
-log rand # 0.2597...
+-1..1 |>.iter() |>.to_list() |> print!() # [-1, 0, 1]
 
-1+1*2 |>.times do log("a", end := "") # aaa
+1+1*2 |>.times! do! print!("a", end := "") # aaa
 
-evens = 1..100 |>.iter() |>.filter i -> i % 2 == 0 |>.collect List
+evens = 1..100 |>.iter() |>.filter(i -> i % 2 == 0) |>.to_list()
 # When implemented without the pipeline operator,
-_evens = (1..100).iter().filter(i -> i % 2 == 0).collect(List)
+_evens = (1..100).iter().filter(i -> i % 2 == 0).to_list()
 # or
-__evens = 1..100 \
+__evens = (1..100) \
     .iter() \
-    .filter i -> i % 2 == 0 \
-    .collect List
+    .filter(i -> i % 2 == 0) \
+    .to_list()
+assert evens == _evens and evens == __evens
 ```
 
 <p align='center'>

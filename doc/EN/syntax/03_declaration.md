@@ -18,30 +18,46 @@ Declaration after assignment is similar to type checking by `assert`, but has th
 Type checking by `assert` at runtime can be checked for "may be type Foo", but type checking by `:` at compile time is strict: if the type is not determined to be "type Foo", it will not pass the check and an error will occur.
 
 ```python
-i = (-1..10).sample!
-assert i in Nat # this may pass
+random = import "random"
+
+i = random.randint!(-1, 10)
+if! i in Nat, do!: # this may be true
+    print! "i is a Nat"
 i: Int # this will pass
-i: Nat # this will not pass (-1 is not an element of Nat)
+```
+
+```python,compile_fail
+random = import "random"
+
+i = random.randint!(-1, 10)
+i: Nat # TypeError: this will not pass (-1 is not an element of Nat)
 ```
 
 Functions can be declared in 2 different ways.
 
-```python,checker_ignore
+```python
 f: (x: Int, y: Int) -> Int
-f: (Int, Int) -> Int
+f x, y = x + y
+
+g: (Int, Int) -> Int
+g x, y = x + y
 ```
 
-If you declare the argument names explicitly, a type error will result if the names are different at definition time. If you want to give the argument names arbitrary names, you can declare them in the second way. In that case, only the method name and its type will be seen by type checking.
+In the first way the argument names are declared explicitly. If you want to give the arguments arbitrary names, you can declare them in the second way. In that case, only the name and its type will be seen by type checking.
+A type error will result if the types are different at definition time.
 
 ```python,compile_fail
 T = Trait {
-    .f = (x: Int, y: Int): Int
+    .f = (self: Self, x: Int, y: Int) -> Int
 }
 
 C = Class()
 C|<: T|.
-    f(a: Int, b: Int): Int = ... # TypeError: `.f` must be type of `(x: Int, y: Int) -> Int`, not `(a: Int, b: Int) -> Int`
+    # TypeError: `.f` must be type of `(self: C, x: Int, y: Int) -> Int`, not `(self: C, x: Int, y: Str) -> Int`
+    f(self, x: Int, y: Str): Int = x + len(y)
 ```
+
+> __Note__: Argument names that differ from those of the declaration are not reported yet.
 
 <p align='center'>
     <a href='./02_name.md'>Previous</a> | <a href='./04_function.md'>Next</a>

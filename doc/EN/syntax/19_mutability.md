@@ -3,7 +3,7 @@
 As we have already seen, all Erg variables are immutable. However, Erg objects have the concept of mutability.
 Take the following code as an example.
 
-```python
+```python,compile_fail
 a = [1, 2, 3]
 a = a + [4, 5, 6]
 print! a # [1, 2, 3, 4, 5, 6]
@@ -15,7 +15,7 @@ This code can be executed.
 
 ```python
 b = ![1, 2, 3]
-b.concat! [4, 5, 6]
+b.extend! [4, 5, 6]
 print! b # [1, 2, 3, 4, 5, 6]
 ```
 
@@ -24,9 +24,9 @@ Although `a` is a variable that represents an array of `Nat`, the objects pointe
 
 ```python
 a = [1, 2, 3]
-print! id! a # 0x000002A798DFE940
+print! id! a # 4422592208
 _a = a + [4, 5, 6]
-print! id! _a # 0x000002A798DFE980
+print! id! _a # 4422483344
 ```
 
 The `id!` procedure returns the address in memory where the object resides.
@@ -35,16 +35,17 @@ The `id!` procedure returns the address in memory where the object resides.
 
 ```python
 b = ![1, 2, 3]
-print! id! b # 0x000002A798DFE220
-b.concat! [4, 5, 6]
-print! id! b # 0x000002A798DFE220
+id1 = id! b
+b.extend! [4, 5, 6]
+id2 = id! b
+assert id1 == id2
 ```
 
 ```python
 i = !0
-if! True. do!
-    do! i.inc!() # or i.add!(1)
-    do pass
+if! True:
+    do! i.inc!() # or i.inc!(1)
+    do! None
 print! i # 1
 ```
 
@@ -71,8 +72,12 @@ Constants are declared with the `=` operator.
 
 ```python
 PI = 3.141592653589
-match! x:
-    PI => print! "this is pi"
+f(x: Ratio) =
+    match x:
+        (_: {PI}) -> "this is pi"
+        _ -> "this is not pi"
+assert f(PI) == "this is pi"
+assert f(3.14) == "this is not pi"
 ```
 
 Constants are identical in all scopes below the global and cannot be overwritten. Therefore, they cannot be redefined by ``=``. This restriction allows it to be used in pattern matching.

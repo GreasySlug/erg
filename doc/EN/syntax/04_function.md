@@ -17,28 +17,44 @@ The function `add` is a function that takes `x` and `y` as parameters and return
 The defined function can be called (applied/invoked) as follows.
 
 ```python
-add 1, 2
+add x, y = x + y
+
+assert add(1, 2) == 3
 # or
-add(1, 2)
+z = add 1, 2
+assert z == 3
 ```
 
 ## Colon application style
 
 Functions are invoked like `f x, y, ...`, but if there are too many arguments for a single line, they can be applied using `:` (colon).
 
-```python,checker_ignore
-f some_long_name_variable_1 + some_long_name_variable_2, some_long_name_variable_3 * some_long_name_variable_4
+```python
+f x, y = x + y
+some_long_name_variable_1, some_long_name_variable_2 = 1, 2
+some_long_name_variable_3, some_long_name_variable_4 = 3, 4
+
+r = f some_long_name_variable_1 + some_long_name_variable_2, some_long_name_variable_3 * some_long_name_variable_4
+assert r == 15
 ```
 
-```python,checker_ignore
-f some_long_name_variable_1 + some_long_name_variable_2:
+```python
+f x, y = x + y
+some_long_name_variable_1, some_long_name_variable_2 = 1, 2
+some_long_name_variable_3, some_long_name_variable_4 = 3, 4
+
+r = f some_long_name_variable_1 + some_long_name_variable_2:
     some_long_name_variable_3 * some_long_name_variable_4
+assert r == 15
 ```
 
 Codes above mean the same thing. This style is also useful when using `if` functions, for example.
 
 ```python
-result = if Bool.sample!():
+random = import "random"
+
+cond = random.choice! [True, False]
+result = if cond:
     do:
         log "True was chosen"
         1
@@ -57,12 +73,15 @@ f:
     y
 ```
 
-```python,checker_ignore
+```python
+f x, y = x + y
+
 # Ok
-f(
-    x,
-    y
+r = f(
+    1,
+    2
 )
+assert r == 3
 ```
 
 ## Keyword Arguments
@@ -71,54 +90,66 @@ If a function is defined with a large number of parameters, there is a danger of
 In such cases, it is safe to call the function using keyword arguments.
 
 ```python
-f x, y, z, w, v, u: Int = ...
+f x, y, z, w, v, u: Int = [x, y, z, w, v, u]
 ```
 
 The functions defined above have many arguments and are arranged in a confusing order. You should not create such a function, but you may encounter such code when using code written by others. Therefore, we use keyword arguments. If you use keyword arguments, the values are passed from the name to the correct argument, even if they are in the wrong order.
 
-```python,checker_ignore
-f u := 6, v := 5, w:= 4, x := 1, y := 2, z := 3
+```python
+f x, y, z, w, v, u: Int = [x, y, z, w, v, u]
+
+l = f u := 6, v := 5, w := 4, x := 1, y := 2, z := 3
+assert l == [1, 2, 3, 4, 5, 6]
 ```
 
 ## Default parameters
 
 Default parameters are used when some parameters are mostly fixed and you want to be able to omit them.
 
-Default parameters are specified by `:=`(default-assign operator). If `base` is not specified, assign `math.E` to `base`.
+Default parameters are specified by `:=`(default-assign operator). If `base` is not specified, assign `math.e` to `base`.
 
 ```python
-math_log x: Ratio, base := math.E = ...
+math = import "math"
 
-assert math_log(100, 10) == 2
-assert math_log(100) == math_log(100, math.E)
+math_log x: Ratio, base := math.e = math.log(x, base)
+
+assert math_log(100, 10).nearly_eq(2.0f64)
+assert math_log(100).nearly_eq(math_log(100, math.e))
 ```
 
 Note that there is a distinction between specifying no argument and assigning `None`.
 
 ```python
-p! x := 0 = print!
+p! x := 0 = print! x
 p!(2) # 2
 p!() # 0
 p!(None) # None
 ```
 
-Can also be used with type specification and patterns.
+Can also be used with type specification.
 
 ```python
-math_log x, base: Ratio := math.E = ...
-f [x, y] := [1, 2] = ...
+f(x: Int, y: Int := 1) = x + y
+assert f(1) == 2
 ```
 
-However, within the default arguments, it is not possible to call the procedures (described later) or assign mutable objects.
+> __Note__: A default value for a pattern is not implemented yet.
+
+```python,checker_ignore
+f [x, y] := [1, 2] = x + y
+```
+
+However, within the default arguments, it is not possible to call the procedures (described later).
 
 ```python,compile_fail
-f x := p! 1 = ... # NG
+p! x = x
+f x := p! 1 = x # NG
 ```
 
 Also, the argument just defined cannot be used as the value passed to the default argument.
 
 ```python,compile_fail
-f x := 1, y := x = ... # NG
+f x := 1, y := x = x + y # NG
 ```
 
 ## Variable-length arguments
@@ -132,22 +163,23 @@ log "Hello", "World", "!" # Hello World !
 To define such a function, add `*` to a parameter. This way, the function receives arguments as a variable-length array.
 
 ```python
-f *x =
-    for x, i ->
-        log i
+f! *x: Int =
+    for! x, i =>
+        print! i
 
 # x == [1, 2, 3, 4, 5]
-f 1, 2, 3, 4, 5
+f! 1, 2, 3, 4, 5
 ```
 
 ## Function definition with multiple patterns
 
 ```python
-fib n: Nat =
+fib n: Int =
     match n:
         0 -> 0
         1 -> 1
         n -> fib(n - 1) + fib(n - 2)
+assert fib(10) == 55
 ```
 
 Functions like the one above, where `match` appears directly under the definition, can be rewritten as follows.
@@ -155,34 +187,48 @@ Functions like the one above, where `match` appears directly under the definitio
 ```python
 fib 0 = 0
 fib 1 = 1
-fib(n: Nat): Nat = fib(n - 1) + fib(n - 2)
+fib(n: Int): Int = fib(n - 1) + fib(n - 2)
+assert fib(10) == 55
 ```
 
 Note that a function definition with multiple patterns is not so-called overloading (multiple definition); a function has only a single definition. In the example above, `n` must be of the same type as `0` or `1`. Also, as with `match`, pattern matching is done from top to bottom.
 
-If instances of different classes are mixed, the last definition must specify that the function argument is of type `Or`.
+If instances of different classes are mixed, the last definition should specify that the function argument is of type `Or`.
 
 ```python
-f "aa" = ...
-f 1 = ...
-# `f x = ... ` is invalid
-f x: Int or Str = ...
+f "aa" = 1
+f 1 = 2
+f x: Int or Str = 3
+
+assert f("aa") == 1
+assert f(1) == 2
+assert f("b") == 3
 ```
 
-Also, like `match`, it must also be exhaustive.
+If the patterns do not cover a type such as `Int`, the function accepts only the values that they do cover.
 
 ```python,compile_fail
 fib 0 = 0
 fib 1 = 1
-# PatternError: pattern of fib's parameter is not exhaustive
+fib 2 # TypeError: expected {0, 1}, but found 2
 ```
 
-However, it can be made exhaustive by explicitly specifying the type using the [refinement type](./type/12_refinement.md) described later.
+Like `match`, the patterns must be exhaustive when the type of the parameter is given.
+
+```python,compile_fail
+fib(n: Int): Int =
+    match n: # TypeError: not all patterns of type Int are covered
+        0 -> 0
+        1 -> 1
+```
+
+It can be made exhaustive by explicitly specifying a narrower type, an enum type or a [refinement type](./type/12_refinement.md) described later.
 
 ```python
-fib: 0..1 -> 0..1
-fib 0 = 0
-fib 1 = 1
+fib(n: {0, 1}): Int =
+    match n:
+        0 -> 0
+        1 -> 1
 # OK
 ```
 
@@ -194,12 +240,14 @@ As a simple example, let us define a function `factorial` that performs a factor
 The factorial of 5 is `5*4*3*2*1 == 120`.
 
 ```python
-factorial 0 = 1
-factorial 1 = 1
-factorial(n: Nat): Nat = n * factorial(n - 1)
+factorial n: Nat =
+    match n:
+        0 -> 1
+        n -> n * factorial(n - 1)
+assert factorial(5) == 120
 ```
 
-First, from the definition of factorial, the factorial of 0 and 1 are both 1.
+First, from the definition of factorial, the factorial of 0 is 1. So is the factorial of 1, `1*1`.
 In turn, the factorial of 2 is `2*1 == 2`, the factorial of 3 is `3*2*1 == 6`, and the factorial of 4 is `4*3*2*1 == 24`.
 If we look closely, we can see that the factorial of a number n is the factorial of the preceding number n-1 multiplied by n.
 Putting this into code, we get `n * factorial(n - 1)`.
@@ -208,20 +256,30 @@ Since the definition of `factorial` contains itself, `factorial` is a recursive 
 As a reminder, if you do not add a type specification, it is inferred like this.
 
 ```python
-factorial: |T <: Sub(Int, T) and Mul(Int, Int) and Eq(Int)| T -> Int
-factorial 0 = 1
-factorial 1 = 1
-factorial n = n * factorial(n - 1)
+# |R1 :> Nat, R :> Nat|(n: Mul(R) and Eq and Sub(R1)) -> R
+factorial n =
+    if n == 0:
+        do 1
+        do n * factorial(n - 1)
+assert factorial(5) == 120
 ```
 
-However, even if you can reason about it, you should explicitly specify the type of the recursive function. In the example above, a code like ``factorial(-1)`` would work, but
+However, even if you can reason about it, you should explicitly specify the type of the recursive function. In the example above, a code like ``factorial(-1)`` would pass the type checking, but
 
-```python
+```python,checker_ignore
 factorial(-1) == -1 * factorial(-2) == -1 * -2 * factorial(-3) == ...
 ```
 
 and this computation does not stop. Recursive functions must carefully define the range of values or you may end up in an infinite loop.
 So the type specification also helps to avoid accepting unexpected values.
+
+```python,compile_fail
+factorial n: Nat =
+    match n:
+        0 -> 1
+        n -> n * factorial(n - 1)
+factorial(-1) # TypeError: expected Nat, but found -1
+```
 
 ## High-order functions
 
@@ -253,17 +311,20 @@ Compile-time functions are limited in what they can do. Only constant expression
 In return, the advantage is that the computation can be done at compile time.
 
 ```python
-Add(X, Y: Nat): Nat = X + Y
-assert Add(1, 2) == 3
+Sum(X, Y: Nat): Nat = X + Y
+assert Sum(1, 2) == 3
 
 Factorial 0 = 1
-Factorial(X: Nat): Nat = X * Factorial(X - 1)
-assert Factorial(10) == 3628800
+Factorial(X: Int): Int = X * Factorial(X - 1)
+F10: {3628800} = Factorial(10) # computed at compile time
+assert F10 == 3628800
 ```
 
 ```python,compile_fail
 math = import "math"
-Sin X = math.sin X # ConstantError: this function is not computable at compile time
+
+Sin(X: Float): Float = math.sin X
+Sin1 = Sin 1.0f64 # NotConstExpr: this function is not computable at compile time
 ```
 
 A class defined in the program can be used as well. Its constructor builds the instance at compile time, and an operator the class defines (`__add__` for `+`, `__neg__` for `-`, ...) or any other pure method of the class is run on that instance, as long as the method's body is itself a constant expression.
@@ -283,15 +344,19 @@ assert Sum.norm1() == 33
 Compile-time functions are also used in polymorphic type definitions.
 
 ```python
-Option T: Type = T or NoneType
-Option: Type -> Type
+MyOption T: Type = T or NoneType
+
+x: MyOption Int = 1
+y: MyOption Int = None
 ```
 
 Compile-time function parameters must have different names from any constants already defined. If the names are the same, it will be interpreted as a constant pattern.
 
-```python
-# Int is not a parameter but a constant (type Int)
-K Int = None
+```python,compile_fail
+One = 1
+# One is not a parameter but a constant (1)
+F One = None
+F 2 # TypeError: expected {1}, but found 2
 ```
 
 ## Appendix: Function Comparison
@@ -299,8 +364,8 @@ K Int = None
 Erg does not define `==` for functions. This is because there is no structural equivalence algorithm for functions in general.
 
 ```python,compile_fail
-f = x: Int -> (x + 1)**2
-g = x: Int -> x**2 + 2x + 1
+f = (x: Int) -> (x + 1)**2
+g = (x: Int) -> x**2 + 2x + 1
 
 assert f == g # TypeError: cannot compare functions
 ```
@@ -312,23 +377,28 @@ So Erg gives up on function comparisons entirely, and `(x -> x) == (x -> x)` als
 # Python, weird example
 f = lambda x: x
 assert f == f
-assert (lambda x: x) ! = (lambda x: x)
+assert (lambda x: x) != (lambda x: x)
 ```
 
 ## Appendix2: ()-completion
 
-```python,checker_ignore
-f x: Object = ...
+```python
+f x: Obj = None
 # will be completed to
-f(x: Object) = ...
+# f(x: Obj) = None
 
-f a
+f 1
 # will be completed to
-f(a)
+f(1)
 
-f a, b # TypeError: f() takes 1 positional argument but 2 were given
-f(a, b) # TypeError: f() takes 1 positional argument but 2 were given
-f((a, b)) # OK
+f((1, 2)) # OK
+```
+
+```python,compile_fail
+f x: Obj = None
+
+f 1, 2 # TypeError: too many arguments for f: it takes 1, but 2 were passed
+f(1, 2) # TypeError: too many arguments for f: it takes 1, but 2 were passed
 ```
 
 The function type `T -> U` is actually the syntax sugar of `(T,) -> U`.

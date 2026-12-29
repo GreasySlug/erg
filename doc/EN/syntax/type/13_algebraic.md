@@ -11,76 +11,106 @@ A typical Union is the `Option` type. The `Option` type is a `T or NoneType` pat
 
 ```python
 IntOrStr = Int or Str
-assert dict.get("some key") in (Int or NoneType)
+_: IntOrStr = 1
+_: IntOrStr = "a"
 
-Option T = T or NoneType
+dic = {"some key": 1}
+_: Int or NoneType = dic.get("some key", None)
+
+# this is how `Option` is defined
+Opt T = T or NoneType
+_: Opt(Int) = None
 ```
 
-Note that Union types are commutative but not associative. That is, `X or Y or Z` is `(X or Y) or Z`, not `X or (Y or Z)`.
-Allowing this would result in, for example, `Int or Option(Str)`, `Option(Int) or Str` and `Option(Int or Str)` being of the same type.
+Note that Union types are commutative and associative. That is, the order and the nesting do not matter: `Int or Option(Str)`, `Option(Int) or Str` and `Option(Int or Str)` are all the same type.
 
 ## Intersection
 
 Intersection types are got by combining types with the `and` operation.
 
 ```python
-Num = Add and Sub and Mul and Eq
+HasName = Trait {.name = (self: Self) -> Str}
+HasAge = Trait {.age = (self: Self) -> Nat}
+HasProfile = HasName and HasAge
+
+Person = Class {.first = Str; .years = Nat}
+Person|<: HasName|.
+    name self = self.first
+Person|<: HasAge|.
+    age self = self.years
+
+show(x: HasProfile): Str = "\{x.name()} (\{x.age()})"
+assert show(Person.new {.first = "Alice"; .years = 20}) == "Alice (20)"
 ```
 
-As mentioned above, normal classes cannot be combined with the `and` operation. This is because instances belong to only one class.
+As mentioned above, combining normal classes with the `and` operation makes no sense. This is because instances belong to only one class: `Int and Str` is `Never`, a type that has no elements.
 
 ## Diff
 
-Diff types are got by `not` operation.
-It is better to use `and not` as a closer notation to English text, but it is recommended to use just `not` because it fits better alongside `and` and `or`.
+Diff types are the types with some elements taken away. They are got by `and not` operation.
+
+> __Note__: This is not implemented yet. A refinement type can be used instead.
+
+```python,checker_ignore
+Yes = Bool and not {False}
+OneTwoThree = {1, 2, 3, 4, 5, 6} and not {4, 5, 6, 7, 8, 9, 10}
+```
 
 ```python
-CompleteNum = Add and Sub and Mul and Div and Eq and Ord
-Num = CompleteNum not Div not Ord
+i: {1, 2, 3} and {I: Int | I != 2} = 3
+```
 
-True = Bool not {False}
-OneTwoThree = {1, 2, 3, 4, 5, 6} - {4, 5, 6, 7, 8, 9, 10}
+```python,compile_fail
+i: {1, 2, 3} and {I: Int | I != 2} = 2 # TypeError
 ```
 
 ## Complement
 
-Complement types is got by the `not` operation, which is a unary operation. The `not T` type is a shorthand for `{=} not T`.
-Intersection with type `not T` is equivalent to Diff, and Diff with type `not T` is equivalent to Intersection.
-However, this way of writing is not recommended.
+Complement types is got by the `not` operation, which is a unary operation. The `not T` type is the type of all objects that do not belong to `T`.
+Intersection with type `not T` is equivalent to Diff.
+
+> __Note__: This is not implemented yet. A refinement type can be used instead.
+
+```python,checker_ignore
+NonZero = Int and not {0}
+```
 
 ```python
 # the simplest definition of the non-zero number type
-NonZero = Not {0}
-# deprecated styles
-{True} == Bool and not {False} # 1 == 2 + - 1
-Bool == {True} not not {False} # 2 == 1 - -1
+NonZero = {I: Int | I != 0}
+
+inverse(x: NonZero): Ratio = 1 / x
+assert inverse(2) == 0.5
 ```
 
 ## True Algebraic type
 
 There are two algebraic types: apparent algebraic types that can be simplified and true algebraic types that cannot be further simplified.
 The "apparent algebraic types" include `or` and `and` of Enum, Interval, and the Record types.
-These are not true algebraic types because they are simplified, and using them as type specifiers will result in a Warning; to eliminate the Warning, you must either simplify them or define their types.
+These are not true algebraic types because they are simplified.
 
 ```python
-assert {1, 2, 3} or {2, 3} == {1, 2, 3}
-assert {1, 2, 3} and {2, 3} == {2, 3}
-assert -2..-1 or 1..2 == {-2, -1, 1, 2}
+i: {1, 2, 3} or {3, 4} = 4 # {1, 2, 3, 4}
+j: {1, 2, 3} and {2, 3} = 2 # {2, 3}
+k: -2..-1 or 1..2 = -1 # {-2, -1, 1, 2}
 
-i: {1, 2} or {3, 4} = 1 # TypeWarning: {1, 2} or {3, 4} can be simplified to {1, 2, 3, 4}
-p: {x = Int, ...} and {y = Int; ...} = {x = 1; y = 2; z = 3}
-# TypeWaring: {x = Int, ...} and {y = Int; ...} can be simplified to {x = Int; y = Int; ...}
-
-Point1D = {x = Int; ...}
-Point2D = Point1D and {y = Int; ...} # == {x = Int; y = Int; ...}
+Point1D = {x = Int}
+Point2D = Point1D and {y = Int} # {x = Int; y = Int}
 q: Point2D = {x = 1; y = 2; z = 3}
 ```
 
-True algebraic types include the types `Or` and `And`. Classes such as `or` between classes are of type `Or`.
+```python,compile_fail
+j: {1, 2, 3} and {2, 3} = 1 # TypeError: expected: {2, 3}
+```
+
+True algebraic types are for example the `or` between classes and the `and` between traits.
 
 ```python
-assert Int or Str == Or(Int, Str)
-assert Int and Marker == And(Int, Marker)
+IntOrStr = Int or Str
+
+HasName = Trait {.name = (self: Self) -> Str}
+HasAge = Trait {.age = (self: Self) -> Nat}
+HasProfile = HasName and HasAge
 ```
 
 Diff, Complement types are not true algebraic types because they can always be simplified.

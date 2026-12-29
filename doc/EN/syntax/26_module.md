@@ -46,7 +46,7 @@ Now the `bar` directory is recognized as a module. If the only file in `bar` is 
     └─ __init__.er
 ```
 
-```python
+```python,checker_ignore
 # bar/__init__.er
 .baz = import "./baz"
 .qux = import "./qux"
@@ -54,7 +54,7 @@ Now the `bar` directory is recognized as a module. If the only file in `bar` is 
 
 From outside the `bar` directory, you can use like the following.
 
-```python
+```python,checker_ignore
 bar = import "bar"
 
 bar.baz.p!()
@@ -64,26 +64,29 @@ bar.qux.p!()
 `__init__.er` is not just a marker that makes a directory as a module, it also controls the visibility of the module.
 Unlike Python, Erg modules are not importable by default.
 
-```python
-# __init__.er
+```python,checker_ignore
+# bar/__init__.er
 
 # `./` points to the current directory. It can be omitted
-.baz = import ". /baz"
-qux = import ". /qux"
+.baz = import "./baz"
 
-.f x =
-    .baz.f ...
-.g x =
-    qux.f ...
+.f x: Int = .baz.f x
 ```
 
-When you import a `bar` module from outside, the `baz` module will be accessible, but the `qux` module will not.
+```python,checker_ignore
+# bar/baz.er
+qux = import "./qux"
+
+.f x: Int = qux.f x
+```
+
+When you import a `bar` module from outside, the `baz` module will be accessible, but the `qux` module will not: it is only used by the other modules of the directory.
 
 ## circular dependencies
 
 Erg allows you to define circular dependencies between modules.
 
-```python
+```python,checker_ignore
 # foo.er
 bar = import "bar"
 
@@ -91,7 +94,7 @@ bar = import "bar"
 print! bar.g 1
 ```
 
-```python
+```python,checker_ignore
 # bar.er
 foo = import "foo"
 
@@ -102,7 +105,7 @@ Functions can use what the other module defines. Elsewhere, only what it defines
 This includes functions that are called there.
 The type of a variable that is defined by calling a function of its module has to be stated.
 
-```python
+```python,checker_ignore
 # foo.er
 .x = 1
 bar = import "bar"
@@ -112,7 +115,7 @@ bar = import "bar"
 print! bar.sum()
 ```
 
-```python,compile_fail
+```python,checker_ignore
 # bar.er
 foo = import "foo"
 

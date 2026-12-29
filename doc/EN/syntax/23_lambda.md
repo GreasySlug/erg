@@ -75,7 +75,7 @@ time = import "time"
 
 now = if! True:
     do!:
-        time.sleep! 0.1
+        time.sleep! 0.1f64
         time.time!()
     do! 0.0f64
 ```

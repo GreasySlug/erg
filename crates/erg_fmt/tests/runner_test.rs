@@ -74,6 +74,16 @@ fn a_file_is_rewritten_in_place() {
     assert_eq!(sandbox.read("a.er"), FORMATTED);
 }
 
+/// One `- 1` used to leave the whole file unformatted: glued, it lexes as the
+/// literal `-1`, and the check that formatting keeps the tokens refused it.
+#[test]
+fn a_spaced_prefix_minus_does_not_block_the_file() {
+    let sandbox = Sandbox::new("prefix_minus");
+    let path = sandbox.write("a.er", "x=1\ny = - 1\nz = - 2 ** 2\n");
+    assert_eq!(run(&path, FmtConfig::default()), 0);
+    assert_eq!(sandbox.read("a.er"), "x = 1\ny = - 1\nz = - 2 ** 2\n");
+}
+
 /// An already-formatted file must not be rewritten at all -- an unchanged file
 /// keeps its mtime, which is what stops a formatter from invalidating every
 /// build cache it touches.

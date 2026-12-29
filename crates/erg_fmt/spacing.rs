@@ -211,6 +211,15 @@ pub fn space_between(prev: &Token, next: &Token) -> Space {
         // unformattable. Anything starting with `=` fuses that way: `=`, `==`
         // and `=>`, so the test is on the text, not on a list of kinds.
         _ if p == Mutate && next.raw_text().starts_with('=') => Space::One,
+        // `- 1` is a minus applied to `1`; `-1` is one literal, which the lexer
+        // makes of a prefix `-` with a digit right behind it. Closing the gap
+        // would turn the one into the other -- `verify` catches that and the
+        // whole file is left unformatted -- and they are not the same program:
+        // `- 2 ** 2` is `-4`, `-2 ** 2` is `4`. A `PreMinus` in front of a
+        // digit can only have been written with the space, so it is kept.
+        _ if p == PreMinus && next.raw_text().starts_with(|c: char| c.is_ascii_digit()) => {
+            Space::One
+        }
         // `+1`, `*args`, `!x` -- see `is_prefix`
         _ if is_prefix(p) => Space::None,
         // `1..10`
@@ -292,6 +301,20 @@ mod tests {
             "f(*args, **kwargs) = None"
         );
         assert_eq!(respace("_ = !x\n"), "_ = !x");
+        assert_eq!(respace("_ = - x\n"), "_ = -x");
+    }
+
+    /// `-1` is a literal of its own, so gluing a prefix `-` to a number makes
+    /// another token stream (and `- 2 ** 2` is not `-2 ** 2`).
+    #[test]
+    fn a_prefix_minus_stays_apart_from_a_number() {
+        assert_eq!(respace("y = - 1\n"), "y = - 1");
+        assert_eq!(respace("y = -  1\n"), "y = - 1");
+        assert_eq!(respace("y = - 2 ** 2\n"), "y = - 2 ** 2");
+        assert_eq!(respace("y = - 1.5\n"), "y = - 1.5");
+        assert_eq!(respace("y = - 0xff\n"), "y = - 0xff");
+        assert_eq!(respace("y = -1\n"), "y = -1");
+        assert_eq!(respace("y = f - 1\n"), "y = f - 1");
     }
 
     #[test]

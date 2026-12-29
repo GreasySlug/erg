@@ -3730,6 +3730,18 @@ impl Context {
         args: Option<&hir::Args>,
         overwritten: &mut Vec<(VarName, VarInfo)>,
     ) -> TyCheckResult<()> {
+        // What a mutable object equals now, or is less than, it need not be after the next
+        // write: `assert l == [1]` does not make `l` a `{[1]}`, nothing could be pushed to it
+        if let CastTarget::Var { name, .. } = guard.target.as_ref() {
+            let is_mut = self
+                .locals
+                .get(name)
+                .or_else(|| self.get_var_kv(name).map(|(_, vi)| vi))
+                .is_some_and(|vi| vi.t.is_mut_type());
+            if is_mut && guard.to.is_refinement() {
+                return Ok(());
+            }
+        }
         match guard.target.as_ref() {
             CastTarget::Var { name, .. } => {
                 if !self.name.starts_with(&guard.namespace[..]) {

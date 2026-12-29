@@ -2511,7 +2511,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 if pushed {
                     self.module.context.higher_order_caller.pop();
                 }
-                match self.index_out_of_range_error(&obj, &call.attr_name, &hir_args) {
+                match self.index_out_of_range_error(&obj, &call.attr_name, &hir_args, false) {
                     Some(err) => errs.push(err),
                     None => errs.extend(es),
                 }
@@ -3218,7 +3218,9 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 return_t,
             )
         };
-        let t = if ty.has_unbound_var() {
+        // A lambda written where a function type is expected is that function: its variables
+        // are shared with the expectation (`l.update! x -> x`), so they are not its own
+        let t = if ty.has_unbound_var() && expect.is_none() {
             // TODO:
             // use crate::ty::free::HasLevel;
             // ty.lift();

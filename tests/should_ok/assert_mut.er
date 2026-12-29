@@ -1,0 +1,15 @@
+# what a mutable object is equal to now says nothing of what it can hold later
+l = ![1, 2, 3]
+assert l == [1, 2, 3]
+l.push! 4
+assert l == [1, 2, 3, 4]
+
+k = !4
+assert k == 4
+k.update! x -> x + 1
+assert k == 5
+
+s = !{1, 2}
+assert s == {1, 2}
+s.add! 3
+assert s == {1, 2, 3}

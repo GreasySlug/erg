@@ -1,0 +1,10 @@
+n = ![1, 2, 3]
+n.update! x -> x
+n.update! old -> old
+n.push! 4
+assert n == [1, 2, 3, 4]
+
+m = ![[1], [2]]
+m.update! x -> x
+m.push! [1]
+assert m == [[1], [2], [1]]

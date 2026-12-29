@@ -3964,23 +3964,31 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 .get_mut_nominal_type_ctx(&class)
                 .map(|ctx| &mut ctx.methods_list)
             else {
-                let err = LowerError::unreachable(
-                    self.cfg.input.clone(),
-                    erg_common::fn_name!(),
-                    line!(),
-                );
-                errors.push(err);
+                // the class could not be told from what is written (`Box|T|.`), or is
+                // not defined: reported already
+                if errors.is_empty() && self.errs.is_empty() {
+                    let err = LowerError::unreachable(
+                        self.cfg.input.clone(),
+                        erg_common::fn_name!(),
+                        line!(),
+                    );
+                    errors.push(err);
+                }
                 continue;
             };
             let methods_idx = methods_list.iter().position(|m| m.id == methods.id);
             // We can't remove the method ctx here because methods' information must be hold
             let Some(methods_ctx) = methods_idx.map(|idx| methods_list[idx].clone()) else {
-                let err = LowerError::unreachable(
-                    self.cfg.input.clone(),
-                    erg_common::fn_name!(),
-                    line!(),
-                );
-                errors.push(err);
+                // The methods were not registered, because the class could not be told
+                // from what is written (`Box|T|.`), which has been reported then
+                if errors.is_empty() && self.errs.is_empty() {
+                    let err = LowerError::unreachable(
+                        self.cfg.input.clone(),
+                        erg_common::fn_name!(),
+                        line!(),
+                    );
+                    errors.push(err);
+                }
                 continue;
             };
             let overloads = methods_ctx.overloads;

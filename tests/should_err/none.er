@@ -1,0 +1,6 @@
+i = !None # ERR: `None` is the only value of its type, so there is nothing to change it to
+i.update! _ -> 2
+
+n = !2
+n.update! i -> i * 2
+assert n == 4

@@ -15,7 +15,7 @@ Erg では、`pyimport` で取り込んだ Python モジュールについて、
 
 ### 1.1 モジュール自体の型
 
-- `pyimport "wave"` などで得た値の型は **PyModule 型**（中身は空のモジュールコンテキスト）として扱われます。
+- `pyimport "mailbox"` などで得た値の型は **PyModule 型**（中身は空のモジュールコンテキスト）として扱われます。
 
 ### 1.2 属性アクセス（`module.attr`）
 
@@ -25,7 +25,7 @@ Erg では、`pyimport` で取り込んだ Python モジュールについて、
 ### 1.3 チェーンされた属性アクセス（`module.attr.subattr`）
 
 - `Obj` 型の値に対してさらに属性アクセスすると、やはり **`Obj`** が返ります。
-- これにより、型なしモジュールから得た値（例: `wave.Error`）のさらにその先（例: `wave.Error.__name__`）もコンパイル可能になります。
+- これにより、型なしモジュールから得た値（例: `mailbox.Error`）のさらにその先（例: `mailbox.Error.__name__`）もコンパイル可能になります。
 
 ### 1.4 型なし Python 値の「呼び出し」（`obj(...)`）
 
@@ -47,23 +47,23 @@ Erg では、`pyimport` で取り込んだ Python モジュールについて、
 
 ```erg
 # 型スタブ（.d.er / .pyi）のないモジュールの例
-wave = pyimport "wave"
+mailbox = pyimport "mailbox"
 
 # 属性アクセス → Obj
-x = wave.Error
+x = mailbox.Error
 print! x
 
 # チェーンアクセス → いずれも Obj
-y = wave.Error.__name__
+y = mailbox.Error.__name__
 print! y
 
 # 属性を変数に束縛（呼ばない）
-f = wave.open
+f = mailbox.Mailbox
 print! f
 ```
 
-- `wave` は型なし PyModule → `wave.Error` は `Obj`、`wave.Error.__name__` も `Obj`。
-- `wave.open` も `Obj`（呼び出し可能として `(..Obj) -> Obj` と扱われる）。
+- `mailbox` は型なし PyModule → `mailbox.Error` は `Obj`、`mailbox.Error.__name__` も `Obj`。
+- `mailbox.Mailbox` も `Obj`（呼び出し可能として `(..Obj) -> Obj` と扱われる）。
 
 ---
 
@@ -148,7 +148,7 @@ cargo run -- --mode check tests/should_ok/untyped_pyimport.er
 cargo run -- --py-command python3.11 -- tests/should_ok/untyped_pyimport.er
 ```
 
-- `wave` など標準ライブラリモジュールは、その Python 環境に含まれている必要があります。
+- `mailbox` など標準ライブラリモジュールは、その Python 環境に含まれている必要があります。
 - `.d.er` / `.pyi` が無いモジュールは型なしとして扱われ、上記 §1 のルールでコンパイルされます。
 
 ### 5.2 .pyi を使う場合

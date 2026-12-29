@@ -1,12 +1,12 @@
 # Test untyped pyimport: modules without .d.er files
-# wave has no .d.er in Erg stdlib
-wave = pyimport "wave"
+# `mailbox` has no declaration in `lib/pystd`. If it gets one, use another module here
+mailbox = pyimport "mailbox"
 # Attribute access (module.attr → Obj)
-x = wave.Error
+x = mailbox.Error
 print! x
 # Chained access (module.attr.attr → Obj)
-y = wave.Error.__name__
+y = mailbox.Error.__name__
 print! y
 # Attribute as value (not called)
-f = wave.open
+f = mailbox.Mailbox
 print! f

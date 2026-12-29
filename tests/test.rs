@@ -803,6 +803,11 @@ fn exec_try_op_panic() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_untyped_pyimport() -> Result<(), ()> {
+    expect_success("tests/should_ok/untyped_pyimport.er", 0)
+}
+
+#[test]
 fn exec_unwrap() -> Result<(), ()> {
     expect_success("tests/should_ok/unwrap.er", 0)
 }
@@ -1420,6 +1425,11 @@ fn exec_move_err() -> Result<(), ()> {
 #[test]
 fn exec_multiline_invalid_next() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/multi_line_invalid_nest.er", 0, 1)
+}
+
+#[test]
+fn exec_none_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/none.er", 0, 1)
 }
 
 #[test]

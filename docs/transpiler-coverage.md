@@ -19,15 +19,15 @@ comparison, as no two runs agree on them.
 
 | Class | 2026-09-05 (start) | after the class rewrite | 2026-12-29 | Meaning |
 | ----- | ---: | ---: | ---: | ------- |
-| OK | 57 | 69 | 151 | both backends print the same thing |
+| OK | 57 | 69 | 153 | both backends print the same thing |
 | TRANSPILE_FAIL | 40 | 25 | 0 | the transpiler fails or panics |
-| PY_ERROR | 40 | 40 | 1 | the generated Python fails to parse or raises |
+| PY_ERROR | 40 | 40 | 0 | the generated Python fails to parse or raises |
 | MISMATCH | 0 | 3 | 8 | the outputs differ; not a defect in any of the eight (see below) |
-| BC_FAIL | 19 | 19 | 16 | the bytecode backend itself fails; out of scope (see below) |
-| Files | 156 | 156 | 176 | |
+| BC_FAIL | 19 | 19 | 14 | the bytecode backend itself fails; out of scope (see below) |
+| Files | 156 | 156 | 175 | |
 
-Of the 160 programs the bytecode backend runs, 151 (94 %) print the same thing
-transpiled, and 8 more differ only in what the two cannot agree on.
+Of the 161 programs the bytecode backend runs, 153 (95 %) print the same thing
+transpiled, and the other 8 differ only in what the two cannot agree on.
 
 ## Done
 
@@ -52,14 +52,10 @@ transpiled, and 8 more differ only in what the two cannot agree on.
 - Since the class rewrite: `match` arms on types and patterns, imported modules (a file
   each, in `<main>_erg/`), `Trait` / `Structural` at run time, the `?` operator, `*args`
   spreading, the scopes of blocks, keyword arguments of builtins, and a zero `Ratio`
-  literal with a huge exponent.
+  literal with a huge exponent, operators implemented for several types, `Div`, and a
+  `pyimport` of a module beside the program.
 
 ## What is left
-
-**PY_ERROR (1)**: `examples/use_py`. A `pyimport` of a module beside the program is written
-relative to the directory the compiler ran in (`__import__("examples.declare")`), which
-the bytecode backend has on `sys.path` and `python examples/use_py.py` has not. It works
-if the program is transpiled in its own directory.
 
 **MISMATCH (8)**, none of them a transpiler defect:
 
@@ -68,7 +64,7 @@ if the program is transpiled in its own directory.
 | 7 | the name of a class in a default `repr` (`<module>.C` and `__main__.C_L6`; `_erg_str.Str` and `__main__.Str`) | class, init_del, record (examples); context_manager, foreign_keyword, inherit, self_type |
 | 1 | prints the current time and hashes, which change with every run | pyimport |
 
-## BC_FAIL (16)
+## BC_FAIL (14)
 
 | # | Cause | Files |
 | - | --- | --- |
@@ -76,12 +72,7 @@ if the program is transpiled in its own directory.
 | 3 | declarations only, or uses one that has no implementation | declare.d (examples); ndarray.d, dependent_refinement |
 | 1 | needs packages that are not installed | external (examples) |
 | 1 | **limitation of the compiler**, the same in both backends | glue_patch |
-| 2 | **outdated program** that no test runs | none, untyped_pyimport |
 
 - `glue_patch`: in `f|T <: Reverse| y: T = y.rev()` the method comes from a patch of `Str`,
   but the body is compiled once for every `T` and calls `y.rev()` on the `Str` itself. A
   direct `"hello".rev()` works. `tests/test.rs` only compiles the file for this reason.
-- `none`: `!None` is refused, as its comments ask, since `NoneType` is not `Mutizable`. It
-  belongs in `tests/should_err/`.
-- `untyped_pyimport`: it assumes that `wave` has no declaration, but `lib/pystd/wave.d.er`
-  exists now, and declares no `open`.

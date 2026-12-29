@@ -18,3 +18,6 @@ assert round(2.567, 2) == 2.57
 assert round(2.5) == 2
 f = float "2.567"
 assert str(round(f, 1)) == "2.6"
+# by keyword, which chooses the overload as well
+assert str(round(f, ndigits := 1)) == "2.6"
+assert str(round(number := f, ndigits := 1)) == "2.6"

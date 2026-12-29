@@ -1610,7 +1610,21 @@ impl Context {
                     }
                     _ => {}
                 }
-                if self.subtype_of(ty, &input_t)
+                // A keyword argument may be for a parameter without a default value
+                // (`round(x, ndigits := 1)`), which the type above does not say.
+                let takes_kw = || {
+                    let Type::Subr(input) = &input_t else {
+                        return false;
+                    };
+                    if input.default_params.is_empty() {
+                        return false;
+                    }
+                    let mut input = input.clone();
+                    let kws = std::mem::take(&mut input.default_params);
+                    input.non_default_params.extend(kws);
+                    self.subtype_of(ty, &Type::Subr(input))
+                };
+                if (self.subtype_of(ty, &input_t) || takes_kw())
                     && let Ok(instance) = self.instantiate(ty.clone(), obj)
                 {
                     let subst = self

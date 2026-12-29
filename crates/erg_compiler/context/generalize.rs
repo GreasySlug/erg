@@ -1526,6 +1526,22 @@ impl Context {
         dereferencer.deref_tp(tp)
     }
 
+    /// The union of the members of a union, each of them squashed.
+    ///
+    /// `?L.Output` can be anything until `?L` is known, also a supertype of the other
+    /// members, which `union` would then drop: of `match n: 0 -> 0; m -> m - 1` only
+    /// the type of the last arm was left
+    fn union_of_members(&self, members: Vec<Type>) -> Type {
+        let undetermined = |t: &Type| t.is_proj() && t.has_unbound_var();
+        members.into_iter().fold(Never, |acc, t| {
+            if acc != Never && acc != t && (undetermined(&acc) || undetermined(&t)) {
+                or(acc, t)
+            } else {
+                self.union(&acc, &t)
+            }
+        })
+    }
+
     pub(crate) fn trait_impl_exists(&self, class: &Type, trait_: &Type) -> bool {
         // `Never` implements any trait
         if self.subtype_of(class, &Type::Never) {
@@ -1998,9 +2014,7 @@ impl Context {
                         }
                     }
                 }
-                new_tys
-                    .into_iter()
-                    .fold(Never, |acc, t| self.union(&acc, &t))
+                self.union_of_members(new_tys)
             }
             FreeVar(ref fv) if fv.constraint_is_sandwiched() => {
                 let (sub_t, super_t) = fv.get_subsup().unwrap();

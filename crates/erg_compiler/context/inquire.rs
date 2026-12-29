@@ -620,7 +620,16 @@ impl Context {
             return Err((None, errs));
         };
         for arg_t in branch_ts.iter().skip(1) {
-            return_t = self.union(&return_t, arg_t.typ().return_t().unwrap_or(&Type::Never));
+            let branch_t = arg_t.typ().return_t().unwrap_or(&Type::Never);
+            // A type that is not determined yet can be anything, also a supertype of the
+            // other arms, and `union` would leave it alone: `0 -> 0` was lost next to
+            // `m -> m - 1`, whose type is `?L.Output`
+            let undetermined = return_t.has_unbound_var() || branch_t.has_unbound_var();
+            return_t = if undetermined && &return_t != branch_t {
+                or(return_t, branch_t.clone())
+            } else {
+                self.union(&return_t, branch_t)
+            };
         }
         let param_ty = ParamTy::Pos(match_target_expr_t.clone().into_ref());
         let param_ts = [vec![param_ty], branch_ts.to_vec()].concat();

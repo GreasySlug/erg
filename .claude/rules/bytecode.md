@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/erg_common/opcode*.rs"
+  - "crates/erg_common/opcodes/**"
   - "crates/erg_common/serialize.rs"
   - "crates/erg_common/python_util.rs"
   - "crates/erg_compiler/codegen*.rs"
@@ -18,10 +19,11 @@ The codegen targets multiple Python bytecode versions (3.11–3.15). Version-spe
 
 | File | Role |
 | ---- | ---- |
-| `crates/erg_common/opcodeNNN.rs` | Opcode enums with raw numeric values per Python version |
+| `crates/erg_common/opcodes/generate.py` | Asks the interpreter running it for its instructions; writes `opcodes/3.NN.txt` and `opcode_table.rs` |
+| `crates/erg_common/opcode_table.rs` | **Generated, never edited**: `Op` (every instruction name) and a table per version (number, cache entries, jump) |
 | `crates/erg_common/opcode.rs` | `CommonOpcode` enum — shared opcode names with 3.11/3.12 numeric values |
-| `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — dispatch layer: method per opcode, returns correct `u8` for target version |
-| `crates/erg_common/opcode_set.rs` | `Features` — what each version changed in the meaning of the instructions, one constant per version |
+| `crates/erg_common/opcode_set.rs` | `OpcodeSetVersion` — a method per opcode, which looks the table up |
+| `crates/erg_common/opcode_set.rs` | `Features` — what each version changed in the meaning of the instructions, one constant per version; written by hand |
 | `crates/erg_compiler/codegen.rs` | Main codegen — uses `CommonOpcode::*` and `self.opcode_set.*()` |
 | `crates/erg_common/serialize.rs` | Magic number, .pyc header format |
 
@@ -49,13 +51,17 @@ if self.opcode_set.features().null_after_callable { ... }  // not `is_3_13_plus(
 
 `Features` (opcode_set.rs) has one field per difference and one constant per version, each
 written as the previous version plus its changes. A difference that no field describes gets a
-new field, named after what changed. The comparisons of versions (`is_3_NN_plus`) are private
-to opcode_set.rs, for its tables of numbers and cache sizes.
+new field, named after what changed. Nothing compares versions: numbers and cache sizes come
+from the generated table, and a test (`features_agree_with_the_table`) checks `Features`
+against it.
+
+A number or a cache size is never typed in: if one is wrong, the `3.NN.txt` is stale (run
+`generate.py` with that Python; CI runs it with `--check`).
 
 ## Version-Specific Differences Summary
 
-The differences in meaning below are the fields of `Features`; the cache sizes are the
-`cache_entries_*()` methods.
+The differences in meaning below are the fields of `Features`; the numbers and cache sizes are
+in the generated table and listed here only to explain it.
 
 | Change | 3.11 | 3.12 | 3.13 | 3.14 | 3.15 |
 | ------ | ---- | ---- | ---- | ---- | ---- |

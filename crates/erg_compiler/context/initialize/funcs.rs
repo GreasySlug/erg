@@ -3,15 +3,29 @@ use erg_common::consts::{DEBUG_MODE, ERG_MODE, GAL, PYTHON_MODE};
 use erg_common::log;
 
 use crate::ty::constructors::*;
-use crate::ty::typaram::TyParam;
 use crate::ty::value::ValueObj;
 use crate::ty::{CastTarget, Field, Type, Visibility};
 use Type::*;
 
 use crate::context::Context;
 use crate::context::initialize::*;
+use crate::ty::ValueArgs;
+use crate::ty::typaram::TyParam;
+use crate::ty::value::{EvalValueError, EvalValueResult};
 use crate::varinfo::Mutability;
 use Mutability::*;
+
+// `zip` of more than two iterables is not folded at compile time
+
+fn zip_two_iterables(args: ValueArgs, ctx: &Context) -> EvalValueResult<TyParam> {
+    if args.pos_args.len() + args.kw_args.len() > 2 {
+        return Err(EvalValueError::not_foldable(
+            format!("zip{args}"),
+            "it has more than two iterables",
+        ));
+    }
+    zip_func(args, ctx)
+}
 
 impl Context {
     pub(super) fn init_builtin_funcs(&mut self) {
@@ -241,7 +255,8 @@ impl Context {
         // Python : |L|(seq: Structural({ .__len__ = (L) -> Nat })) -> Nat
         let t_len = if ERG_MODE {
             nd_func(
-                vec![kw(KW_S, poly(SEQUENCE, vec![TyParam::erased(Type)]))],
+                // `dict` and `deque` are sized, but not sequences
+                vec![kw(KW_S, mono(SIZED))],
                 None,
                 Nat,
             )
@@ -482,7 +497,8 @@ impl Context {
             vec![kw_default(KW_OBJECT, Obj, Obj)],
             out_dict_t(dict! { Str => Obj }.into()),
         );
-        let t_zip = nd_func(
+        let V = mono_q("V", instanceof(Type));
+        let t_zip = (nd_func(
             vec![
                 kw(KW_ITERABLE1, poly(ITERABLE, vec![ty_tp(T.clone())])),
                 kw(KW_ITERABLE2, poly(ITERABLE, vec![ty_tp(U.clone())])),
@@ -490,10 +506,24 @@ impl Context {
             None,
             poly(ZIP, vec![ty_tp(T.clone()), ty_tp(U.clone())]),
         )
-        .quantify();
+        .quantify()
+            & nd_func(
+                vec![
+                    kw(KW_ITERABLE1, poly(ITERABLE, vec![ty_tp(T.clone())])),
+                    kw(KW_ITERABLE2, poly(ITERABLE, vec![ty_tp(U.clone())])),
+                    kw("iterable3", poly(ITERABLE, vec![ty_tp(V.clone())])),
+                ],
+                None,
+                poly(
+                    ITERATOR,
+                    vec![ty_tp(tuple_t(vec![T.clone(), U.clone(), V.clone()]))],
+                ),
+            )
+            .quantify())
+        .with_default_intersec_index(0);
         let zip = ValueObj::Subr(ConstSubr::Builtin(BuiltinConstSubr::new(
             FUNC_ZIP,
-            zip_func,
+            zip_two_iterables,
             t_zip.clone(),
             None,
         )));

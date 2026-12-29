@@ -1,0 +1,26 @@
+collections = pyimport "collections"
+tempfile = pyimport "tempfile"
+
+# `len` of what is sized but not a sequence
+assert len({"a": 1}) == 1
+assert len(collections.Deque!([1, 2])) == 2
+assert len("ab") + len([1]) + len((1, 2)) + len({1}) == 6
+
+# `zip` of three iterables
+for! zip([1], ["a"], [3]), t =>
+    a = t[0]
+    b = t[1]
+    print! a + t[2], b + "!"
+
+b = bytes("a b", "utf-8")
+print! b + b, len(b + b)
+print! b.hex()
+print! Int.from_bytes(b, "big")
+
+# printing to a file does not move it
+f = tempfile.TemporaryFile!("w+")
+print!("x", file := f)
+print!("y", file := f)
+_ = f.seek!(0)
+print! f.read!()
+f.close!()

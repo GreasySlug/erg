@@ -38,7 +38,8 @@ impl Context {
             vec![
                 kw(KW_SEP, Str),
                 kw(KW_END, Str),
-                kw(KW_FILE, mono("Writable!")),
+                // by reference: printing to a file does not take it away
+                kw(KW_FILE, ref_(mono("Writable!"))),
                 kw(KW_FLUSH, Bool),
             ],
             None,

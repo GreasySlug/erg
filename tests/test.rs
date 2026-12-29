@@ -1937,3 +1937,8 @@ fn exec_pystd_arithmetic() -> Result<(), ()> {
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }
+
+#[test]
+fn exec_builtin_signatures() -> Result<(), ()> {
+    expect_success("tests/should_ok/builtin_signatures.er", 0)
+}

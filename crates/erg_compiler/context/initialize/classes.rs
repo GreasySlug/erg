@@ -3300,6 +3300,13 @@ impl Context {
             Visibility::BUILTIN_PUBLIC,
             Some(FUNC_ENDSWITH),
         );
+        bytes.register_builtin_py_impl(
+            FUNC_HEX,
+            fn0_met(mono(BYTES), Str),
+            Immutable,
+            Visibility::BUILTIN_PUBLIC,
+            Some(FUNC_HEX),
+        );
         // TODO: resolve type inference conflict with `Str.split`
         /*bytes.register_builtin_py_impl(
             FUNC_SPLIT,
@@ -3547,6 +3554,20 @@ impl Context {
             Visibility::BUILTIN_PUBLIC,
         );
         bytes.register_trait_methods(mono(BYTES), bytes_hash);
+        let mut bytes_add = Self::builtin_methods(Some(poly(ADD, vec![ty_tp(mono(BYTES))])), 2);
+        bytes_add.register_builtin_erg_impl(
+            OP_ADD,
+            fn1_met(mono(BYTES), mono(BYTES), mono(BYTES)),
+            Const,
+            Visibility::BUILTIN_PUBLIC,
+        );
+        bytes_add.register_builtin_const(
+            OUTPUT,
+            Visibility::BUILTIN_PUBLIC,
+            None,
+            ValueObj::builtin_class(mono(BYTES)),
+        );
+        bytes.register_trait_methods(mono(BYTES), bytes_add);
         bytes.register_trait(self, mono(EQ_HASH)).unwrap();
         let t_call = func0(mono(BYTES))
             & no_var_func(

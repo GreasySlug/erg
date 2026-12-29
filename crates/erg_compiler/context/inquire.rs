@@ -38,7 +38,7 @@ use crate::context::instantiate_spec::ConstTemplate;
 use crate::context::{Context, ControlKind, RegistrationMode, TraitImpl, TyVarCache, Variance};
 use crate::error::{
     FailableOption, SingleTyCheckResult, TyCheckError, TyCheckErrors, TyCheckResult,
-    binop_to_dname, ordinal_num, readable_name, unaryop_to_dname,
+    binop_to_dname, describe_found_type, ordinal_num, readable_name, signature, unaryop_to_dname,
 };
 use crate::varinfo::{AbsLocation, Mutability, VarInfo, VarKind};
 use crate::{AccessKind, unreachable_error};
@@ -1487,6 +1487,7 @@ impl Context {
                 pos_args,
                 kw_args,
                 (var_args, kw_var_args),
+                &Some(attr_name.clone()),
                 attr_name,
             )?;
             Ok(vi)
@@ -1497,6 +1498,7 @@ impl Context {
                 pos_args,
                 kw_args,
                 (var_args, kw_var_args),
+                &None,
                 obj,
             )?;
             Ok(VarInfo {
@@ -1554,6 +1556,7 @@ impl Context {
     /// ```erg
     /// resolve_overload(obj, (|T|T -> T and (Int, Str) -> Str), [1], ...) => OK(|T| T -> T)
     /// ```
+    #[allow(clippy::too_many_arguments)]
     fn resolve_overload(
         &self,
         obj: &hir::Expr,
@@ -1561,6 +1564,7 @@ impl Context {
         pos_args: &[hir::PosArg],
         kw_args: &[hir::KwArg],
         (var_args, kw_var_args): (Option<&hir::PosArg>, Option<&hir::PosArg>),
+        attr_name: &Option<Identifier>,
         loc: &impl Locational,
     ) -> SingleTyCheckResult<Type> {
         let intersecs = instance.intersection_types();
@@ -1623,27 +1627,119 @@ impl Context {
                 debug_assert!(!default.is_intersection_type());
                 return Ok(default.clone());
             }
-            let Type::Subr(subr_t) = input_t else {
-                unreachable!()
-            };
-            let non_default_params = subr_t
-                .non_default_params
-                .iter()
-                .map(|pt| pt.clone().map_type(&mut |t| self.readable_type(t)));
-            let default_params = subr_t
-                .default_params
-                .iter()
-                .map(|pt| pt.clone().map_type(&mut |t| self.readable_type(t)));
-            Err(TyCheckError::overload_error(
-                self.cfg.input.clone(),
-                line!() as usize,
+            Err(self.overload_error(
+                obj,
+                attr_name,
+                &intersecs,
+                pos_args,
+                kw_args,
+                (var_args, kw_var_args),
                 loc.loc(),
-                self.caused_by(),
-                non_default_params,
-                default_params,
-                intersecs.iter(),
             ))
         }
+    }
+
+    /// Says of each candidate why it does not take the arguments: they are tried again one by one.
+    #[allow(clippy::too_many_arguments)]
+    fn overload_error(
+        &self,
+        obj: &hir::Expr,
+        attr_name: &Option<Identifier>,
+        candidates: &[Type],
+        pos_args: &[hir::PosArg],
+        kw_args: &[hir::KwArg],
+        (var_args, kw_var_args): (Option<&hir::PosArg>, Option<&hir::PosArg>),
+        callee_loc: Location,
+    ) -> TyCheckError {
+        // Trying a candidate binds the type variables of the arguments. Without variables there
+        // is nothing to bind, so the candidates (and what is checked afterwards) are independent.
+        let fix = |expr: &hir::Expr| {
+            let mut expr = expr.clone();
+            let t = self.readable_type(expr.t());
+            if let Some(expr_t) = expr.ref_mut_t() {
+                *expr_t = t;
+            }
+            expr
+        };
+        let fixed_obj = if attr_name.is_some() {
+            fix(obj)
+        } else {
+            obj.clone()
+        };
+        let pos_args = pos_args
+            .iter()
+            .map(|arg| hir::PosArg::new(fix(&arg.expr)))
+            .collect::<Vec<_>>();
+        let kw_args = kw_args
+            .iter()
+            .map(|arg| hir::KwArg::new(arg.keyword.clone(), fix(&arg.expr)))
+            .collect::<Vec<_>>();
+        let arg_locs = pos_args
+            .iter()
+            .map(|arg| arg.loc())
+            .chain(kw_args.iter().map(|arg| arg.loc()))
+            .collect::<Vec<_>>();
+        // the signature is shown already (see `with_signature`)
+        let note = format!("{}: ", callee_name(obj, attr_name));
+        let mut wrong_args: Vec<Location> = vec![];
+        let mut hints: Vec<String> = vec![];
+        let mut reasons = vec![];
+        for candidate in candidates {
+            let errs = self
+                .instantiate(candidate.clone(), obj)
+                .and_then(|instance| {
+                    self.substitute_call(
+                        &fixed_obj,
+                        attr_name,
+                        &instance,
+                        &pos_args,
+                        &kw_args,
+                        (var_args, kw_var_args),
+                        self,
+                    )
+                })
+                .err();
+            let mut lines: Vec<String> = vec![];
+            for err in errs.into_iter().flatten() {
+                let loc = err.core.loc;
+                if arg_locs.iter().any(|arg| arg.contains(loc)) && !wrong_args.contains(&loc) {
+                    wrong_args.push(loc);
+                }
+                if let Some(hint) = err.core.get_hint()
+                    && !hints.iter().any(|h| h == hint)
+                {
+                    hints.push(hint.to_string());
+                }
+                let line = err.core.summary(&note);
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+            let signature = signature(&self.readable_type(candidate.clone()).into_readable());
+            reasons.push((signature, lines));
+        }
+        // the argument, if the candidates agree on which one is wrong
+        let loc = match &wrong_args[..] {
+            [loc] => *loc,
+            _ => callee_loc,
+        };
+        let passed = pos_args
+            .iter()
+            .map(|arg| arg.expr.t())
+            .chain(kw_args.iter().map(|arg| arg.expr.t()))
+            .map(|t| describe_found_type(&t.into_readable()))
+            .collect::<Vec<_>>();
+        TyCheckError::overload_error(
+            self.cfg.input.clone(),
+            line!() as usize,
+            loc,
+            self.caused_by(),
+            &callee_name(obj, attr_name),
+            reasons,
+            &passed,
+            // several would contradict each other
+            hints.pop().filter(|_| hints.is_empty()),
+        )
     }
 
     pub(crate) fn get_same_name_context(&self, name: &str) -> Option<&Context> {
@@ -2782,6 +2878,7 @@ impl Context {
                     pos_args,
                     kw_args,
                     (var_args, kw_var_args),
+                    attr_name,
                     &obj,
                 )?;
                 let instance = self.instantiate(resolved, obj)?;
@@ -2913,7 +3010,25 @@ impl Context {
                 }
             }
             let mut nth = 1 + non_default_params_len;
-            if let Some(var_param) = subr.var_params.as_ref() {
+            let keyword_only = subr
+                .var_params
+                .as_ref()
+                .is_some_and(|pt| pt.name().is_none() && pt.typ() == &Never);
+            // `*`: it takes no argument, so `expected: Never` would be beside the point
+            let extra_arg = var_args
+                .iter()
+                .find(|arg| keyword_only && !self.subtype_of(arg.expr.ref_t(), &Never));
+            if let Some(extra_arg) = extra_arg {
+                errs.push(TyCheckError::too_many_pos_args_error(
+                    self.cfg.input.clone(),
+                    line!() as usize,
+                    extra_arg.loc(),
+                    &callee_name(&callee, attr_name),
+                    self.caused_by(),
+                    non_default_params_len,
+                    pos_args.len(),
+                ));
+            } else if let Some(var_param) = subr.var_params.as_ref() {
                 for var_arg in var_args.iter() {
                     if let Err(mut es) =
                         self.substitute_var_arg(&callee, attr_name, &var_arg.expr, nth, var_param)
@@ -3206,8 +3321,7 @@ impl Context {
     /// of arguments: what it takes is the first thing to look up.
     fn with_signature(&self, mut err: TyCheckError, name: &str, subr: &SubrType) -> TyCheckError {
         let sig = self.readable_type(Type::Subr(subr.clone())).into_readable();
-        err.core
-            .push_note(format!("{name}: {}", crate::error::type_name(&sig)));
+        err.core.push_note(format!("{name}: {}", signature(&sig)));
         err
     }
 
@@ -3623,6 +3737,8 @@ impl Context {
                 let name = callee_name(callee, attr_name);
                 let name = param_name(name, param.name().map(|s| &s[..]));
                 let hint = self.get_simple_type_mismatch_hint(param_t, arg_t);
+                let param_t = self.readable_type(param_t.clone());
+                let arg_t = self.readable_type(arg_t.clone());
                 TyCheckErrors::new(
                     errs.into_iter()
                         .map(|e| {
@@ -3633,9 +3749,9 @@ impl Context {
                                 e.caused_by,
                                 &name[..],
                                 Some(nth),
-                                param_t,
-                                arg_t,
-                                self.get_candidates(arg_t),
+                                &param_t,
+                                &arg_t,
+                                self.get_candidates(&arg_t),
                                 hint.clone(),
                             )
                         })

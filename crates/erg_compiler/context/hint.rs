@@ -50,7 +50,12 @@ impl Context {
         if &callee_t.qual_name()[..] == "List" && attr == Some("__getitem__") && nth == 1 {
             let len = &callee_t.typarams().get(1).cloned()?;
             let (_, _, pred) = found.clone().deconstruct_refinement().ok()?;
+            // `[1, 2]["a"]` is not about the length
+            let is_index = |tp: &TyParam| !matches!(tp, TyParam::Value(v) if !v.is_nat());
             if let Predicate::Equal { rhs: accessed, .. } = pred {
+                if !is_index(&accessed) {
+                    return None;
+                }
                 let accessed = if let TyParam::Value(value) = &accessed {
                     value
                         .clone()

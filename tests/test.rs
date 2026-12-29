@@ -1600,6 +1600,54 @@ fn exec_max_min_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_overload_err() -> Result<(), ()> {
+    expect_error_hints(
+        "tests/should_err/overload.er",
+        vec![None, None, Some("Do you mean `default`?"), None, None],
+    )
+}
+
+#[test]
+fn exec_overload_err_msg() -> Result<(), ()> {
+    const ITERABLE: &str =
+        "|O <: Ord|(iterable: Iterable(O), *, default := O, key := (O) -> Ord) -> O";
+    const ARGS: &str = "|O <: Ord|(arg1: O, arg2: O, *args: O, key := (O) -> Ord) -> O";
+    let too_many = format!(
+        "no overload of max accepts these arguments
+* {ITERABLE}
+    max takes 1 positional argument, but 2 were passed
+* {ARGS}
+    the type of max::arg1 (the 1st argument) is mismatched: expected: Ord, but found: List({{1}}, 1) (the value [1])"
+    );
+    let missing = format!(
+        "no overload of max accepts these arguments
+* {ITERABLE}
+    the type of max::iterable (the 1st argument) is mismatched: expected: Iterable(Ord), but found: Nat (the value 1)
+* {ARGS}
+    missing 1 argument for max: arg2 (2nd param)"
+    );
+    let keyword = format!(
+        "no overload of max accepts these arguments
+* {ITERABLE}
+    max got unexpected keyword argument defalt
+* {ARGS}
+    missing 1 argument for max: arg2 (2nd param)"
+    );
+    expect_error_location_and_msg(
+        "tests/should_err/overload.er",
+        vec![
+            // the candidates disagree: the callee
+            (Location::range(1, 8, 1, 11), Some(&too_many)),
+            // the argument
+            (Location::range(2, 12, 2, 13), Some(&missing)),
+            (Location::range(3, 17, 3, 23), Some(&keyword)),
+            (Location::range(4, 15, 4, 18), None),
+            (Location::range(5, 8, 5, 11), None),
+        ],
+    )
+}
+
+#[test]
 fn exec_mut_dict_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/mut_dict.er", 1, 5)
 }

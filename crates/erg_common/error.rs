@@ -948,6 +948,25 @@ impl ErrorCore {
         }
     }
 
+    /// The error in one line, for quoting it in another one: the main message, and what is
+    /// written under the pointer (`expected: Int, but found: Str`) if anything is,
+    /// except for the lines that begin with `except`.
+    pub fn summary(&self, except: &str) -> String {
+        let msgs = self
+            .sub_messages
+            .iter()
+            .flat_map(|sub| sub.get_msg())
+            .map(|msg| &msg[..])
+            .filter(|msg| !msg.starts_with(except))
+            .collect::<Vec<_>>();
+        if msgs.is_empty() {
+            self.main_message.replace('\n', " ")
+        } else {
+            let main = self.main_message.lines().next().unwrap_or_default();
+            format!("{main}: {}", msgs.join(", "))
+        }
+    }
+
     pub fn hints(&self) -> Vec<&str> {
         self.sub_messages
             .iter()

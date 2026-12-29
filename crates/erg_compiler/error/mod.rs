@@ -201,7 +201,22 @@ pub fn literal_type(t: &Type) -> Option<(&Type, &ValueObj)> {
 /// A type as it is written in the file being compiled: a class defined there is
 /// `<module>::C` in full, and `C` to the reader.
 pub fn type_name(t: &Type) -> String {
-    t.to_string().replace("<module>::", "")
+    let name = t.to_string().replace("<module>::", "");
+    // the variable of a refinement type may have a generated name
+    // (`{%v_global_1: Nat | %v_global_1 <= N}`)
+    let mut parts = name.split("%v");
+    let mut res = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        res.push('i');
+        res += part.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+    }
+    res
+}
+
+/// How the type of a function is shown as a signature. `*Never` takes no argument: it is
+/// Python's `*`, after which the parameters are keyword-only.
+pub fn signature(t: &Type) -> String {
+    type_name(t).replace("*Never", "*")
 }
 
 /// The number of elements of a list or a tuple, if its type says: `[1, 2, 3]` (a

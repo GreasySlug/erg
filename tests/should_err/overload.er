@@ -1,0 +1,5 @@
+discard max([1], 3) # ERR
+discard max(1) # ERR
+discard max([1], defalt := 1) # ERR
+discard [1, 2]["a"] # ERR
+discard max() # ERR

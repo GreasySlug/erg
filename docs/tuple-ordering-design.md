@@ -80,7 +80,7 @@ if! sys.version_info >= (3, 13), do!:   # 型検査を通り、バージョン�
 TypeError: the 2nd elements of the tuples cannot be compared: Nat and Str
 ```
 
-`max` や `|T <: Ord|` の関数では、これまでどおり「cannot resolve overload」や「GenericTuple does not implement Ord」になる。
+`max` や `|T <: Ord|` の関数では、これまでどおり「no overload of max accepts these arguments」や「GenericTuple does not implement Ord」になる。
 
 ### 4. コンパイル時の評価 (`ValueObj`, ty/value.rs)
 

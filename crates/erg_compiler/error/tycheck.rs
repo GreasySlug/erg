@@ -5,10 +5,10 @@ use erg_common::io::Input;
 use erg_common::set::Set;
 use erg_common::style::{StyledStr, StyledString, StyledStrings, Stylize};
 use erg_common::traits::{Locational, NoTypeDisplay};
-use erg_common::{Str, fmt_iter, fmt_iter_split_with, fmt_option_map, fmt_vec, switch_lang};
+use erg_common::{Str, fmt_iter, fmt_option_map, fmt_vec, switch_lang};
 
 use crate::error::*;
-use crate::ty::{ParamTy, Predicate, TyParam, Type};
+use crate::ty::{Predicate, TyParam, Type};
 
 pub type TyCheckError = CompileError;
 pub type TyCheckWarning = CompileWarning;
@@ -718,6 +718,37 @@ passed type args:     {args_len}"
                     "simplified_chinese" => format!("传递给{name}的参数过多: 它接受{expect}个参数，但传入了{passed}个{breakdown}"),
                     "traditional_chinese" => format!("傳遞給{name}的參數過多: 它接受{expect}個參數，但傳入了{passed}個{breakdown}"),
                     "english" => format!("too many arguments for {name}: it takes {expect}, but {passed} {} passed{breakdown}", if pos_args_len + kw_args_len == 1 { "was" } else { "were" }),
+                ),
+                errno,
+                TypeError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
+    /// For a function whose other parameters are keyword-only.
+    pub fn too_many_pos_args_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        callee_name: &str,
+        caused_by: String,
+        params_len: usize,
+        pos_args_len: usize,
+    ) -> Self {
+        let name = readable_name(callee_name).with_color_and_attr(WARN, ATTR);
+        let expect = format!("{params_len}").with_color_and_attr(HINT, ATTR);
+        let passed = format!("{pos_args_len}").with_color_and_attr(ERR, ATTR);
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::only_loc(loc)],
+                switch_lang!(
+                    "japanese" => format!("{name}が受け取れる位置引数は{expect}個ですが、{passed}個渡されています"),
+                    "simplified_chinese" => format!("{name}接受{expect}个位置参数，但传入了{passed}个"),
+                    "traditional_chinese" => format!("{name}接受{expect}個位置參數，但傳入了{passed}個"),
+                    "english" => format!("{name} takes {expect} positional argument{}, but {passed} {} passed", if params_len == 1 { "" } else { "s" }, if pos_args_len == 1 { "was" } else { "were" }),
                 ),
                 errno,
                 TypeError,
@@ -1524,23 +1555,45 @@ passed type args:     {args_len}"
         )
     }
 
-    pub fn overload_error<'a>(
+    /// `candidates`: the signature of each and why it does not take the arguments. If that is
+    /// not known of one, the types of the arguments (`passed`) are shown.
+    #[allow(clippy::too_many_arguments)]
+    pub fn overload_error(
         input: Input,
         errno: usize,
         loc: Location,
         caused_by: String,
-        pos_args: impl Iterator<Item = ParamTy>,
-        kw_args: impl Iterator<Item = ParamTy>,
-        found: impl Iterator<Item = &'a Type>,
+        callee_name: &str,
+        candidates: Vec<(String, Vec<String>)>,
+        passed: &[String],
+        hint: Option<String>,
     ) -> Self {
+        let name = readable_name(callee_name).with_color_and_attr(WARN, ATTR);
+        let unexplained = candidates.iter().any(|(_, reasons)| reasons.is_empty());
+        let mut list = String::new();
+        for (signature, reasons) in candidates {
+            list += &format!("\n* {signature}");
+            for reason in reasons {
+                list += &format!("\n    {reason}");
+            }
+        }
+        if unexplained && !passed.is_empty() {
+            let passed = passed.join(", ");
+            list += &switch_lang!(
+                "japanese" => format!("\n渡された引数: {passed}"),
+                "simplified_chinese" => format!("\n传入的参数: {passed}"),
+                "traditional_chinese" => format!("\n傳入的參數: {passed}"),
+                "english" => format!("\npassed arguments: {passed}"),
+            );
+        }
         Self::new(
             ErrorCore::new(
-                vec![],
+                vec![SubMessage::ambiguous_new(loc, vec![], hint)],
                 switch_lang!(
-                    "japanese" => format!("オーバーロード解決に失敗しました\nオーバーロード型:\n* {}\n渡された位置引数: {}\n渡された名前付き引数: {}", fmt_iter_split_with(found, "\n* "), fmt_iter(pos_args), fmt_iter(kw_args)),
-                    "simplified_chinese" => format!("无法解析重载\n重载类型:\n* {}\n位置参数: {}\n命名参数: {}", fmt_iter_split_with(found, "\n* "), fmt_iter(pos_args), fmt_iter(kw_args)),
-                    "traditional_chinese" => format!("無法解析重載\n重載類型:\n* {}\n位置參數: {}\n命名參數: {}", fmt_iter_split_with(found, "\n* "), fmt_iter(pos_args), fmt_iter(kw_args)),
-                    "english" => format!("cannot resolve overload\noverloaded type:\n* {}\npassed positional arguments: {}\npassed named arguments: {}", fmt_iter_split_with(found, "\n* "), fmt_iter(pos_args), fmt_iter(kw_args)),
+                    "japanese" => format!("{name}のどのオーバーロードも、渡された引数を受け取れません{list}"),
+                    "simplified_chinese" => format!("{name}的所有重载都不接受传入的参数{list}"),
+                    "traditional_chinese" => format!("{name}的所有重載都不接受傳入的參數{list}"),
+                    "english" => format!("no overload of {name} accepts these arguments{list}"),
                 ),
                 errno,
                 TypeError,

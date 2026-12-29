@@ -612,3 +612,9 @@ fn one_error_for_an_invalid_escape() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn discard_in_generator() {
+    assert!(parses("x = [1 | _ <- 1..3]\n"));
+    assert!(parses("x = {y | y <- 0..1; _ <- 0..1}\n"));
+}

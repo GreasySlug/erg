@@ -1789,6 +1789,11 @@ fn exec_tuple_index_expr() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_comprehension_discard() -> Result<(), ()> {
+    expect_success("tests/should_ok/comprehension_discard.er", 0)
+}
+
+#[test]
 fn exec_mut_reflected_ops() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_reflected_ops.er", 0)
 }

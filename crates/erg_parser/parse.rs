@@ -3421,7 +3421,12 @@ impl Parser {
         trace!(self);
         let mut generators = vec![];
         loop {
-            let var = self.try_reduce_ident()?;
+            // `_ <- xs`: the element is not used
+            let var = if self.cur_is(UBar) {
+                Identifier::private_from_token(self.lpop())
+            } else {
+                self.try_reduce_ident()?
+            };
             self.expect_or_skip_line(Inclusion)?;
             let iter = self.try_reduce_expr(ExprCtx::EXPR)?;
             generators.push((var, iter));

@@ -142,11 +142,14 @@ impl Linter {
 }
 
 /// Whether `t` is `Bool` (or a refinement of it, or the `Bool` a comparison
-/// gives, which carries what it narrows).
+/// gives, which carries what it narrows). `and` of two comparisons gives the
+/// intersection of what they narrow, `or` the union.
 fn is_bool(t: &Type) -> bool {
     match t {
         Type::Bool | Type::Guard(_) => true,
         Type::Refinement(refine) => is_bool(refine.t.as_ref()),
+        Type::And(tys, _) => tys.iter().any(is_bool),
+        Type::Or(tys) => tys.iter().all(is_bool),
         _ => false,
     }
 }

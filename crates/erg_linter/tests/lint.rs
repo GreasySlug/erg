@@ -491,3 +491,15 @@ _ = x + 0
         ["write more succinctly: x"]
     );
 }
+
+#[test]
+fn bool_comparison_of_combined_comparisons() {
+    let src = "\
+x as Nat = 1
+y as Nat = 2
+_ = (x > y and y > x) == True
+_ = (x > y or y > x) == True
+_ = (x > 0 and y > 0) != False
+";
+    assert_eq!(count_warns(src, "equality checks against True"), 3);
+}

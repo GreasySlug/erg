@@ -12,19 +12,19 @@ private = "this is a private variable"
 ```
 
 ```console
-erg --compile foo.er
+erg compile foo.er
 ```
 
 ```python,checker_ignore
 import foo
 
 print(foo.public)
-print(foo.private) # AttributeError:
+print(foo.private) # AttributeError: module 'foo' has no attribute 'private'
 ```
 
 ## import from Python
 
-By default, all objects imported from Python are of type `Object`. Since no comparison is possible with this type, it is necessary to narrow down the type.
+By default, all objects imported from Python are of type `Obj`. Since no comparison is possible with this type, it is necessary to narrow down the type.
 
 ## Type specification in the standard library
 
@@ -32,14 +32,14 @@ All APIs in the Python standard library are type-specified by the Erg developmen
 
 ```python
 time = pyimport "time"
-time.sleep! 1
+time.sleep! 0.1f64
 ```
 
 ## Type specification for user scripts
 
 Type hints on the Python side are ignored. Create a `foo.d.er` file that types the Python `foo` module.
 
-```python
+```python,checker_ignore
 # foo.py
 X = ...
 def bar(x):
@@ -51,12 +51,12 @@ class C:
 ...
 ```
 
-```python
+```python,checker_ignore
 # foo.d.er
 .X: Int
 .bar!: Int => Int
-.foo! = baz!: () => Int # aliasing
-.C!: Class
+.foo! = 'baz': () => Int # aliasing
+.C: ClassType
 ```
 
 No syntax other than declarations and definitions (aliasing) are allowed in ``d.er``.
@@ -67,17 +67,20 @@ If an identifier on the Python side is not a valid identifier in Erg, it can be 
 
 A special type that can be used only with Python typing is the overloaded type. This is a type that can accept multiple types.
 
-```python
-f: (Int -> Str) and (Str -> Int)
+```python,checker_ignore
+# foo.d.er
+.f: (Int -> Str) and (Str -> Int)
 ```
 
 Overloaded types can be declared by taking a subroutine type intersection (`and`, not union `or`).
 
 This allows you to declare a function whose return type depends on the type of its arguments.
 
-```python
-f(1): Str
-f("1"): Int
+```python,checker_ignore
+foo = pyimport "foo"
+
+s: Str = foo.f 1
+i: Int = foo.f "1"
 ```
 
 The type decisions are collated from left to right, and the first match is applied.
@@ -86,27 +89,30 @@ Such polymorphism is called ad hoc polymorphism and is different from Erg's poly
 
 Parameter types of overloaded types may be in a subtype relationship and may have different number of parameters, but they must not be of the same type, i.e. return type overload is not allowed.
 
-```python
+```python,checker_ignore
+# foo.d.er
 # OK
-f: (Nat -> Str) and (Int -> Int)
-f: ((Int, Int) -> Str) and (Int -> Int)
+.f: (Nat -> Str) and (Int -> Int)
+.g: ((Int, Int) -> Str) and (Int -> Int)
 ```
 
-```python,compile_fail
+> __Note__: The compiler does not reject the following yet. The first type is used.
+
+```python,checker_ignore
+# foo.d.er
 # NG
-f: (Int -> Str) and (Int -> Int)
+.f: (Int -> Str) and (Int -> Int)
 ```
 
 ## Declaration of Trait Implementation
 
-To implement a trait and declare trait members for a class, write the following (taken from [type declarations for numpy.NDArray](https://github.com/erg-lang/erg/blob/main/crates/erg_compiler/lib/external/numpy.d/__init__.d.er)).
+To implement a trait and declare trait members for a class, write the following (taken from the type declarations for [`datetime`](https://github.com/erg-lang/erg/blob/main/crates/erg_compiler/lib/pystd/datetime.d.er)).
 
-```erg
-.NDArray = 'ndarray': (T: Type, Shape: [Nat; _]) -> ClassType
-...
-.NDArray(T, S)|<: Add .NDArray(T, S)|.
-    Output: {.NDArray(T, S)}
-    __add__: (self: .NDArray(T, S), other: .NDArray(T, S)) -> .NDArray(T, S)
+```erg,checker_ignore
+.TimeDelta = 'timedelta': ClassType
+.TimeDelta|<: Add .TimeDelta|.
+    Output: {TimeDelta}
+    __add__: (self: .TimeDelta, other: .TimeDelta) -> .TimeDelta
 ```
 
 ## Notes

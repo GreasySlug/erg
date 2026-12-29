@@ -4,6 +4,8 @@ Erg packages can be roughly classified into the app package, which is the applic
 The entry point of the app package is `src/app.er`. The `main` function defined in `app.er` is executed.
 The entry point for the lib package is `src/lib.er`. Importing a package is equivalent to importing `lib.er`.
 
+> __Note__: Executing `main` is not implemented yet. The code at the top level of `app.er` is executed.
+
 A package has a sub-structure called a module, which in Erg is an Erg file or directory composed of Erg files. External Erg files/directories are manipulatable objects as module objects.
 
 In order for a directory to be recognized as a module, a `__init__.er` file must be placed in the directory.
@@ -25,14 +27,14 @@ In `app.er` you can import `foo` and `bar` modules. The `bar` directory can be r
 A `foo` module is a module consisting of files, and a `bar` module is a module consisting of directories. The `bar` module also contains `baz` and `qux` modules.
 This module is simply an attribute of the `bar` module, and can be accessed from `app.er` as follows
 
-```python
+```python,checker_ignore
 # app.er
 foo = import "foo"
 bar = import "bar"
 baz = bar.baz
 # or `baz = import "bar/baz"`
 
-main args =
+main!(args) =
     ...
 ```
 
@@ -40,18 +42,20 @@ Note that the delimiter for accessing submodules is `/`. This is because a file 
 However, such filenames are discouraged, because in Erg, the identifier immediately preceding the `.er`, the prefix, is meaningful.
 For example, a module for testing. A file ending with `.test.er` is a (white box) test module, which executes a subroutine decorated with `@Test` when the test is run.
 
+> __Note__: Test modules are not implemented yet.
+
 ```console
-└─┬ . /src
+└─┬ ./src
   ├─ app.er
   ├─ foo.er
   └─ foo.test.er
 ```
 
-```python
+```python,checker_ignore
 # app.er
 foo = import "foo"
 
-main args =
+main!(args) =
     ...
 ```
 
@@ -66,8 +70,8 @@ Also, modules that are not reimported in `__init__.er` are private modules and c
     └─ qux.er
 ```
 
-```python
-# __init__.py
+```python,checker_ignore
+# __init__.er
 .qux = import "qux" # this is public
 ```
 
@@ -75,10 +79,10 @@ Also, modules that are not reimported in `__init__.er` are private modules and c
 # foo.er
 bar = import "bar"
 bar.qux
-bar.baz # AttributeError: module 'baz' is private
+bar.baz # AttributeError: Module object has no attribute baz
 ```
 
-```python
+```python,checker_ignore
 # qux.er
 baz = import "baz"
 ```

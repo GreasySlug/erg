@@ -8,13 +8,9 @@ use erg_common::error::ErrorDisplay;
 use erg_common::traits::{Locational, Stream};
 use erg_common::{fn_name, log};
 
+use erg_common::opcode::BinOpCode;
 use erg_common::opcode::CommonOpcode::{BUILD_LIST, BUILD_MAP, POP_TOP};
 use erg_common::opcode_set::{LoopExit, OpcodeSetVersion};
-use erg_common::opcode311::{BinOpCode, Opcode311};
-use erg_common::opcode312::Opcode312;
-use erg_common::opcode313::Opcode313;
-use erg_common::opcode314::Opcode314;
-use erg_common::opcode315::Opcode315;
 use erg_parser::token::{Token, TokenKind};
 
 use crate::codegen::PyCodeGenerator;
@@ -456,13 +452,7 @@ fn push_varint(table: &mut Vec<u8>, value: usize, msb: u8) {
 }
 
 fn opcode_name(opcode_set: OpcodeSetVersion, byte: u8) -> Option<String> {
-    match opcode_set {
-        OpcodeSetVersion::V311 => Opcode311::try_from(byte).ok().map(|op| op.to_string()),
-        OpcodeSetVersion::V312 => Opcode312::try_from(byte).ok().map(|op| op.to_string()),
-        OpcodeSetVersion::V313 => Opcode313::try_from(byte).ok().map(|op| op.to_string()),
-        OpcodeSetVersion::V314 => Opcode314::try_from(byte).ok().map(|op| op.to_string()),
-        OpcodeSetVersion::V315 => Opcode315::try_from(byte).ok().map(|op| op.to_string()),
-    }
+    opcode_set.table().op(byte).map(|op| op.to_string())
 }
 
 /// How many values are on the stack before each instruction (by offset / 2), as far

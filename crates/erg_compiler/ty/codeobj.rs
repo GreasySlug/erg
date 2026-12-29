@@ -10,8 +10,8 @@ use erg_common::config::ErgConfig;
 use erg_common::impl_display_from_debug;
 #[allow(unused_imports)]
 use erg_common::log;
-use erg_common::opcode::CommonOpcode;
-use erg_common::opcode311::{BinOpCode, Opcode311};
+use erg_common::opcode::{BinOpCode, CommonOpcode};
+use erg_common::opcode_table::{self, Op};
 use erg_common::python_util::{PythonVersion, env_magic_number, exec_pyc_code};
 use erg_common::serialize::*;
 
@@ -54,21 +54,19 @@ pub fn tuple_into_bytes(tup: &[ValueObj], python_ver: PythonVersion) -> Vec<u8> 
 
 pub fn jump_abs_addr(minor_ver: u8, op: u8, idx: usize, arg: usize) -> usize {
     match minor_ver {
-        11 => jump_abs_addr_311(Opcode311::try_from(op).unwrap(), idx, arg),
+        11 => jump_abs_addr_311(opcode_table::V311.op(op).unwrap(), idx, arg),
         n => todo!("unsupported version: {n}"),
     }
 }
 
-fn jump_abs_addr_311(op: Opcode311, idx: usize, arg: usize) -> usize {
+fn jump_abs_addr_311(op: Op, idx: usize, arg: usize) -> usize {
     match op {
-        Opcode311::POP_JUMP_FORWARD_IF_FALSE
-        | Opcode311::POP_JUMP_FORWARD_IF_TRUE
-        | Opcode311::JUMP_BACKWARD
-        | Opcode311::FOR_ITER
-        | Opcode311::JUMP_FORWARD => idx + arg * 2 + 2,
-        Opcode311::POP_JUMP_BACKWARD_IF_FALSE | Opcode311::POP_JUMP_BACKWARD_IF_TRUE => {
-            idx - arg * 2 + 2
-        }
+        Op::POP_JUMP_FORWARD_IF_FALSE
+        | Op::POP_JUMP_FORWARD_IF_TRUE
+        | Op::JUMP_BACKWARD
+        | Op::FOR_ITER
+        | Op::JUMP_FORWARD => idx + arg * 2 + 2,
+        Op::POP_JUMP_BACKWARD_IF_FALSE | Op::POP_JUMP_BACKWARD_IF_TRUE => idx - arg * 2 + 2,
         _ => unreachable!(),
     }
 }
@@ -634,42 +632,38 @@ impl CodeObj {
     }
 
     fn read_instr_311(&self, op: &u8, arg: usize, idx: usize, instrs: &mut String) {
-        let op311 = Opcode311::try_from(*op).unwrap();
+        let op311 = opcode_table::V311.op(*op).unwrap();
         let s_op = op311.to_string();
         write!(instrs, "{idx:>15} {s_op:<26}").unwrap();
         if let Ok(op) = CommonOpcode::try_from(*op) {
             self.dump_additional_info(op, arg, idx, instrs);
         }
         match op311 {
-            Opcode311::STORE_DEREF | Opcode311::LOAD_DEREF => {
+            Op::STORE_DEREF | Op::LOAD_DEREF => {
                 write!(instrs, "{arg} ({})", self.varnames[arg]).unwrap();
             }
-            Opcode311::MAKE_CELL | Opcode311::LOAD_CLOSURE => {
+            Op::MAKE_CELL | Op::LOAD_CLOSURE => {
                 write!(instrs, "{arg} ({})", self.varnames[arg]).unwrap();
             }
-            Opcode311::POP_JUMP_FORWARD_IF_FALSE | Opcode311::POP_JUMP_FORWARD_IF_TRUE => {
+            Op::POP_JUMP_FORWARD_IF_FALSE | Op::POP_JUMP_FORWARD_IF_TRUE => {
                 write!(instrs, "{arg} (to {})", idx + arg * 2 + 2).unwrap();
             }
-            Opcode311::POP_JUMP_BACKWARD_IF_FALSE | Opcode311::POP_JUMP_BACKWARD_IF_TRUE => {
+            Op::POP_JUMP_BACKWARD_IF_FALSE | Op::POP_JUMP_BACKWARD_IF_TRUE => {
                 write!(instrs, "{arg} (to {})", idx - arg * 2 + 2).unwrap();
             }
-            Opcode311::JUMP_FORWARD => {
+            Op::JUMP_FORWARD => {
                 write!(instrs, "{arg} (to {})", idx + arg * 2 + 2).unwrap();
             }
-            Opcode311::JUMP_BACKWARD => {
+            Op::JUMP_BACKWARD => {
                 write!(instrs, "{arg} (to {})", idx - arg * 2 + 2).unwrap();
             }
-            Opcode311::PRECALL
-            | Opcode311::CALL
-            | Opcode311::COPY
-            | Opcode311::SWAP
-            | Opcode311::COPY_FREE_VARS => {
+            Op::PRECALL | Op::CALL | Op::COPY | Op::SWAP | Op::COPY_FREE_VARS => {
                 write!(instrs, "{arg}").unwrap();
             }
-            Opcode311::KW_NAMES => {
+            Op::KW_NAMES => {
                 write!(instrs, "{arg} ({})", self.consts[arg]).unwrap();
             }
-            Opcode311::BINARY_OP => {
+            Op::BINARY_OP => {
                 write!(
                     instrs,
                     "{arg} ({:?})",

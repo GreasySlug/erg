@@ -6,7 +6,7 @@
 //! ものが採用される。OSごとのファイルレイアウト差（`bin/python` vs
 //! `Scripts\python.exe` など）はすべて [`platform`] モジュールに閉じ込めてある。
 use std::env::var_os;
-use std::fs::{File, canonicalize};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -81,7 +81,10 @@ pub mod platform {
         for rel in INTERPRETER_RELPATHS {
             let cand = root.join(rel);
             if cand.is_file() {
-                return Some(canonicalize(&cand).unwrap_or(cand));
+                // Not `canonicalize`: `bin/python3` of a venv is a link to the interpreter
+                // it was made from, which knows nothing of the venv (`pyvenv.cfg`,
+                // its `site-packages`) when it is started by its own path.
+                return Some(std::path::absolute(&cand).unwrap_or(cand));
             }
         }
         None

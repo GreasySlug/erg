@@ -1,0 +1,68 @@
+# `Int!` in a pattern was the class of the immutable `Int` at run time, which no `Int!` is
+# of, so that its arm was never taken.
+num!(x: Int! or Str! or NoneType): Str =
+    match! x:
+        (s: Str!) => "str \{s}"
+        (i: Int!) =>
+            i.set! -1
+            "int \{i}"
+        _ => "none"
+n as Int! = !1
+assert num!(n) == "int -1"
+assert num!(!2) == "int -1"
+assert num!(!"a") == "str a"
+assert num!(None) == "none"
+
+# the same class, and not only one that it can be converted to
+kind!(x): Str =
+    match! x:
+        (_: Bool!) => "bool"
+        (_: Nat!) => "nat"
+        (_: Int!) => "int"
+        (_: Float!) => "float"
+        (_: Ratio!) => "ratio"
+        (_: Str!) => "str"
+        (_: Int) => "immutable int"
+        _ => "other"
+i as Int! = !1
+f as Float! = !1
+assert kind!(!True) == "bool"
+assert kind!(!1) == "nat"
+assert kind!(i) == "int"
+assert kind!(f) == "float"
+assert kind!(!1.5) == "ratio"
+assert kind!(!"a") == "str"
+assert kind!(1) == "immutable int"
+assert kind!("a") == "other"
+
+# in a function, and with the immutable type first
+g(x: Nat! or Str): Str =
+    match x:
+        (_: Nat!) -> "nat"
+        (s: Str) -> s
+assert g(!1) == "nat"
+assert g("b") == "b"
+j as Int! = !1
+# an `Int!` is an `Int`
+h!(x: Str or Int): Str =
+    match! x:
+        (_: Str) => "str"
+        (_: Int) => "int"
+assert h!(j) == "int"
+h2!(x: Str or Int): Str =
+    match! x:
+        (_: Int) => "int"
+        (_: Str) => "str"
+assert h2!(j) == "int"
+assert h2!("a") == "str"
+
+k as Int! = !1
+print! k in Int!, k in Nat!, k in Float!, k in Str!
+print! 1 in Int!, k in Int, k in Str
+
+# a `Nat!` is a `Float!`, but no `Ratio!`
+wide!(x: Ratio! or Float!): Str =
+    match! x:
+        (_: Ratio!) => "ratio"
+        (_: Float!) => "float"
+assert wide!(!1) == "float"

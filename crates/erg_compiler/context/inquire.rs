@@ -5697,6 +5697,32 @@ impl Context {
         Some(refinement(var, class, pred))
     }
 
+    /// What `m == v` gives a mutable collection `m`, where `v` is a value that can also be
+    /// read as a type (`{"a": 1}`, `{1}`, `[Int]`): the class of `m` with the parameters of
+    /// the class of `v`. The elements are not narrowed to those of `v`, as `m` can get others:
+    /// ```erg
+    /// m = !{"a": 1}
+    /// assert m == {"a": 1} # m: Dict!({Str: Nat})
+    /// m.insert! "b", 2
+    /// ```
+    fn widen_mut_collection(&self, base: &Type, to: &Type) -> Option<Type> {
+        let Type::Refinement(refine) = to else {
+            return None;
+        };
+        let Predicate::Equal { rhs, .. } = refine.pred.as_ref() else {
+            return None;
+        };
+        let class = base.derefine();
+        if !class.is_mut_type()
+            || !class.is_polymorphic()
+            || class.immutate()?.qual_name() != refine.t.qual_name()
+            || self.convert_tp_into_type(rhs.clone()).is_err()
+        {
+            return None;
+        }
+        Some(poly(class.qual_name(), refine.t.typarams()))
+    }
+
     /// ```erg
     /// recover_typarams(Int, Nat) == Nat
     /// recover_typarams(List!(Int, _), List(Nat, 2)) == List!(Nat, 2)
@@ -5707,6 +5733,9 @@ impl Context {
     /// recover_typarams(Nat or Str, Int) == Nat
     /// ```
     pub(crate) fn recover_typarams(&self, base: &Type, guard: &GuardType) -> TyCheckResult<Type> {
+        if let Some(widened) = self.widen_mut_collection(base, &guard.to) {
+            return Ok(widened);
+        }
         let intersec = self.intersection(&guard.to, base);
         let is_never =
             guard.to.as_ref() != &Type::Never && self.subtype_of(&intersec, &Type::Never);

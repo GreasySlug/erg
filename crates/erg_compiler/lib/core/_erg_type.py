@@ -160,8 +160,25 @@ def _unwrap_mut(other):
     return other.value if isinstance(other, MutType) else other
 
 
-# The builtin cells that hold numbers, from the narrowest to the widest
-_NUM_CELLS = ["BoolMut", "NatMut", "IntMut", "RatioMut", "FloatMut"]
+# The builtin cells that are subtypes of one another, from the narrowest to the widest.
+# `Ratio!` is related to none of them.
+_NUM_CELLS = ["BoolMut", "NatMut", "IntMut", "FloatMut"]
+
+
+def is_builtin_cell(value) -> bool:
+    name = type(value).__name__
+    return isinstance(value, MutType) and name in [*_NUM_CELLS, "RatioMut", "StrMut"]
+
+
+def is_narrower_cell(value, cls) -> bool:
+    """An `Int!` is a `Float!` too, but an `IntMut` is no subclass of `FloatMut`."""
+    if not isinstance(value, MutType):
+        return False
+    name = type(value).__name__
+    wider = getattr(cls, "__name__", None)
+    if name not in _NUM_CELLS or wider not in _NUM_CELLS:
+        return False
+    return _NUM_CELLS.index(name) < _NUM_CELLS.index(wider)
 
 
 def cell_as__(*classes):

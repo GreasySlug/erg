@@ -853,7 +853,12 @@ impl Context {
                     if rhs.is_none() {
                         return self.supertype_of(lhs, &NoneType);
                     }
-                    if self.subtype_of(l, &Type) && self.convert_tp_into_type(rhs.clone()).is_ok() {
+                    // `[Int]` is also a type, so `Type :> {[Int]}`. (`Never` is a subtype of
+                    // `Type` as well, but has no values.)
+                    if l != &Never
+                        && self.subtype_of(l, &Type)
+                        && self.convert_tp_into_type(rhs.clone()).is_ok()
+                    {
                         return true;
                     }
                 }

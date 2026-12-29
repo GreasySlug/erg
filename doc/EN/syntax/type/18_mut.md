@@ -78,6 +78,8 @@ assert neg!(!1) == -1
 
 The same goes for the value a subroutine returns, as long as it belongs to the subroutine: `f(n: Nat!): Int! = n` is allowed, but returning `self.n`, a `ref!` parameter or an outer variable as a wider type is an error.
 
+A value that may be a mutable object is moved in the same way when it is widened: once a variable `n` of type `Nat! or NoneType` was passed as an `Int! or NoneType`, `n` cannot be used anymore. A function can be widened too, and used again afterwards. When a `() -> Nat!` is passed as a `() -> Int!`, each object it returns is converted.
+
 ## Cell! T
 
 Mutable types are already available for `Int` and arrays, but how can we create mutable types for general immutable types? For example, in the case of `{x = Int; y = Int}`, corresponding mutable type is `{x = Int!; y = Int!}`, etc. But how did `Int!` made from `Int`?

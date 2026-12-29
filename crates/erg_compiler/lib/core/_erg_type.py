@@ -160,6 +160,60 @@ def _unwrap_mut(other):
     return other.value if isinstance(other, MutType) else other
 
 
+# The builtin cells that hold numbers, from the narrowest to the widest
+_NUM_CELLS = ["BoolMut", "NatMut", "IntMut", "RatioMut", "FloatMut"]
+
+
+def cell_as__(*classes):
+    """Makes a builtin cell one of `classes`, given from the narrowest to the widest.
+
+    A `!1` given away as an `Int! or NoneType` is a `NatMut`, which refuses a negative.
+    What is no such cell, or one of `classes` already, is left as it is.
+    """
+
+    def convert(value):
+        name = type(value).__name__
+        if (
+            not isinstance(value, MutType)
+            or type(value) in classes
+            or name not in _NUM_CELLS
+        ):
+            return value
+        rank = _NUM_CELLS.index(name)
+        for cls in classes:
+            if cls.__name__ in _NUM_CELLS and _NUM_CELLS.index(cls.__name__) > rank:
+                return cls(_unwrap_mut(value))
+        return value
+
+    return convert
+
+
+def func_as__(return_, /, *params, **named):
+    """Makes a `() -> Nat!` a `() -> Int!`: converts what it returns and what it is given.
+
+    `None` stands for what needs no conversion. `named` are the ones of `params` that can
+    be passed by name.
+    """
+
+    def convert(func):
+        def converted(*args, **kwargs):
+            if any(params):
+                convs = params + (None,) * (len(args) - len(params))
+                args = [conv(a) if conv else a for a, conv in zip(args, convs)]
+            for name in named.keys() & kwargs.keys():
+                kwargs[name] = named[name](kwargs[name])
+            result = func(*args, **kwargs)
+            return return_(result) if return_ else result
+
+        return converted
+
+    return convert
+
+
+def convert_mut__(value, conversion):
+    return conversion(value)
+
+
 class Cell(MutType):
     """`Cell! T`: a box holding a `T` that can be replaced."""
 

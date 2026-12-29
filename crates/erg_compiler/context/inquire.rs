@@ -35,7 +35,7 @@ use Type::*;
 use erg_parser::token::TokenKind;
 
 use crate::context::instantiate_spec::ConstTemplate;
-use crate::context::{Context, RegistrationMode, TraitImpl, TyVarCache, Variance};
+use crate::context::{Context, ControlKind, RegistrationMode, TraitImpl, TyVarCache, Variance};
 use crate::error::{
     FailableOption, SingleTyCheckResult, TyCheckError, TyCheckErrors, TyCheckResult,
     binop_to_dname, ordinal_num, readable_name, unaryop_to_dname,
@@ -3383,6 +3383,8 @@ impl Context {
         let param_t = param.typ();
         let compatible = if matches!(param_t, Type::RefMut { .. }) {
             self.can_borrow_mut_as(param_t, arg.ref_t())
+        } else if let Some(params_t) = Self::control_block_t(callee, attr_name, arg) {
+            self.can_enter_block(param_t, params_t)
         } else {
             self.can_move_as(param_t, arg)
         };
@@ -3401,6 +3403,38 @@ impl Context {
             param_t,
             arg,
         )))
+    }
+
+    /// The type of `arg` if it is a block of a control structure (`for! xs, x => ...`)
+    fn control_block_t<'a>(
+        callee: &hir::Expr,
+        attr_name: &Option<Identifier>,
+        arg: &'a hir::Expr,
+    ) -> Option<&'a SubrType> {
+        let is_control = attr_name.is_none()
+            && callee
+                .show_acc()
+                .is_some_and(|acc| ControlKind::try_from(&acc[..]).is_ok());
+        let is_block = is_control && matches!(arg, hir::Expr::Lambda(_));
+        <&SubrType>::try_from(arg.ref_t()).ok().filter(|_| is_block)
+    }
+
+    /// Can the parameters of a block see what the control structure gives them as they are
+    /// declared? The block is not called, so nothing is converted, and what `for!` gives is
+    /// still in the collection. An arm of a `match` gets only what is of its type.
+    fn can_enter_block(&self, expected: &Type, block: &SubrType) -> bool {
+        let Ok(expected) = <&SubrType>::try_from(expected) else {
+            return true;
+        };
+        self.can_pass_mut_params(expected, block, |taken, given| {
+            let types = given
+                .union_types()
+                .unwrap_or_else(|| set! { given.clone() });
+            types
+                .iter()
+                .filter(|t| self.supertype_of(taken, t))
+                .all(|t| self.can_borrow_mut_as(taken, t))
+        })
     }
 
     /// `c = Cell!(1)` is a `Cell!(?T(:> {1}))`: what it holds is still open. Once it was
@@ -3467,6 +3501,10 @@ impl Context {
         if let Some(values) = hir::branch_values(expr) {
             return values.into_iter().all(|value| self.can_move_as(sup, value));
         }
+        // a function is not changed by the conversion, so it does not matter who has it
+        if hir::sole_subr(sup).is_some() && <&SubrType>::try_from(expr.ref_t()).is_ok() {
+            return self.can_convert_moved(sup, expr.ref_t());
+        }
         match expr {
             // what a subroutine takes from outside is still there when it returns
             hir::Expr::Accessor(hir::Accessor::Ident(ident)) if self.is_from_outside(ident) => {
@@ -3497,8 +3535,44 @@ impl Context {
             {
                 self.can_borrow_mut_as(sup, expr.ref_t())
             }
+            // One that only may be a cell is moved like a cell if it is converted, which
+            // the ownership checker sees to as well. What was made by a call is ours.
+            hir::Expr::Accessor(hir::Accessor::Ident(_)) | hir::Expr::Call(_) => {
+                expr.ref_t().is_mut_type() || self.can_convert_moved(sup, expr.ref_t())
+            }
             _ => expr.ref_t().is_mut_type() || self.can_borrow_mut_as(sup, expr.ref_t()),
         }
+    }
+
+    /// Can `hir::MutConversion` make a `sub` that is ours a `sup`? It converts the builtin
+    /// cells only. Supposes that `sup :> sub`.
+    fn can_convert_moved(&self, sup: &Type, sub: &Type) -> bool {
+        if sup.builtin_mut_class_py_name().is_some() {
+            return true;
+        }
+        if let Some(types) = sub.union_types() {
+            return types.iter().all(|t| {
+                t.builtin_mut_class_py_name().is_some() || self.can_borrow_mut_as(sup, t)
+            });
+        }
+        if sub.builtin_mut_class_py_name().is_some() {
+            return true;
+        }
+        let sup_subr = hir::sole_subr(sup);
+        let sup_subr = sup_subr
+            .as_ref()
+            .and_then(|t| <&SubrType>::try_from(t).ok());
+        let Some((l, r)) = sup_subr.zip(<&SubrType>::try_from(sub).ok()) else {
+            return self.can_borrow_mut_as(sup, sub);
+        };
+        self.can_convert_moved(&l.return_t, &r.return_t)
+            && self.can_pass_mut_params(l, r, |taken, given| {
+                if matches!(taken, Type::Ref(_) | Type::RefMut { .. }) {
+                    self.can_borrow_mut_as(taken, given)
+                } else {
+                    self.can_convert_moved(taken, given)
+                }
+            })
     }
 
     /// Whether `ident` is defined outside of the subroutine we are in

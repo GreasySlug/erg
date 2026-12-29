@@ -337,6 +337,15 @@ impl OwnershipChecker {
             }
             Expr::TypeAsc(asc) => {
                 self.check_expr(&asc.expr, ownership, chunk);
+                // `n as Int! or NoneType`, which the compiler writes where a
+                // `Nat! or NoneType` is passed as one: `n` is moved, as a `Nat!` is
+                if let Expr::Accessor(Accessor::Ident(ident)) = asc.expr.as_ref()
+                    && asc.spec.kind().is_force_cast()
+                    && ident.ref_t().union_types().is_some()
+                    && hir::MutConversion::new(&asc.spec.spec_t, ident.ref_t()).is_some()
+                {
+                    self.drop(ident);
+                }
             }
             _ => {}
         }

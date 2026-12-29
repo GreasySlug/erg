@@ -1,0 +1,7 @@
+mk(b: Bool): Nat! or NoneType =
+    if b:
+        do: !1
+opt!(x: Int! or NoneType) = print! x
+n = mk True
+opt! n
+print! n # ERR

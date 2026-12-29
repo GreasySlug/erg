@@ -55,7 +55,7 @@
     - [ ] Mutable enum types (`{0, 1}!`): no representation yet. A refinement over a mutable base (`{I: Nat! | I == 0 or I == 1}`) is the candidate; what is missing is that `update!`/`set!` take their parameter from the base class, so the predicate is not enforced, and that widening such a refinement to its base would launder it
     - [x] A mutable object is invariant while it is borrowed (`ref! x: Int!` refuses a `Nat!`, `ref! x: Cell!(Obj)` a `Cell!(Nat)`), and so is what the ownership checker does not see being moved (`p.x`, `xs[0]`). One that is moved can be widened; a builtin cell is converted on the way, as by `as`
     - [x] That conversion is made for arguments, returned values and `as`
-    - [ ] It is made where the value is written, so a value that only may be a cell (a `Nat! or NoneType` variable passed as an `Int! or NoneType`), or what a named `() -> Nat!` passed as a `() -> Int!` returns, is still a `NatMut` at run time, and raises when it is set to a negative
+    - [x] Where only the value tells whether it is a cell (a `Nat! or NoneType` passed as an `Int! or NoneType`), or it is a function that returns or takes one (a `() -> Nat!` passed as a `() -> Int!`), the conversion is made at run time
   - [x] Type definition
     - [x] Class definition
     - [x] Trait definition

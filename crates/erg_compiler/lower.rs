@@ -45,7 +45,7 @@ use crate::ty::{
 use crate::context::eval::Substituter;
 use crate::context::instantiate::{ExplicitTypeArg, TyVarCache};
 use crate::context::{
-    ClassDefType, Context, ContextKind, ContextProvider, MethodContext, ModuleContext,
+    ClassDefType, Context, ContextKind, ContextProvider, ControlKind, MethodContext, ModuleContext,
     RegistrationMode, TraitImpl, TypeContext,
 };
 use crate::error::lower::foreign_keyword_hint;
@@ -2392,6 +2392,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let Ok(subr) = <&SubrType>::try_from(subr_t) else {
             return;
         };
+        let is_control = !is_attr
+            && obj
+                .show_acc()
+                .is_some_and(|acc| ControlKind::try_from(&acc[..]).is_ok());
         // the same judgement as `Context::substitute_subr_call`
         let is_method_call = is_attr
             && subr.self_t().is_some()
@@ -2406,6 +2410,10 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             .chain(subr.default_params.iter().filter(|_| rest.is_none()))
             .chain(rest.into_iter().cycle());
         for (arg, param) in args.pos_args.iter_mut().zip(positional) {
+            // a block is written where it is, not called as a function
+            if is_control && matches!(arg.expr, hir::Expr::Lambda(_)) {
+                continue;
+            }
             hir::convert_moved_mutable(&mut arg.expr, param.typ());
         }
         for arg in args.kw_args.iter_mut() {
@@ -3205,8 +3213,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     .map(|vi| vi.t.clone())
             });
         match self.lower_block(body.block, expect_body.or(expect_body_t.as_ref())) {
-            Ok(block) => {
-                let found_body_t = block.ref_t();
+            Ok(mut block) => {
+                let found_body_t = &block.t();
                 let ident = match &sig.pat {
                     ast::VarPattern::Ident(ident) | ast::VarPattern::Phi(ident) => ident.clone(),
                     ast::VarPattern::Discard(token) => {
@@ -3236,12 +3244,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                         ) {
                             errors.push(e);
                             no_reassign = true;
-                        } else if let Some(last) = block.last().filter(|_| {
+                        } else if let Some(last) = block.last_mut().filter(|_| {
                             sig.t_spec
                                 .as_ref()
                                 .is_some_and(|ts| ts.ascription_kind().is_force_cast())
                         }) {
                             errors.extend(self.check_mut_cast(last, &expect_body_t));
+                            Self::convert_cast(last, &expect_body_t);
                         }
                     }
                 }
@@ -4832,6 +4841,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         Some(ctx.mut_widening_error(&expr.to_string_notype(), None, spec_t, expr))
     }
 
+    /// `n as Int! or NoneType`. The cast to a cell is a conversion by itself.
+    fn convert_cast(expr: &mut hir::Expr, spec_t: &Type) {
+        if spec_t.builtin_mut_class_py_name().is_none() {
+            hir::convert_moved_mutable(expr, spec_t);
+        }
+    }
+
     fn lower_type_asc(
         &mut self,
         tasc: ast::TypeAscription,
@@ -4855,7 +4871,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let expect = expect.map_or(Some(&spec_t), |exp| {
             self.module.context.min(exp, &spec_t).ok().or(Some(&spec_t))
         });
-        let expr = match self.lower_expr(*tasc.expr, expect) {
+        let mut expr = match self.lower_expr(*tasc.expr, expect) {
             Ok(expr) => expr,
             Err((exp, errs)) => {
                 errors.extend(errs);
@@ -4873,6 +4889,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     errors.extend(es);
                 } else if kind.is_force_cast() {
                     errors.extend(self.check_mut_cast(&expr, &spec_t));
+                    Self::convert_cast(&mut expr, &spec_t);
                 }
             }
             AscriptionKind::SubtypeOf => {

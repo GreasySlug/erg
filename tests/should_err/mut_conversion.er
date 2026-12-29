@@ -1,0 +1,21 @@
+mk(b: Bool): Nat! or NoneType =
+    if b:
+        do: !1
+opt!(x: Int! or NoneType) = print! x
+
+# what is not moved cannot be converted
+R! = Class {.n = Nat! or NoneType}
+r = R!.new {.n = mk True}
+opt! r.n # ERR
+n = mk True
+outer!() = opt! n # ERR
+outer!()
+
+g(): Nat! = !1
+fs!(xs: [() -> Int!; 1]) = print! xs
+gs = [g]
+fs! gs # ERR
+
+# the elements are still in the list
+for! [!1, !2], (x: Int!) => # ERR
+    x.set! -1

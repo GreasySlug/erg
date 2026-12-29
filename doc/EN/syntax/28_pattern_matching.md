@@ -63,6 +63,7 @@ name = match num:
     PI -> "pi"
     E -> "e"
     _ -> "unnamed"
+assert name == "pi"
 ```
 
 ### Refinement pattern

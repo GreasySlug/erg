@@ -74,7 +74,7 @@ Constants are declared with the `=` operator.
 PI = 3.141592653589
 f(x: Ratio) =
     match x:
-        (_: {PI}) -> "this is pi"
+        PI -> "this is pi"
         _ -> "this is not pi"
 assert f(PI) == "this is pi"
 assert f(3.14) == "this is not pi"

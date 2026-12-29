@@ -133,16 +133,14 @@ CHOICES = ["a", "b", "c"]
 PI = 3.141592653589793
 name(x: Ratio) =
     match x:
-        (_: {PI}) -> "π"
+        PI -> "π"
         _ -> "other"
 assert name(PI) == "π"
 assert name(1.0) == "other"
 ```
 
 The above function returns `π` when `x` is `3.141592653589793`. If `x` is changed to any other number, it returns `other`.
-`{PI}` is a type whose only element is `PI` (see [Set](./15_set.md)).
-
-> __Note__: A constant itself as a pattern (`PI -> ...`) is not implemented properly yet: such an arm matches any value.
+A name that is not defined as a constant matches any value, even if it is capitalized.
 
 Some objects cannot be bound as constants. Mutable objects, for example. Mutable objects are objects whose states can be changed, as described in detail later.
 This is because of the rule that only constant expressions can be assigned to constants. Constant expressions are also discussed later.

@@ -2922,10 +2922,24 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let is_procedural = lambda.is_procedural();
         let id = lambda.id.0;
         let name = format!("<lambda_{id}>");
-        let kind = if is_procedural {
-            ContextKind::LambdaProc(self.module.context.control_kind())
+        // The block of a control (`for! xs, i => ...`), and not a lambda in such a block
+        // (`fs.push!(() -> i)`, `g = () -> i`): that one is a function of its own, and
+        // what it reads of the block is captured. Both are below the same caller, but only
+        // the block is one caller deeper than the frame around it (see `SubrFrame`).
+        let is_block = self.module.context.current_control_flow().is_some()
+            && self
+                .subr_frames
+                .last()
+                .is_none_or(|frame| self.module.context.higher_order_caller.len() > frame.hoc_len);
+        let control = if is_block || in_statement {
+            self.module.context.control_kind()
         } else {
-            ContextKind::LambdaFunc(self.module.context.control_kind())
+            None
+        };
+        let kind = if is_procedural {
+            ContextKind::LambdaProc(control)
+        } else {
+            ContextKind::LambdaFunc(control)
         };
         let tv_cache = match self
             .module

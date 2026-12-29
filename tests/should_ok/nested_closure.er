@@ -150,3 +150,16 @@ one3 = mk3! 1
 two3 = mk3! 2
 assert one3() == 1
 assert two3() == 2
+
+# a lambda in a loop of the module: not the block of the loop, but a function in it
+fs4 = ![]
+for! [1, 2, 3], i =>
+    fs4.push!((m: Int) -> m + i)
+    g = () -> i * 10
+    fs4.push!((m: Int) -> m + g())
+    if! i >= 2, do!:
+        fs4.push!((m: Int) -> m + i * 100)
+rs4 = ![]
+for! fs4, f =>
+    rs4.push! f(0)
+assert rs4 == [1, 10, 2, 20, 200, 3, 30, 300]

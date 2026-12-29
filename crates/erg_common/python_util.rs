@@ -573,8 +573,36 @@ fn escape_py_str(s: &str) -> String {
     escaped
 }
 
-fn escape_py_code(code: &str) -> String {
-    code.replace('"', "\\\"").replace('`', "\\`")
+/// `s` as one word of a shell command
+#[cfg(not(windows))]
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Runs `command` (the interpreter) over a shell, because `python` may not exist as an
+/// executable file (a shim of pyenv, `uv run python`). Only the command itself is the
+/// shell's to read: what is added with `arg` is passed on as it is, whatever is in it
+/// (spaces, quotes, `$`, `;`, `*`). They used to be joined into the command line, so
+/// `erg f.er -- 'a b'` gave the script two arguments, and `'x; rm -r ~'` ran.
+fn python_command(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C").arg(command);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        // the path of an interpreter may have spaces in it (a venv in `~/my project`)
+        let word = if Path::new(command).is_file() {
+            sh_quote(command)
+        } else {
+            command.to_string()
+        };
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!("{word} \"$@\"")).arg("sh");
+        cmd
+    }
 }
 
 #[cfg(unix)]
@@ -634,24 +662,11 @@ fn which_python() -> &'static str {
 }
 
 pub fn detect_magic_number(py_command: &str) -> u32 {
-    let out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg(py_command)
-            .arg("-c")
-            .arg("import importlib.util as util;print(util.MAGIC_NUMBER.hex())")
-            .output()
-            .expect("cannot get the magic number from python")
-    } else {
-        let exec_command = format!(
-            "{py_command} -c 'import importlib.util as util;print(util.MAGIC_NUMBER.hex())'",
-        );
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
-            .output()
-            .expect("cannot get the magic number from python")
-    };
+    let out = python_command(py_command)
+        .arg("-c")
+        .arg("import importlib.util as util;print(util.MAGIC_NUMBER.hex())")
+        .output()
+        .expect("cannot get the magic number from python");
     let s_hex_magic_num = String::from_utf8(out.stdout).unwrap();
     let first_byte = u8::from_str_radix(&s_hex_magic_num[0..=1], 16).unwrap();
     let second_byte = u8::from_str_radix(&s_hex_magic_num[2..=3], 16).unwrap();
@@ -666,22 +681,11 @@ pub fn module_exists(py_command: &str, module: &str) -> bool {
     let code = format!(
         "import importlib; errc = 1 if importlib.util.find_spec('{module}') is None else 0; exit(errc)"
     );
-    let out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg(py_command)
-            .arg("-c")
-            .arg(code)
-            .output()
-            .expect("cannot get module spec")
-    } else {
-        let exec_command = format!("{py_command} -c '{code}'");
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
-            .output()
-            .expect("cannot get module spec")
-    };
+    let out = python_command(py_command)
+        .arg("-c")
+        .arg(code)
+        .output()
+        .expect("cannot get module spec");
     out.status.success()
 }
 
@@ -819,21 +823,10 @@ impl VersionRange {
 }
 
 pub fn get_python_version(py_command: &str) -> Option<PythonVersion> {
-    let out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg(py_command)
-            .arg("--version")
-            .output()
-            .expect("cannot get the python version")
-    } else {
-        let exec_command = format!("{py_command} --version");
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
-            .output()
-            .expect("cannot get the python version")
-    };
+    let out = python_command(py_command)
+        .arg("--version")
+        .output()
+        .expect("cannot get the python version");
     let s_version = String::from_utf8(out.stdout).unwrap();
     let iter = s_version.split(' ').nth(1)?;
     let mut iter = iter.split('.');
@@ -861,20 +854,11 @@ pub fn get_sys_path(working_dir: Option<&Path>) -> Result<Vec<PathBuf>, std::io:
         )
     })?;
     let code = "import os, sys; print('\\n'.join(map(lambda p: os.path.abspath(p), sys.path)))";
-    let out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg("cd")
-            .arg(working_dir)
-            .arg("&&")
-            .arg(py_command)
-            .arg("-c")
-            .arg(code)
-            .output()?
-    } else {
-        let exec_command = format!("cd {working_dir} && {py_command} -c \"{code}\"");
-        Command::new("sh").arg("-c").arg(exec_command).output()?
-    };
+    let mut command = python_command(py_command);
+    if !working_dir.is_empty() {
+        command.current_dir(&working_dir);
+    }
+    let out = command.arg("-c").arg(code).output()?;
     let s_sys_path = String::from_utf8(out.stdout).unwrap();
     let res = s_sys_path
         .split('\n')
@@ -906,29 +890,13 @@ fn exec_pyc_in(
         file.as_ref().display()
     );
     let command = py_command.map_or_else(|| which_python().to_string(), ToString::to_string);
-    let mut out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg(command)
-            .arg("-c")
-            .arg(code)
-            .args(args)
-            .stdout(stdout)
-            .spawn()
-            .expect("cannot execute python")
-    } else {
-        let exec_command = format!(
-            "{command} -c \"{}\" {}",
-            escape_py_code(&code),
-            args.join(" ")
-        );
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
-            .stdout(stdout)
-            .spawn()
-            .expect("cannot execute python")
-    };
+    let mut out = python_command(&command)
+        .arg("-c")
+        .arg(code)
+        .args(args)
+        .stdout(stdout)
+        .spawn()
+        .expect("cannot execute python");
     let res = out.wait();
     set_current_dir(current_dir)?;
     res
@@ -946,45 +914,22 @@ pub fn exec_pyc(
         return exec_pyc_in(file, py_command, working_dir, None, args, stdout);
     }
     let command = py_command.map_or_else(|| which_python().to_string(), ToString::to_string);
-    let mut out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg(command)
-            .arg(file.as_ref())
-            .args(args)
-            .stdout(stdout)
-            .spawn()
-            .expect("cannot execute python")
-    } else {
-        let exec_command = format!("{command} {} {}", file.as_ref().display(), args.join(" "));
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
-            .stdout(stdout)
-            .spawn()
-            .expect("cannot execute python")
-    };
+    let mut out = python_command(&command)
+        .arg(file.as_ref())
+        .args(args)
+        .stdout(stdout)
+        .spawn()
+        .expect("cannot execute python");
     out.wait()
 }
 
 /// evaluates over a shell, cause `python` may not exist as an executable file (like pyenv)
 pub fn _eval_pyc<S: Into<String>>(file: S, py_command: Option<&str>) -> String {
     let command = py_command.map_or_else(|| which_python().to_string(), ToString::to_string);
-    let out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg(command)
-            .arg(file.into())
-            .spawn()
-            .expect("cannot execute python")
-    } else {
-        let exec_command = format!("{command} {}", file.into());
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
-            .spawn()
-            .expect("cannot execute python")
-    };
+    let out = python_command(&command)
+        .arg(file.into())
+        .spawn()
+        .expect("cannot execute python");
     let out = out.wait_with_output().expect("python doesn't work");
     String::from_utf8_lossy(&out.stdout).to_string()
 }
@@ -997,15 +942,9 @@ pub fn exec_py(file: impl AsRef<Path>, args: &[&str]) -> std::io::Result<ExitSta
             .spawn()
             .expect("cannot execute python")
     } else {
-        let exec_command = format!(
-            "{} {} {}",
-            which_python(),
-            file.as_ref().display(),
-            args.join(" ")
-        );
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
+        python_command(which_python())
+            .arg(file.as_ref())
+            .args(args)
             .spawn()
             .expect("cannot execute python")
     };
@@ -1020,10 +959,9 @@ pub fn env_spawn_py(code: &str) -> Child {
             .spawn()
             .expect("cannot execute python")
     } else {
-        let exec_command = format!("{} -c \"{}\"", which_python(), escape_py_code(code));
-        Command::new("sh")
+        python_command(which_python())
             .arg("-c")
-            .arg(exec_command)
+            .arg(code)
             .spawn()
             .expect("cannot execute python")
     }
@@ -1037,14 +975,9 @@ pub fn spawn_py(py_command: Option<&str>, code: &str) -> Child {
             .spawn()
             .expect("cannot execute python")
     } else {
-        let exec_command = format!(
-            "{} -c \"{}\"",
-            py_command.unwrap_or(which_python()),
-            escape_py_code(code)
-        );
-        Command::new("sh")
+        python_command(py_command.unwrap_or(which_python()))
             .arg("-c")
-            .arg(exec_command)
+            .arg(code)
             .spawn()
             .expect("cannot execute python")
     }
@@ -1085,24 +1018,12 @@ pub fn exec_py_code_with_output(
         .write_all(code.as_bytes())
         .unwrap();
     let command = which_python();
-    let out = if cfg!(windows) {
-        Command::new("cmd")
-            .arg("/C")
-            .arg(command)
-            .arg(&tmp_file)
-            .args(args)
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("cannot execute python")
-    } else {
-        let exec_command = format!("{command} {} {}", tmp_file.display(), args.join(" "));
-        Command::new("sh")
-            .arg("-c")
-            .arg(exec_command)
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("cannot execute python")
-    };
+    let out = python_command(command)
+        .arg(&tmp_file)
+        .args(args)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("cannot execute python");
     let res = out.wait_with_output();
     remove_file(tmp_file)?;
     res

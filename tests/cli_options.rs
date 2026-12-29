@@ -30,3 +30,33 @@ fn every_advertised_option_is_accepted() {
         "advertised in `erg --help` but refused by the parser: {refused:?}"
     );
 }
+
+fn scratch_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("erg_cli_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The arguments after `--` are the script's, as they are. They used to be joined into a
+/// shell command: `'a b'` was two arguments, and what followed a `;` was run.
+#[test]
+fn script_arguments_are_passed_as_they_are() {
+    let dir = scratch_dir("args");
+    let file = dir.join("argv.er");
+    std::fs::write(&file, "sys = pyimport \"sys\"\nprint! sys.argv[1:]\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+        .arg(&file)
+        .args(["--", "a b", "$HOME", "x;echo INJECTED", "*", "it's"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("failed to run erg");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        stdout.trim(),
+        r#"['a b', '$HOME', 'x;echo INJECTED', '*', "it's"]"#,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

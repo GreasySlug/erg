@@ -46,7 +46,7 @@ use crate::context::eval::Substituter;
 use crate::context::instantiate::{ExplicitTypeArg, TyVarCache};
 use crate::context::{
     ClassDefType, Context, ContextKind, ContextProvider, MethodContext, ModuleContext,
-    RegistrationMode, TypeContext,
+    RegistrationMode, TraitImpl, TypeContext,
 };
 use crate::error::lower::foreign_keyword_hint;
 use crate::error::{
@@ -4045,7 +4045,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         if let Some((impl_trait, t_spec)) = &impl_trait {
             self.check_patch_trait_impl(impl_trait, t_spec, &base_t, hir_def.sig.ident().inspect());
         }
-        let patch = hir::PatchDef::new(hir_def.sig, base, hir_methods);
+        let glue = impl_trait.map(|(impl_trait, _)| TraitImpl::new(base_t, impl_trait, None));
+        let patch = hir::PatchDef::new(hir_def.sig, base, glue, hir_methods);
         if errors.is_empty() {
             Ok(patch)
         } else {

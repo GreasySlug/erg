@@ -1,0 +1,89 @@
+# the methods of glue patches, called where only the trait is known
+Reverse = Trait {.rev = (self: Self) -> Str}
+f|T <: Reverse| y: T = y.rev()
+
+StrRev = Patch Str, Impl := Reverse
+StrRev.
+    rev self = "str " + self
+IntRev = Patch Int, Impl := Reverse
+IntRev.
+    rev self = "int \{self}"
+NoneRev = Patch NoneType, Impl := Reverse
+NoneRev.
+    rev self = "none"
+assert f("a") == "str a"
+assert f(1) == "int 1"
+assert f(-1) == "int -1"
+assert f(None) == "none"
+# a value of Python's own `str`
+assert f(str 1) == "str 1"
+cell = !2
+assert f(cell) == "int 2"
+
+# the elements tell which patch it is
+IntsRev = Patch [Int; _], Impl := Reverse
+IntsRev.
+    rev self = "ints"
+StrsRev = Patch [Str; _], Impl := Reverse
+StrsRev.
+    rev self = "strs"
+assert f([1, -2]) == "ints"
+assert f(["a"]) == "strs"
+
+# a class with an implementation of its own, and a patch for a class and its subclass
+Own = Class {.n = Str}
+Own|<: Reverse|.
+    rev self = "own " + self.n
+@Inheritable
+Base = Class {.n = Int}
+BaseRev = Patch Base, Impl := Reverse
+BaseRev.
+    rev self = "base \{self.n}"
+Derived = Inherit Base
+assert f(Own.new {.n = "x"}) == "own x"
+assert f(Base.new {.n = 1}) == "base 1"
+assert f(Derived.new {.n = 2}) == "base 2"
+
+# parameters of a trait, structural ones and closures
+g(y: Reverse) = y.rev()
+h y = y.rev()
+later(y: Reverse) =
+    call() = y.rev()
+    call()
+assert g("a") == "str a"
+assert h("a") == "str a"
+assert later("a") == "str a"
+
+# a name that the class uses for something else
+Titled = Trait {.title = (self: Self) -> Str}
+StrTitled = Patch Str, Impl := Titled
+StrTitled.
+    title self = "title " + self
+t|T <: Titled| y: T = y.title()
+assert t("a") == "title a"
+
+# keyword arguments, a procedure and an attribute
+Join = Trait {.join2 = (self: Self, other: Str, n: Nat) -> Str; .show! = (self: Self) => NoneType; .label = Str}
+StrJoin = Patch Str, Impl := Join
+StrJoin.
+    join2 self, other: Str, n: Nat = self + other * n
+    show! self = print! self
+    label = "Str"
+j|T <: Join| y: T = y.join2("b", n := 2) + y.label
+p!|T <: Join| y: T = y.show!()
+assert j("a") == "abbStr"
+p! "a"
+
+# operators: Python looks for them in the class
+Point = Class {.x = Int}
+PointEq = Patch Point, Impl := Eq
+PointEq.
+    __eq__ self, other: Point = self.x == other.x
+same|T <: Eq| x: T, y: T = x == y
+p1 = Point.new {.x = 1}
+p2 = Point.new {.x = 1}
+p3 = Point.new {.x = 2}
+assert p1 == p2
+assert p1 != p3
+assert same(p1, p2)
+assert not same(p1, p3)

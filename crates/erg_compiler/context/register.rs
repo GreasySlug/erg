@@ -2936,6 +2936,13 @@ impl Context {
                 None
             }
         });
+        // a member of a trait is known as one where it is used: a patch may provide it
+        let kind = if ctx.kind.is_trait() {
+            &ctx.kind
+        } else {
+            &self.kind
+        }
+        .clone();
         for (field, t) in rec.iter() {
             let loc = record
                 .as_ref()
@@ -2951,7 +2958,7 @@ impl Context {
             let vi = VarInfo::instance_attr(
                 field.clone(),
                 t.clone(),
-                self.kind.clone(),
+                kind.clone(),
                 ctx.name.clone(),
                 loc,
             );

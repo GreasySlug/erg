@@ -19,14 +19,14 @@ comparison, as no two runs agree on them.
 
 | Class | 2026-09-05 (start) | after the class rewrite | 2026-12-29 | Meaning |
 | ----- | ---: | ---: | ---: | ------- |
-| OK | 57 | 69 | 153 | both backends print the same thing |
+| OK | 57 | 69 | 155 | both backends print the same thing |
 | TRANSPILE_FAIL | 40 | 25 | 0 | the transpiler fails or panics |
 | PY_ERROR | 40 | 40 | 0 | the generated Python fails to parse or raises |
 | MISMATCH | 0 | 3 | 8 | the outputs differ; not a defect in any of the eight (see below) |
-| BC_FAIL | 19 | 19 | 14 | the bytecode backend itself fails; out of scope (see below) |
-| Files | 156 | 156 | 175 | |
+| BC_FAIL | 19 | 19 | 13 | the bytecode backend itself fails; out of scope (see below) |
+| Files | 156 | 156 | 176 | |
 
-Of the 161 programs the bytecode backend runs, 153 (95 %) print the same thing
+Of the 163 programs the bytecode backend runs, 155 (95 %) print the same thing
 transpiled, and the other 8 differ only in what the two cannot agree on.
 
 ## Done
@@ -64,15 +64,10 @@ transpiled, and the other 8 differ only in what the two cannot agree on.
 | 7 | the name of a class in a default `repr` (`<module>.C` and `__main__.C_L6`; `_erg_str.Str` and `__main__.Str`) | class, init_del, record (examples); context_manager, foreign_keyword, inherit, self_type |
 | 1 | prints the current time and hashes, which change with every run | pyimport |
 
-## BC_FAIL (14)
+## BC_FAIL (13)
 
 | # | Cause | Files |
 | - | --- | --- |
 | 9 | meant to fail: demonstrates an error, panics, or exits with a code | assert_cast, list, move_check, pyimport, refinement, set, side_effect (examples); try_op_panic, unwrap_panic |
 | 3 | declarations only, or uses one that has no implementation | declare.d (examples); ndarray.d, dependent_refinement |
 | 1 | needs packages that are not installed | external (examples) |
-| 1 | **limitation of the compiler**, the same in both backends | glue_patch |
-
-- `glue_patch`: in `f|T <: Reverse| y: T = y.rev()` the method comes from a patch of `Str`,
-  but the body is compiled once for every `T` and calls `y.rev()` on the `Str` itself. A
-  direct `"hello".rev()` works. `tests/test.rs` only compiles the file for this reason.

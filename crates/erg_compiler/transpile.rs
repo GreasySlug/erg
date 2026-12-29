@@ -159,6 +159,7 @@ const CORE_MODULES: &[(&str, &str)] = &[
         "_erg_convertors",
         include_str!("lib/core/_erg_convertors.py"),
     ),
+    ("_erg_patch", include_str!("lib/core/_erg_patch.py")),
     ("_erg_iterable", include_str!("lib/core/_erg_iterable.py")),
     ("_erg_traits", include_str!("lib/core/_erg_traits.py")),
     (
@@ -744,6 +745,10 @@ impl PyScriptGenerator {
             "add" | "sub" | "mul" | "truediv" | "floordiv" | "mod" | "pow" | "eq" | "ne" | "lt"
             | "le" | "gt" | "ge" | "and_" | "or_" | "xor" | "lshift" | "rshift" | "pos" | "neg"
             | "invert" | "is_" | "is_not" | "call" => self.import_name_if_not("operator", name),
+            "glue_patch__" | "glued__" | "collection_of__" => {
+                self.load_builtin_types_if_not();
+                self.load_module_if_not("_erg_patch");
+            }
             "CodeType" => self.import_name_if_not("types", name),
             "Eq" | "Ord" | "Hash" | "Add" | "Sub" | "Mul" | "Div" | "Pos" | "Neg" => {
                 self.load_builtin_types_if_not();

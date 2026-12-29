@@ -243,9 +243,12 @@ fn exec_fib() -> Result<(), ()> {
 
 #[test]
 fn exec_glue_patch() -> Result<(), ()> {
-    // TODO: `expect_success` once trait-polymorphic calls (e.g. `f|T <: Reverse| x: T = x.rev()`)
-    // can dispatch to glue patch methods at runtime
-    expect_compile_success("tests/should_ok/glue_patch.er", 0)
+    expect_success("tests/should_ok/glue_patch.er", 0)
+}
+
+#[test]
+fn exec_glue_patch_dispatch() -> Result<(), ()> {
+    expect_success("tests/should_ok/glue_patch_dispatch.er", 3)
 }
 
 #[test]

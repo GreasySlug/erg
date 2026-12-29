@@ -282,6 +282,22 @@ one. Each implementation gets a name of its own (`__add__Int__`):
 - The superclass's implementations count too. The name depends on the type alone, so an
   override has the name of what it overrides.
 
+### Methods of glue patches
+
+A method of a patch is compiled to a function, and `"a".rev()` to a call of it. Where only
+the trait is known (`y: T` with `T <: Reverse`) the value has to say which function that is:
+
+- `HIRDesugarer`, before both backends, decorates the members of a glue patch
+  (`PatchDef::glue`) with `glue_patch__(trait, name, *bases)`, which enters them into a
+  table, and turns `y.rev` into `glued__(y, trait, "rev").rev` (`lib/core/_erg_patch.py`).
+- It does so for members whose `VarInfo::ctx` is a trait, builtin traits excepted: a call of
+  a function that never sees a patch goes through `glued__` too, as the patch may be in a
+  module compiled later.
+- The patch whose base is closest to the class of the value wins, and an implementation in
+  a subclass of the base wins over it.
+- Operators (`Impl := Eq`) are set on the class, where Python looks for them, unless the
+  class has the operator already.
+
 ### The transpiler's scopes
 
 A multi-line `if` (a `match`, a lambda of several chunks, a multi-chunk definition) is

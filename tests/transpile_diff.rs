@@ -315,6 +315,11 @@ f(1, *[2, 3], **{\"a\": 4})
 f(1, 2, a := 4)
 ",
     ),
+    ("glue_patch", include_str!("should_ok/glue_patch.er")),
+    (
+        "glue_patch_dispatch",
+        include_str!("should_ok/glue_patch_dispatch.er"),
+    ),
     (
         "overloaded_operator",
         include_str!("should_ok/overloaded_operator.er"),
@@ -1597,6 +1602,37 @@ json = pyimport \"json\"
         assert_eq!(stdout, expected, "{}", String::from_utf8_lossy(&out.stderr));
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// The generic function is compiled in a module that knows nothing of the patch: the
+/// table of the patches is one for the program.
+#[test]
+fn glue_patch_for_a_trait_of_another_module() {
+    let (bytecode, transpiled) = package_outputs(
+        "glue_module",
+        &[
+            (
+                "main.er",
+                "\
+m = import \"rev\"
+C = Class {.n = Int}
+CRev = Patch C, Impl := m.Reverse
+CRev.
+    rev self = \"C \\{self.n}\"
+print! m.f(C.new {.n = 3})
+",
+            ),
+            (
+                "rev.er",
+                "\
+.Reverse = Trait {.rev = (self: Self) -> Str}
+.f|T <: .Reverse| y: T = y.rev()
+",
+            ),
+        ],
+    );
+    assert_eq!(bytecode.as_deref(), Ok("C 3\n"));
+    assert_eq!(transpiled.as_deref(), Ok("C 3\n"));
 }
 
 /// A method of a patch is a function of the module that defines the patch, and is

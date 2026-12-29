@@ -25,7 +25,7 @@ use erg_parser::ast::{
 };
 use erg_parser::token::{DOT, Token, TokenKind};
 
-use crate::context::ControlKind;
+use crate::context::{ControlKind, TraitImpl};
 use crate::ty::constructors::{dict_t, set_t, tuple_t};
 use crate::ty::typaram::TyParam;
 use crate::ty::value::{GenTypeObj, ValueObj};
@@ -2921,6 +2921,8 @@ impl ClassDef {
 pub struct PatchDef {
     pub sig: Signature,
     pub base: Box<Expr>,
+    /// What a glue patch (`P = Patch Base, Impl := Trait`) implements, and for what
+    pub glue: Option<Box<TraitImpl>>,
     pub methods: Block,
 }
 
@@ -2968,10 +2970,11 @@ impl HasType for PatchDef {
 }
 
 impl PatchDef {
-    pub fn new(sig: Signature, base: Expr, methods: Block) -> Self {
+    pub fn new(sig: Signature, base: Expr, glue: Option<TraitImpl>, methods: Block) -> Self {
         Self {
             sig,
             base: Box::new(base),
+            glue: glue.map(Box::new),
             methods,
         }
     }

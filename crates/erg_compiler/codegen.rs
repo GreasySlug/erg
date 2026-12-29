@@ -1262,6 +1262,9 @@ impl PyCodeGenerator {
             "Eq" | "Ord" | "Hash" | "Add" | "Sub" | "Mul" | "Div" | "Pos" | "Neg" => {
                 self.load_traits();
             }
+            "glue_patch__" | "glued__" | "collection_of__" => {
+                self.load_patch_ops();
+            }
             "CodeType" => {
                 self.emit_global_import_items(
                     Identifier::static_public("types"),
@@ -4895,6 +4898,17 @@ impl PyCodeGenerator {
             Identifier::static_public("true_div"),
             Some(Identifier::private("#true_div")),
         )]
+    }
+
+    /// Imported at each use: the first may be in a function that is never called
+    fn load_patch_ops(&mut self) {
+        let items = ["glue_patch__", "glued__", "collection_of__"];
+        self.emit_global_import_items(
+            Identifier::static_public("_erg_patch"),
+            items
+                .map(|name| (Identifier::static_public(name), None))
+                .to_vec(),
+        );
     }
 
     fn load_control(&mut self) {

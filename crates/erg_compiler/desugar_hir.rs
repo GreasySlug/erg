@@ -7,11 +7,12 @@ use erg_parser::token::{Token, TokenKind};
 
 use crate::hir::{
     Accessor, Args, BinOp, Block, Call, ClassDef, Def, Dict, Expr, GuardClause, HIR, Identifier,
-    Lambda, List, Params, PosArg, ReDef, Set, Signature, Tuple,
+    Lambda, List, Literal, Params, PatchDef, PosArg, ReDef, Set, Signature, Tuple,
 };
 use crate::ty::constructors::{func0, func2};
-use crate::ty::value::GenTypeObj;
-use crate::ty::{ParamTy, SubrType, Type};
+use crate::ty::typaram::TyParam;
+use crate::ty::value::{GenTypeObj, ValueObj};
+use crate::ty::{HasType, ParamTy, SubrType, Type};
 use crate::varinfo::VarInfo;
 
 /// Desugares HIR to make it more like Python semantics.
@@ -292,6 +293,94 @@ fn rename_div(ident: &mut Identifier) {
     }
 }
 
+/// Registers the members of a glue patch, `P = Patch Str, Impl := Reverse`, at run time.
+///
+/// ```python
+/// @glue_patch__("<module>::Reverse", "rev", Str)
+/// def P_rev(self): ...
+/// ```
+///
+/// Where the class of a value is known, `x.rev()` is `P_rev(x)`. Where only the trait is,
+/// `read_through_patches` finds the function by the value.
+fn register_glue_patch(patch: &mut PatchDef) {
+    let Some(glue) = patch.glue.take() else {
+        return;
+    };
+    let bases = patch_bases(Some(patch.base.as_ref()), &glue.sub_type);
+    for def in patch.methods.iter_mut() {
+        let Expr::Def(def) = def else {
+            continue;
+        };
+        let ident = def.sig.ident();
+        let mut args = vec![
+            str_arg(&glue.sup_trait.qual_name()),
+            str_arg(ident.inspect()),
+        ];
+        args.extend(bases.iter().cloned().map(PosArg::new));
+        let register = runtime_name("glue_patch__").call_expr(Args::pos_only(args, None));
+        if let Signature::Subr(sig) = &mut def.sig {
+            sig.decorators.insert(register);
+        } else if let Some(value) = def.body.block.last_mut() {
+            let member = std::mem::take(value);
+            *value = register.call_expr(Args::single(PosArg::new(member)));
+        }
+    }
+}
+
+/// The classes to tell the base of a patch by at run time
+fn patch_bases(base: Option<&Expr>, t: &Type) -> Vec<Expr> {
+    let class = base.filter(|base| base.is_acc() && !base.ref_t().is_poly_meta_type());
+    match (t, class) {
+        (Type::Or(ts), _) => ts.iter().flat_map(|t| patch_bases(base, t)).collect(),
+        (_, Some(class)) => vec![class.clone()],
+        // the elements tell a patch for `[Int; _]` from one for `[Str; _]`
+        (Type::Poly { name, params }, _) if matches!(&name[..], "List" | "Set") => {
+            let elems = match params.first() {
+                Some(TyParam::Type(elem)) if !elem.has_qvar() => patch_bases(None, elem),
+                _ => vec![],
+            };
+            let class = runtime_name(name);
+            if elems.is_empty() {
+                return vec![class];
+            }
+            let of = |elem| {
+                let args = vec![PosArg::new(class.clone()), PosArg::new(elem)];
+                runtime_name("collection_of__").call_expr(Args::pos_only(args, None))
+            };
+            elems.into_iter().map(of).collect()
+        }
+        (t, None) => Expr::try_from_type(t.derefine()).into_iter().collect(),
+    }
+}
+
+fn runtime_name(name: &str) -> Expr {
+    Expr::Accessor(Accessor::Ident(Identifier::public(name)))
+}
+
+fn str_arg(s: &str) -> PosArg {
+    let token = Token::new_fake(TokenKind::StrLit, format!("\"{s}\""), 0, 0, 0);
+    PosArg::new(Expr::Literal(Literal::new(
+        ValueObj::Str(Str::rc(s)),
+        token,
+    )))
+}
+
+/// `x.rev` as `glued__(x, "<module>::Reverse", "rev").rev` if `rev` is a member that a trait
+/// declares: the class of `x` may have it from a glue patch.
+fn read_through_patches(obj: &mut Expr, member: &Identifier) {
+    // Python's names for the members of the builtin traits are found in the class
+    if !member.vi.ctx.is_trait() || member.vi.kind.is_builtin() || member.vi.py_name.is_some() {
+        return;
+    }
+    let receiver = std::mem::take(obj);
+    let args = vec![
+        PosArg::new(receiver),
+        str_arg(member.vi.def_namespace()),
+        str_arg(member.inspect()),
+    ];
+    *obj = runtime_name("glued__").call_expr(Args::pos_only(args, None));
+}
+
 /// Gives each parameter of a control block a Python name of its own.
 ///
 /// The body of a `for!` or a `with!` and the arms of a `match` are written into the
@@ -401,6 +490,9 @@ impl BlockParamRenamer {
             rename_div(attr_name);
         }
         self.expr(&mut call.obj);
+        if let Some(attr_name) = &call.attr_name {
+            read_through_patches(&mut call.obj, attr_name);
+        }
         let is_control = call.attr_name.is_none()
             && matches!(
                 call.obj.local_name(),
@@ -426,6 +518,7 @@ impl BlockParamRenamer {
             Accessor::Attr(attr) => {
                 rename_div(&mut attr.ident);
                 self.expr(&mut attr.obj);
+                read_through_patches(&mut attr.obj, &attr.ident);
             }
         }
     }
@@ -495,6 +588,7 @@ impl BlockParamRenamer {
             Expr::PatchDef(patch) => {
                 self.expr(&mut patch.base);
                 self.block(patch.methods.iter_mut());
+                register_glue_patch(patch);
             }
             Expr::ReDef(redef) => {
                 self.acc(&mut redef.attr);

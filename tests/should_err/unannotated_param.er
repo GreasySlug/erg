@@ -1,0 +1,7 @@
+# lower bounds that do not unify are still refused
+f m =
+    a = m + 1
+    b = m + "a" # ERR
+    a
+
+g m = (m - 1) + (m - "a") # ERR

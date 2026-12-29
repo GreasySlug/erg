@@ -544,7 +544,11 @@ impl Context {
             // ?T(:> Int, <: Eq) :> ?U(:> Nat, <: Eq)
             (FreeVar(lfv), FreeVar(rfv)) => match (lfv.get_subsup(), rfv.get_subsup()) {
                 (Some((l_sub, l_supe)), Some((r_sub, _))) => {
-                    self.supertype_of(&l_supe, &r_sub) && self.related(&l_sub, &r_sub)
+                    // `{1}` and `{2}` are not related, but they widen to `{1, 2}` as two
+                    // lower bounds: it is what unification does with them
+                    // (`f m = (m - 1) + (m - 2)`)
+                    self.supertype_of(&l_supe, &r_sub)
+                        && (self.related(&l_sub, &r_sub) || self.unify(&l_sub, &r_sub).is_some())
                 }
                 (Some((l_sub, _)), None) if &l_sub == rhs => true,
                 (None, Some((_, r_sup))) if lhs == &r_sup => true,

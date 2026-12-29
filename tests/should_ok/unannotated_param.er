@@ -1,0 +1,30 @@
+# A parameter without a type, used with two different literals: the two lower bounds
+# `{1}` and `{2}` of the right operand widen to `{1, 2}`
+f m = (m - 1) + (m - 2)
+assert f(5) == 7
+
+g m =
+    a = m + 1
+    b = m + 2
+    a * b
+assert g(1) == 6
+
+h m = (m * 2) + (m * 3)
+assert h(2) == 10
+
+# the type of the loop variable depends on the parameter
+count!(n) =
+    acc = ![]
+    for! 0..<n, i =>
+        if! i == 1, do!:
+            acc.push! i
+    acc
+assert count!(1) == []
+assert count!(3) == [1]
+
+fib n: Nat =
+    match n:
+        0 -> 0
+        1 -> 1
+        n -> fib(n - 1) + fib(n - 2)
+assert fib(10) == 55

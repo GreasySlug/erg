@@ -1954,6 +1954,16 @@ fn exec_loop_narrowing_many_uses() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_unannotated_param() -> Result<(), ()> {
+    expect_success("tests/should_ok/unannotated_param.er", 0)
+}
+
+#[test]
+fn exec_unannotated_param_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/unannotated_param.er", 3, 2)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

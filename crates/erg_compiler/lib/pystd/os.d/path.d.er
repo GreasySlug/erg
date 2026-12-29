@@ -1,5 +1,13 @@
-.sep: Str
 .supports_unicode_filenames: Bool
+
+.curdir: Str
+.pardir: Str
+.sep: Str
+.altsep: Str or NoneType
+.extsep: Str
+.pathsep: Str
+.defpath: Str
+.devnull: Str
 
 .abspath!: (path: PathLike,) => Str
 # these look at the text of the path only

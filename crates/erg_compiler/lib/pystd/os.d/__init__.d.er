@@ -45,6 +45,19 @@
     st_reparse_tag: Nat
 
 .curdir: Str
+.pardir: Str
+.sep: Str
+.altsep: Str or NoneType
+.extsep: Str
+.pathsep: Str
+.defpath: Str
+.linesep: Str
+.devnull: Str
+
+.F_OK: Nat
+.R_OK: Nat
+.W_OK: Nat
+.X_OK: Nat
 # TODO: _Environ
 .environ: {Str: Str}
 .environb: {Bytes: Bytes}

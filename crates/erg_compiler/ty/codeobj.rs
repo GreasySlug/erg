@@ -206,6 +206,12 @@ pub struct CodeObj {
     // ([sdelta, ldelta, sdelta, ldelta, ..])
     // if delta > 255 -> [255, 0, 255-delta, ...]
     pub lnotab: Vec<u8>,
+    /// Where the lines begin in `code`: (offset, line), in the order of the offsets.
+    /// This is what `co_linetable` is written from; `lnotab` is in the format of before
+    /// Python 3.10, which 3.11 does not read (every traceback said `line -1`), and
+    /// is kept for the dump only. `None` for a code object read from a `.pyc`, whose
+    /// `lnotab` is the table as it was in the file.
+    pub lines: Option<Vec<(usize, u32)>>,
     pub exceptiontable: Vec<u8>,
 }
 
@@ -256,6 +262,7 @@ impl Default for CodeObj {
             qualname: "<dummy>".into(),
             firstlineno: 1,
             lnotab: Vec::new(),
+            lines: Some(Vec::new()),
             exceptiontable: Vec::new(),
         }
     }
@@ -291,6 +298,7 @@ impl CodeObj {
             qualname: name,
             firstlineno,
             lnotab: Vec::with_capacity(4),
+            lines: Some(Vec::new()),
             exceptiontable: Vec::with_capacity(0),
         }
     }
@@ -344,11 +352,57 @@ impl CodeObj {
             qualname,
             firstlineno,
             lnotab,
+            lines: None,
             exceptiontable,
         })
     }
 
+    /// `co_linetable` of Python 3.11 and later (`Objects/locations.md` in CPython): an
+    /// entry for every run of at most 8 code units, each with the line as a difference
+    /// from the entry before (the first from `co_firstlineno`), without columns.
+    fn linetable(lines: &[(usize, u32)], firstlineno: u32, code_len: usize) -> Vec<u8> {
+        // no column info, followed by the difference of the line as a signed varint
+        const NO_COLUMNS: u8 = 13;
+        let mut table = vec![];
+        let mut prev_line = firstlineno as i64;
+        let mut entry = |units: usize, line: i64, prev_line: &mut i64| {
+            let mut rest = units;
+            while rest > 0 {
+                let n = rest.min(8);
+                table.push(0x80 | (NO_COLUMNS << 3) | (n as u8 - 1));
+                let delta = line - *prev_line;
+                *prev_line = line;
+                let mut val = if delta < 0 {
+                    ((-delta as u64) << 1) | 1
+                } else {
+                    (delta as u64) << 1
+                };
+                while val >= 64 {
+                    table.push(0x40 | (val & 63) as u8);
+                    val >>= 6;
+                }
+                table.push(val as u8);
+                rest -= n;
+            }
+        };
+        let mut start = 0;
+        let mut line = firstlineno as i64;
+        for &(offset, ln) in lines {
+            let offset = offset.min(code_len);
+            if offset > start {
+                entry((offset - start) / 2, line, &mut prev_line);
+                start += (offset - start) / 2 * 2;
+            }
+            line = ln as i64;
+        }
+        if code_len > start {
+            entry((code_len - start).div_ceil(2), line, &mut prev_line);
+        }
+        table
+    }
+
     pub fn into_bytes(self, python_ver: PythonVersion) -> Vec<u8> {
+        let code_len = self.code.len();
         let mut bytes = vec![DataTypePrefix::Code as u8];
         bytes.append(&mut self.argcount.to_le_bytes().to_vec());
         bytes.append(&mut self.posonlyargcount.to_le_bytes().to_vec());
@@ -367,8 +421,12 @@ impl CodeObj {
         bytes.append(&mut str_into_bytes(self.name, true));
         bytes.append(&mut str_into_bytes(self.qualname, true));
         bytes.append(&mut self.firstlineno.to_le_bytes().to_vec());
-        // lnotab is represented as PyStrObject
-        bytes.append(&mut raw_string_into_bytes(self.lnotab));
+        // the table of lines is represented as PyStrObject
+        let linetable = match &self.lines {
+            Some(lines) => Self::linetable(lines, self.firstlineno, code_len),
+            None => self.lnotab,
+        };
+        bytes.append(&mut raw_string_into_bytes(linetable));
         bytes.append(&mut raw_string_into_bytes(self.exceptiontable));
         bytes
     }

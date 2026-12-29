@@ -928,6 +928,13 @@ impl PyCodeGenerator {
             shift_bytes += 2;
         }
         self.shift_exc_offsets(before_instr, shift_bytes);
+        if let Some(lines) = self.mut_cur_block_codeobj().lines.as_mut() {
+            for (offset, _) in lines.iter_mut() {
+                if *offset > before_instr {
+                    *offset += shift_bytes;
+                }
+            }
+        }
         shift_bytes
     }
 
@@ -3947,6 +3954,17 @@ impl PyCodeGenerator {
     /// See `cpython/Object/lnotab_notes.txt` in details
     fn push_lnotab(&mut self, expr: &Expr) {
         let ln_begin = expr.ln_begin().unwrap_or(0);
+        // what `co_linetable` is written from (see `CodeObj::lines`)
+        if ln_begin != 0 {
+            let lasti = self.lasti();
+            if let Some(lines) = self.mut_cur_block_codeobj().lines.as_mut() {
+                match lines.last_mut() {
+                    Some((offset, line)) if *offset == lasti => *line = ln_begin,
+                    Some((_, line)) if *line == ln_begin => {}
+                    _ => lines.push((lasti, ln_begin)),
+                }
+            }
+        }
         if ln_begin > self.cur_block().prev_lineno {
             let mut sd = self.lasti() - self.cur_block().prev_lasti;
             let mut ld = ln_begin - self.cur_block().prev_lineno;

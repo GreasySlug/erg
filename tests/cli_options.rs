@@ -112,3 +112,53 @@ fn missing_option_value_is_reported() {
         assert!(!stderr.contains("panicked"), "{opt}: {stderr}");
     }
 }
+
+/// A traceback names the line of the source. The table of lines was written in the format
+/// of before Python 3.10, and every frame was `line -1`.
+#[test]
+fn traceback_has_the_lines_of_the_source() {
+    let dir = scratch_dir("lines");
+    let file = dir.join("lines.er");
+    // the body of `long!` is long enough for jumps that need `EXTENDED_ARG`, which is
+    // inserted afterwards and moves what follows
+    let mut src = String::from(
+        "\
+f! a =
+    print! a
+
+    assert a == 2, \"boom\"
+
+C = Class {v = Int}
+C.
+    get self =
+        z = self::v
+        assert z == 0, \"bad\"
+        z
+
+long!(n: Nat) =
+    for! 0..<n, i =>
+        if! n == 3, do!:
+",
+    );
+    for _ in 0..80 {
+        src += "            print! n, n + 1, n + 2\n";
+    }
+    src += "            print! C.new({v = i}).get()\n\nf! 2\nlong! 3\n";
+    std::fs::write(&file, &src).unwrap();
+    let last = src.lines().count();
+    let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+        .arg(&file)
+        .stdin(Stdio::null())
+        .output()
+        .expect("failed to run erg");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("line -1"), "{stderr}");
+    for frame in [
+        format!("line {last}, in <module>"),
+        format!("line {}, in long!", last - 3),
+        "line 10, in get".to_string(),
+    ] {
+        assert!(stderr.contains(&frame), "no `{frame}` in:\n{stderr}");
+    }
+    assert!(stderr.contains("AssertionError: bad"), "{stderr}");
+}

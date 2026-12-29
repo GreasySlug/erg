@@ -1,0 +1,3 @@
+T = Trait {.x = Int}
+T.
+    f self = 1

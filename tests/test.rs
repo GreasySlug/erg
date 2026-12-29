@@ -478,6 +478,11 @@ fn exec_sum_sorted_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_trait_methods_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/trait_methods.er", 1, 1)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

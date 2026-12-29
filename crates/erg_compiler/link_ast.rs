@@ -19,6 +19,8 @@ pub struct ASTLinker {
     cfg: ErgConfig,
     // TODO: inner scope types
     pub def_root_pos_map: Dict<Str, usize>,
+    /// what else is defined, and whether it is a trait: none of them takes a method block
+    other_defs: Dict<Str, bool>,
     pub deps: Dict<Str, Vec<Str>>,
     pub errs: TyCheckErrors,
 }
@@ -28,6 +30,7 @@ impl ASTLinker {
         Self {
             cfg,
             def_root_pos_map: Dict::new(),
+            other_defs: Dict::new(),
             deps: Dict::new(),
             errs: TyCheckErrors::empty(),
         }
@@ -39,6 +42,17 @@ impl ASTLinker {
         for chunk in ast.module.into_iter() {
             match chunk {
                 Expr::Def(def) => {
+                    if let Some(ident) = def.sig.ident() {
+                        let is_trait = matches!(
+                            def.body.block.first(),
+                            Some(Expr::Call(call))
+                                if matches!(
+                                    call.obj.get_name().map(|s| &s[..]),
+                                    Some("Trait" | "Subsume")
+                                )
+                        );
+                        self.other_defs.insert(ident.inspect().clone(), is_trait);
+                    }
                     match def.body.block.first() {
                         Some(Expr::Call(call)) => {
                             match call.obj.get_name().map(|s| &s[..]) {
@@ -171,9 +185,39 @@ impl ASTLinker {
             }
         } else if mode == "declare" {
             self.flatten_method_decls(new, methods);
+        } else if let Some(&is_trait) = self.other_defs.get(&name) {
+            self.errs
+                .push(self.not_a_class_error(&name, is_trait, &methods));
         } else {
             self.errs.push(self.undefined_class_error(&name, &methods));
         }
+    }
+
+    /// What a method block names is defined here, but is not a class.
+    fn not_a_class_error(&self, name: &str, is_trait: bool, methods: &Methods) -> TyCheckError {
+        let hint = if is_trait {
+            switch_lang!(
+                "japanese" => format!("`{name}`はトレイトです。メソッドは`Trait`のレコードに宣言し、実装はクラスに`C|<: {name}|.`のように書いてください"),
+                "simplified_chinese" => format!("`{name}`是特质。请在`Trait`的记录中声明方法，并在类中以`C|<: {name}|.`实现"),
+                "traditional_chinese" => format!("`{name}`是特質。請在`Trait`的記錄中宣告方法，並在類中以`C|<: {name}|.`實現"),
+                "english" => format!("`{name}` is a trait: declare the method in the record of `Trait`, and implement it for a class with `C|<: {name}|.`"),
+            )
+        } else {
+            switch_lang!(
+                "japanese" => format!("`{name}`はクラスではありません"),
+                "simplified_chinese" => format!("`{name}`不是类"),
+                "traditional_chinese" => format!("`{name}`不是類"),
+                "english" => format!("`{name}` is not a class"),
+            )
+        };
+        TyCheckError::method_definition_error(
+            self.cfg.input.clone(),
+            line!() as usize,
+            methods.class.loc(),
+            "".into(),
+            name,
+            Some(hint),
+        )
     }
 
     /// The class a method block names is not defined in this chunk.

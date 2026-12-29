@@ -851,9 +851,6 @@ impl Lexer /*<'a>*/ {
                     Some(Ok(dedent))
                 } else {
                     let invalid_dedent = self.emit_singleline_token(Dedent, "");
-                    let hint = if self.peek_cur_ch() == Some('\n') {
-                        Some("unnecessary spaces after linebreak".into())
-                    } else { None };
                     Some(Err(LexError::syntax_error(
                         line!() as usize,
                         invalid_dedent.loc(),
@@ -863,12 +860,12 @@ impl Lexer /*<'a>*/ {
                             "traditional_chinese" => "無效縮進",
                             "english" => "invalid indent",
                         ),
-                        hint.or_else(|| Some(switch_lang!(
+                        Some(switch_lang!(
                             "japanese" => "この行の字下げは、外側のどのブロックとも揃っていません。上の行のいずれかと同じ深さにしてください",
                             "simplified_chinese" => "这一行的缩进与外层任何代码块都不对齐。请与上面某一行的缩进保持一致",
                             "traditional_chinese" => "這一行的縮排與外層任何區塊都不對齊。請與上面某一行的縮排保持一致",
                             "english" => "the indent of this line matches none of the enclosing blocks: align it with one of the lines above",
-                        ).to_string())),
+                        ).to_string()),
                     )))
                 }
             }
@@ -1261,7 +1258,9 @@ impl Lexer /*<'a>*/ {
                 _ => {
                     let c = self.consume().unwrap();
                     if c == '\\' {
-                        let next_c = self.consume().unwrap();
+                        let Some(next_c) = self.consume() else {
+                            break;
+                        };
                         match next_c {
                             '{' => {
                                 s.push_str("\\{");
@@ -1281,30 +1280,12 @@ impl Lexer /*<'a>*/ {
                             '0' => s.push('\0'),
                             'r' => s.push('\r'),
                             'n' => s.push('\n'),
-                            'x' => {
-                                let mut hex = String::new();
-                                for _ in 0..2 {
-                                    let c = self.consume().unwrap();
-                                    if c.is_ascii_hexdigit() {
-                                        hex.push(c);
-                                    } else {
-                                        let token = self.emit_singleline_token(Illegal, &s);
-                                        return Err(Self::invalid_escape_error(c, token));
-                                    }
-                                }
-                                s.push(
-                                    char::from_u32(u32::from_str_radix(&hex, 16).unwrap()).unwrap(),
-                                );
-                            }
+                            'x' => self.lex_hex_escape(&mut s),
                             '\'' => s.push('\''),
                             '"' => s.push('"'),
                             't' => s.push_str("    "), // tab is invalid, so changed into 4 whitespace
                             '\\' => s.push('\\'),
-                            _ => {
-                                let token =
-                                    self.emit_singleline_token(Illegal, &format!("\\{next_c}"));
-                                return Err(Self::invalid_escape_error(next_c, token));
-                            }
+                            _ => self.defer_invalid_escape(next_c, 2),
                         }
                     } else {
                         s.push(c);
@@ -1359,7 +1340,9 @@ impl Lexer /*<'a>*/ {
                 let c = self.consume().unwrap();
                 match c {
                     '\\' => {
-                        let next_c = self.consume().unwrap();
+                        let Some(next_c) = self.consume() else {
+                            break;
+                        };
                         match next_c {
                             '{' => {
                                 s.push_str("\\{");
@@ -1386,14 +1369,7 @@ impl Lexer /*<'a>*/ {
                                 self.col_token_starts = 0;
                                 continue;
                             }
-                            _ => {
-                                let token = self.emit_multiline_token(
-                                    Illegal,
-                                    col_begin,
-                                    &format!("\\{next_c}"),
-                                );
-                                return Err(Self::invalid_escape_error(next_c, token));
-                            }
+                            _ => self.defer_invalid_escape(next_c, 2),
                         }
                     }
                     '\n' => {
@@ -1503,7 +1479,9 @@ impl Lexer /*<'a>*/ {
                 _ => {
                     let c = self.consume().unwrap();
                     if c == '\\' {
-                        let next_c = self.consume().unwrap();
+                        let Some(next_c) = self.consume() else {
+                            break;
+                        };
                         match next_c {
                             '{' => {
                                 s.push_str("\\{");
@@ -1519,15 +1497,12 @@ impl Lexer /*<'a>*/ {
                             '0' => s.push('\0'),
                             'r' => s.push('\r'),
                             'n' => s.push('\n'),
+                            'x' => self.lex_hex_escape(&mut s),
                             '\'' => s.push('\''),
                             '"' => s.push('"'),
                             't' => s.push_str("    "), // tab is invalid, so changed into 4 whitespace
                             '\\' => s.push('\\'),
-                            _ => {
-                                let token =
-                                    self.emit_singleline_token(Illegal, &format!("\\{next_c}"));
-                                return Err(Self::invalid_escape_error(next_c, token));
-                            }
+                            _ => self.defer_invalid_escape(next_c, 2),
                         }
                     } else {
                         s.push(c);
@@ -1586,6 +1561,9 @@ impl Iterator for Lexer /*<'a>*/ {
     type Item = LexResult<Token>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if !self.deferred_errs.is_empty() {
+            return Some(Err(self.deferred_errs.remove(0)));
+        }
         if self.prev_token.is(TokenKind::EOF) {
             return None;
         }

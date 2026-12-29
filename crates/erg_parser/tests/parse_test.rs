@@ -558,3 +558,33 @@ fn braces_in_interpolation() {
     assert!(!parses("print! \"\\{ 1\nprint! 2\n"));
     assert!(!parses("print! \"\\{ {1 }\nprint! 2\n"));
 }
+
+/// The string goes on after an invalid escape: its closing quote does not open another.
+#[test]
+fn one_error_for_an_invalid_escape() {
+    for src in [
+        "print! \"\\a\"\n",
+        "print! \"a\\qb\"\n",
+        "print! \"\\xg1\"\n",
+        "print! \"\"\"a\nb\\q\"\"\"\n",
+        "print! \"\\{1}\\q\"\n",
+    ] {
+        let errs = lex_errs(src);
+        assert_eq!(errs.len(), 1, "{src}: {errs:?}");
+        assert!(errs[0].contains("escape"), "{src}: {errs:?}");
+    }
+    assert_eq!(lex_errs("print! \"\\a\" + \"\\b\"\nx = 1\n").len(), 2);
+    // nothing to read after the backslash: an error, not a panic
+    for src in [
+        "print! \"ab\\",
+        "print! \"ab\\x",
+        "print! \"\"\"ab\\",
+        "print! \"\\{1}\\",
+    ] {
+        assert!(!lex_errs(src).is_empty(), "{src}");
+    }
+    assert_eq!(
+        lex_errs("print! \"\\x41\\{1}\\x42\"\n"),
+        Vec::<String>::new()
+    );
+}

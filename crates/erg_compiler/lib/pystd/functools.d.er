@@ -4,7 +4,12 @@
 .lru_cache: (|T <: Proc|(user_function: T) -> T) and |T <: Proc|(maxsize := Int, typed := Bool) -> (T -> T)
 .total_ordering: (cls: ClassType) -> ClassType
 .reduce: |T: Type|(function: (T, T) -> T, iterable: Iterable(T), initializer := T) -> T
-.partial: |T: Type|(func!: T => T, *args: T, **kwargs: T) -> T
+# What is left of the parameters is known for the first ones given by position.
+# Of the others, and of keywords, only that the result can be called
+.partial: (|A, R|(func: A -> R, arg: A) -> (() -> R)) \
+    and (|A, B, R|(func: (A, B) -> R, arg: A) -> (B -> R)) \
+    and (|A, B, C, R|(func: (A, B, C) -> R, arg: A) -> ((B, C) -> R)) \
+    and ((func: GenericCallable, *args: Obj, **kwargs: Obj) -> ((*args: Obj, **kwargs: Obj) -> Obj))
 .partialmethod: |T: Type|(func!: T => T, *args: T, **kwargs: T) -> T
 .singledispatch: |C <: GenericCallable|(function: C) -> C
 .singledispatchmethod: |C <: GenericCallable|(function: C) -> C
@@ -12,6 +17,5 @@
     wrapper: T, wrapped: T, assigned := Iterable(Str), updated := Iterable(Str)
 ) -> T
 .wraps: |T: Type|(wrapped: T, assigned := Iterable(Str), updated := Iterable(Str)) -> (T -> T)
-
-.Partial = 'partial': ClassType
-.PartialMethod = 'partialmethod': ClassType
+.WRAPPER_ASSIGNMENTS: GenericTuple
+.WRAPPER_UPDATES: GenericTuple

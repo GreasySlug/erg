@@ -39,16 +39,16 @@
 .Counter! <: Dict! {Obj: Int}
 .Counter!.
     __call__: (iterable_or_mapping := Iterable(Obj) or Mapping(Obj, Obj), **kwargs: Obj) -> Counter!
+    elements: (self: Ref Counter!) -> Iterable(Obj)
+    most_common: (self: Ref(Counter!), n := Nat or NoneType) -> List((Obj, Int))
+    subtract!: (
+        self: RefMut(Counter!), iterable_or_mapping := Iterable(Obj) or Mapping(Obj, Obj)
+    ) => NoneType
+    total: (self: Ref(Counter!)) -> Int
 .OrderedDict!: ClassType
 .OrderedDict! <: Dict! {Obj: Obj}
 .OrderedDict!.
     __call__: (mapping: Mapping(Obj, Obj)) -> OrderedDict!
-    elements: (self: Ref OrderedDict!) -> Iterable(Obj)
-    most_common: (self: Ref(OrderedDict!), n := Nat) -> List((Obj, Int))
-    subtract!: (
-        self: RefMut(OrderedDict!), iterable_or_mapping: Iterable(Obj) or Mapping(Obj, Obj)
-    ) => NoneType
-    total: (self: Ref(OrderedDict!)) -> Nat
 .DefaultDict = 'defaultdict': ClassType
 .UserDict: ClassType
 .UserList: ClassType

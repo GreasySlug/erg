@@ -26,7 +26,7 @@
     sniff: (self: .Sniffer, sample: Iterable(Str), delimiters := Iterable(Str)) -> .Dialect
 
 .Reader = 'reader': ClassType
-.Reader <: Iterator({Str: Str})
+.Reader <: Iterator([Str; _])
 .Reader.
     dialect: .Dialect
     line_num: Nat
@@ -48,9 +48,12 @@
     writeheader!: (self: RefMut(.Writer!)) => Obj
 
 .DictReader: ClassType
-.DictReader <: .Reader
+.DictReader <: Iterator({Str: Str})
 .DictReader.
     reader: .Reader
+    dialect: .Dialect
+    line_num: Nat
+    fieldnames: Sequence(Str)
     __call__: (
         csvfile: FileLike or Iterable(Str),
         fieldnames := Iterable(Str),

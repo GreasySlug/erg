@@ -1,0 +1,21 @@
+# declarations which have to match what `csv`, `collections` and `pathlib` do at run time
+csv = pyimport "csv"
+{Counter!;} = pyimport "collections"
+pathlib = pyimport "pathlib"
+
+f = ["a,b", "1,2"]
+for! csv.reader(f), row =>
+    print! row[0] + row[1]
+g = ["a,b", "1,2"]
+for! csv.DictReader(g), row =>
+    print! row["a"] + row["b"]
+
+c = Counter! ["a", "b", "a"]
+print! c.most_common(1)
+print! list(c.elements())
+c.subtract! ["a"]
+print! c.total()
+print! c["a"]
+
+p = pathlib.Path "."
+print! p.is_dir(), p.is_file(), p.is_symlink()

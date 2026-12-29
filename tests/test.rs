@@ -1922,3 +1922,8 @@ fn exec_untyped_local_pyimport() -> Result<(), ()> {
 fn exec_pyi_stub_fallback() -> Result<(), ()> {
     expect_success("tests/should_ok/pyi_stub_fallback.er", 0)
 }
+
+#[test]
+fn exec_pystd_runtime() -> Result<(), ()> {
+    expect_success("tests/should_ok/pystd_runtime.er", 0)
+}

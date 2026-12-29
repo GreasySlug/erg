@@ -1,7 +1,12 @@
+os = pyimport "os"
+
 .PurePath: ClassType
 .PurePath <: PathLike
 .PurePath <: Eq
 .PurePath <: Hash
+.PurePath|<: Div(PathLike)|.
+    Output: {PurePath}
+    __div__: (self: .PurePath, other: PathLike) -> .PurePath
 .PurePath.
     parts: [Str; _]
     drive: Str
@@ -18,15 +23,8 @@
     as_posix: (self: .PurePath) -> Str
     as_uri: (self: .PurePath) -> Str
     is_absolute: (self: .PurePath) -> Bool
-    is_block_device: (self: .PurePath) -> Bool
-    is_dir: (self: .PurePath) -> Bool
-    is_file: (self: .PurePath) -> Bool
-    is_fifo: (self: .PurePath) -> Bool
-    is_mount: (self: .PurePath) -> Bool
     is_relative_to: (self: .PurePath, *other: .PurePath) -> Bool
     is_reserved: (self: .PurePath) -> Bool
-    is_socket: (self: .PurePath) -> Bool
-    is_symlink: (self: .PurePath) -> Bool
     joinpath: (self: .PurePath, *other: .PurePath) -> .PurePath
     match: (self: .PurePath, pattern: Str) -> Bool
     relative_to: (self: .PurePath, *other: .PurePath) -> .PurePath
@@ -37,8 +35,13 @@
 .PureWindowsPath: ClassType
 .Path: ClassType
 .Path <: .PurePath
+.Path|<: Div(PathLike)|.
+    Output: {Path}
+    __div__: (self: .Path, other: PathLike) -> .Path
 .Path.
     __call__: (*segments: Str) -> .Path
+    parent: .Path
+    parents: [.Path; _]
     absolute: (self: .Path) -> .Path
     as_uri: (self: .Path) -> Str
     cwd!: () => .Path
@@ -48,10 +51,19 @@
     glob!: (self: .Path, pattern: Str) => Generator .Path
     home!: () => .Path
     iterdir!: (self: .Path) => Generator .Path
+    is_block_device: (self: .Path) -> Bool
+    is_dir: (self: .Path) -> Bool
+    is_file: (self: .Path) -> Bool
+    is_fifo: (self: .Path) -> Bool
+    is_mount: (self: .Path) -> Bool
+    is_socket: (self: .Path) -> Bool
+    is_symlink: (self: .Path) -> Bool
     joinpath: (self: .Path, *other: PathLike) -> .Path
     mkdir!: (self: .Path, mode := Nat, parents := Bool, exist_ok := Bool) => NoneType
     open!: (self: .Path, mode := Str) => File!
+    rglob!: (self: .Path, pattern: Str) => Generator .Path
     rmdir!: (self: .Path) => NoneType
+    stat!: (self: .Path, follow_symlinks := Bool) => os.StatResult
     read_bytes!: (self: .Path) => Bytes
     read_text!: (self: .Path, encoding := Str, errors := Str) => Str
     rename!: (self: .Path, target: PathLike) => NoneType

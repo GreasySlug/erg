@@ -390,6 +390,24 @@ impl SharedModuleCache {
         self.0.borrow_mut().insert(path, entry);
     }
 
+    /// Move the module to another cache, if it is in this one. A reader that does not find it
+    /// here and then looks into `other` finds it there, whenever it does so.
+    pub fn move_to(&self, other: &Self, path: &NormalizedPathBuf) {
+        loop {
+            // Waiting for one lock while holding the other could be a deadlock:
+            // readers hold one while they look into the other.
+            if let Some(mut to) = other.0.try_borrow_mut()
+                && let Some(mut from) = self.0.try_borrow_mut()
+            {
+                if let Some(entry) = from.remove_boxed(path) {
+                    to.insert_boxed(path.clone(), entry);
+                }
+                return;
+            }
+            safe_yield();
+        }
+    }
+
     pub fn remove<Q: Eq + Hash + ?Sized>(&self, path: &Q) -> Option<ModuleEntry>
     where
         NormalizedPathBuf: Borrow<Q>,

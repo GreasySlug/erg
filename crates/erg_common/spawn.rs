@@ -76,6 +76,19 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
+    try_exec_new_thread(run, name).unwrap_or_else(|err| {
+        eprintln!("Thread panicked: {err:?}");
+        std::process::exit(1);
+    })
+}
+
+/// The same as [`exec_new_thread`], but a panic of the function is returned and does not end
+/// the process.
+pub fn try_exec_new_thread<F, T>(run: F, name: &str) -> thread::Result<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
     enable_overflow_stacktrace!();
     let child = thread::Builder::new()
         .name(name.to_string())
@@ -83,10 +96,7 @@ where
         .spawn(run)
         .unwrap();
     // Wait for thread to join
-    child.join().unwrap_or_else(|err| {
-        eprintln!("Thread panicked: {err:?}");
-        std::process::exit(1);
-    })
+    child.join()
 }
 
 pub fn spawn_new_thread<F, T>(run: F, name: &str) -> JoinHandle<T>

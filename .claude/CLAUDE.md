@@ -467,10 +467,25 @@ There are no kill channels or join handles. `Server::restart` closes the request
 channels (`self.channels.close()` sends `Kill` on each and rings `wake`) and replaces
 them; the dispatcher sees the `Kill`s, submits what was queued ahead of them, closes
 the pool and exits, and the workers exit once the queue is empty. The two
-client-health-checker threads watch a generation counter (`flags.health_check_gen`,
-bumped by `restart`) and stop when it moves. The auto-diagnostics thread is started
-once and is not restarted; it keeps running on the shared file cache.
+client-health-checker threads and the auto-diagnostics thread watch a generation counter
+(`flags.generation`, bumped by `restart`) and stop when it moves; `restart` starts new ones.
 `crates/els/tests/test.rs::test_restart` covers a restart end to end.
+
+`restart` replaces `Server::shared` and the completion cache, and does not clear them: a
+thread in the middle of a check (`load_modules` takes seconds) would find the module graph
+and the promises gone. It finishes with the old ones.
+
+### Checks and requests at the same time
+
+- A check takes the module out of `shared` (`get_checker`) until it is done, and the
+  auto-diagnostics thread checks a file soon after any change. The version before is kept in
+  `Server::previous`: look modules up with `Server::get_module` / `get_mod_ctx` /
+  `get_visitor`, not with `shared.get_module`, or the request has an empty answer then.
+- `x.` is a syntax error, so a check drops the chunk. `get_receiver_and_ctxs` looks for the
+  receiver in `previous` too.
+- Whoever calls `check_file` holds `check_lock`, taken before the code is read.
+- Lock `shared.graph` once per function. A second read lock is a deadlock if another thread
+  is waiting to write.
 
 ### Testing ELS
 
@@ -484,6 +499,9 @@ let hover = client.request_hover(uri, line, col)?;
 ```
 
 Use `#[exec_new_thread]` attribute for tests requiring large stack size.
+
+Open files with `fixture(FILE_X)`, a copy that belongs to the test: `cargo test` runs all
+tests in one process, and `VFS` (the contents of the files) is global.
 
 ## Claude Code Skills (Slash Commands)
 

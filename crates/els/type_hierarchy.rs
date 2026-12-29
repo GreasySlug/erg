@@ -214,8 +214,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         uri: &NormalizedUrl,
         typ: &Type,
     ) -> Option<MappedRwLockReadGuard<'a, ModuleContext>> {
-        self.shared
-            .get_module(Path::new(&typ.namespace()[..]))
+        self.get_module(Path::new(&typ.namespace()[..]))
             .map(|ent| MappedRwLockReadGuard::map(ent, |ent| &ent.module))
             .or_else(|| self.get_mod_ctx(uri))
     }

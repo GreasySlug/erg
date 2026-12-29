@@ -29,7 +29,7 @@ use crate::context::{ControlKind, TraitImpl};
 use crate::ty::constructors::{dict_t, set_t, tuple_t};
 use crate::ty::typaram::TyParam;
 use crate::ty::value::{GenTypeObj, ValueObj};
-use crate::ty::{Field, HasType, Type, VisibilityModifier};
+use crate::ty::{Field, HasType, SubrType, Type, VisibilityModifier};
 
 use crate::context::eval::type_from_token_kind;
 use crate::error::readable_name;
@@ -3078,6 +3078,94 @@ pub fn mutable_cast_class(target: &Type, value_t: &Type) -> Option<&'static str>
     (value_t.derefine().qual_name() != target.derefine().qual_name()).then_some(class)
 }
 
+/// The builtin cells that hold numbers, from the narrowest to the widest
+const NUM_CELLS: [&str; 5] = ["BoolMut", "NatMut", "IntMut", "RatioMut", "FloatMut"];
+
+/// How a value is made one of a wider type at run time, where its class is not known
+/// beforehand (see `_erg_type.py`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MutConversion {
+    /// `Nat! or NoneType` as `Int! or NoneType`: if it is a cell, it becomes one of these
+    Cell(Vec<&'static str>),
+    /// `() -> Nat!` as `() -> Int!`: what is passed to the function and what it returns
+    /// is converted
+    Func {
+        params: Vec<(Option<Str>, Option<MutConversion>)>,
+        return_: Option<Box<MutConversion>>,
+    },
+}
+
+fn resolve_links(t: &Type) -> Type {
+    match t {
+        Type::FreeVar(fv) if fv.is_linked() => resolve_links(&fv.unwrap_linked()),
+        _ => t.clone(),
+    }
+}
+
+/// The builtin cells among `t` (`Int! or NoneType`), from the narrowest to the widest
+fn cell_classes(t: &Type) -> Vec<&'static str> {
+    let mut cells = match t.union_types() {
+        Some(types) => types
+            .iter()
+            .filter_map(|t| t.builtin_mut_class_py_name())
+            .collect(),
+        None => Vec::from_iter(t.builtin_mut_class_py_name()),
+    };
+    cells.sort_by_key(|cell| NUM_CELLS.iter().position(|c| c == cell));
+    cells
+}
+
+/// The function that `t` is, or the only one among `t`
+pub fn sole_subr(t: &Type) -> Option<Type> {
+    let t = resolve_links(t);
+    let Some(types) = t.union_types() else {
+        return <&SubrType>::try_from(&t).is_ok().then_some(t);
+    };
+    let mut subrs = types.iter().filter_map(sole_subr);
+    subrs.next().filter(|_| subrs.next().is_none())
+}
+
+impl MutConversion {
+    /// `None` if a `found` can be used as an `expected` as it is
+    pub fn new(expected: &Type, found: &Type) -> Option<Self> {
+        let expected = resolve_links(expected);
+        let found = resolve_links(found);
+        let targets = cell_classes(&expected);
+        let changes = |cell: &&str| !targets.contains(cell);
+        if !targets.is_empty() && cell_classes(&found).iter().any(changes) {
+            return Some(Self::Cell(targets));
+        }
+        // a function that may be something else is not converted (`can_convert_moved`)
+        if found.union_types().is_some() {
+            return None;
+        }
+        let expected = sole_subr(&expected)?;
+        let expected = <&SubrType>::try_from(&expected).ok()?;
+        let found = <&SubrType>::try_from(&found).ok()?;
+        let params = expected
+            .non_default_params
+            .iter()
+            .zip(found.non_default_params.iter().chain(&found.default_params))
+            .map(|(given, taken)| {
+                let conversion = Self::of_result(taken.typ(), given.typ());
+                (given.name().cloned(), conversion)
+            })
+            .collect::<Vec<_>>();
+        let return_ = Self::of_result(&expected.return_t, &found.return_t).map(Box::new);
+        (return_.is_some() || params.iter().any(|(_, param)| param.is_some()))
+            .then_some(Self::Func { params, return_ })
+    }
+
+    /// What a generic function returns (`T -> T`) is known at run time only
+    fn of_result(expected: &Type, found: &Type) -> Option<Self> {
+        if matches!(resolve_links(found), Type::FreeVar(_)) {
+            let targets = cell_classes(expected);
+            return (!targets.is_empty()).then_some(Self::Cell(targets));
+        }
+        Self::new(expected, found)
+    }
+}
+
 /// The expressions whose value a control flow expression takes: the last ones of its
 /// branches. `None` if `expr` is no such expression or a branch is not written there.
 pub fn branch_values(expr: &Expr) -> Option<Vec<&Expr>> {
@@ -3127,21 +3215,41 @@ pub fn convert_moved_mutable(expr: &mut Expr, expected: &Type) {
         }
         return;
     }
-    // `Int! or NoneType`: the cell can only become the one cell among them
-    if let Some(types) = expected.union_types() {
-        let mut cells = types
-            .iter()
-            .filter(|t| t.builtin_mut_class_py_name().is_some());
-        if let (Some(cell), None) = (cells.next(), cells.next()) {
-            convert_moved_mutable(expr, cell);
-        }
-        return;
-    }
     if branch_values(expr).is_some() {
         for value in branch_values_mut(expr) {
             convert_moved_mutable(value, expected);
         }
         return;
+    }
+    // `Int! or NoneType`: a literal or a cell can only become the one among them that it
+    // is like
+    if let Some(types) = expected.union_types() {
+        let class = expr.ref_t().builtin_mut_class_py_name();
+        let rank = |cell| NUM_CELLS.iter().position(|c| *c == cell);
+        let is_wider = |t: &&Type| {
+            let target = t.builtin_mut_class_py_name();
+            target == class
+                || target
+                    .and_then(rank)
+                    .zip(class.and_then(rank))
+                    .is_some_and(|(target, class)| target > class)
+        };
+        let is_alike = |t: &&Type| match expr {
+            Expr::Record(_) => matches!(t, Type::Record(_)),
+            Expr::List(_) => t.is_list(),
+            Expr::Tuple(_) => t.is_tuple(),
+            _ => false,
+        };
+        let target = if class.is_some() {
+            let rank_of = |t: &&Type| t.builtin_mut_class_py_name().and_then(rank);
+            types.iter().filter(is_wider).min_by_key(rank_of)
+        } else {
+            let mut alike = types.iter().filter(is_alike);
+            alike.next().filter(|_| alike.next().is_none())
+        };
+        if let Some(target) = target {
+            return convert_moved_mutable(expr, target);
+        }
     }
     match expr {
         Expr::Record(rec) => {
@@ -3183,9 +3291,7 @@ pub fn convert_moved_mutable(expr: &mut Expr, expected: &Type) {
             }
         }
         _ => {
-            if expr.ref_t().builtin_mut_class_py_name().is_none()
-                || mutable_cast_class(expected, expr.ref_t()).is_none()
-            {
+            if MutConversion::new(expected, expr.ref_t()).is_none() {
                 return;
             }
             let loc = expr.loc();

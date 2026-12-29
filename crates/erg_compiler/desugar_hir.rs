@@ -7,7 +7,8 @@ use erg_parser::token::{Token, TokenKind};
 
 use crate::hir::{
     Accessor, Args, BinOp, Block, Call, ClassDef, Def, Dict, Expr, GuardClause, HIR, Identifier,
-    Lambda, List, Literal, Params, PatchDef, PosArg, ReDef, Set, Signature, Tuple,
+    KwArg, Lambda, List, Literal, MutConversion, Params, PatchDef, PosArg, ReDef, Set, Signature,
+    Tuple, TypeAscription,
 };
 use crate::ty::constructors::{func0, func2};
 use crate::ty::typaram::TyParam;
@@ -381,6 +382,55 @@ fn read_through_patches(obj: &mut Expr, member: &Identifier) {
     *obj = runtime_name("glued__").call_expr(Args::pos_only(args, None));
 }
 
+/// `n as Int! or NoneType` as `convert_mut__(n, cell_as__(IntMut))`. What is an `Int!` for
+/// sure is left to the backends (`hir::mutable_cast_class`).
+fn convert_cast(tasc: &mut TypeAscription) {
+    let spec_t = &tasc.spec.spec_t;
+    if !tasc.spec.kind().is_force_cast() || spec_t.builtin_mut_class_py_name().is_some() {
+        return;
+    }
+    let Some(conversion) = MutConversion::new(spec_t, tasc.expr.ref_t()) else {
+        return;
+    };
+    let value = std::mem::take(tasc.expr.as_mut());
+    let args = vec![
+        PosArg::new(value),
+        PosArg::new(conversion_expr(&conversion)),
+    ];
+    *tasc.expr = runtime_name("convert_mut__").call_expr(Args::pos_only(args, None));
+}
+
+fn conversion_expr(conversion: &MutConversion) -> Expr {
+    let or_none = |conversion: Option<&MutConversion>| match conversion {
+        Some(conversion) => conversion_expr(conversion),
+        None => {
+            let token = Token::new_fake(TokenKind::NoneLit, "None", 0, 0, 0);
+            Expr::Literal(Literal::new(ValueObj::None, token))
+        }
+    };
+    // the parameters that can be passed by name
+    let mut kw_args = vec![];
+    let (name, args) = match conversion {
+        MutConversion::Cell(classes) => (
+            "cell_as__",
+            classes.iter().map(|class| runtime_name(class)).collect(),
+        ),
+        MutConversion::Func { params, return_ } => {
+            let mut args = vec![or_none(return_.as_deref())];
+            args.extend(params.iter().map(|(_, param)| or_none(param.as_ref())));
+            for (name, param) in params {
+                if let Some((name, param)) = name.as_ref().zip(param.as_ref()) {
+                    let keyword = Token::new_fake(TokenKind::Symbol, name.clone(), 0, 0, 0);
+                    kw_args.push(KwArg::new(keyword, conversion_expr(param)));
+                }
+            }
+            ("func_as__", args)
+        }
+    };
+    let args = args.into_iter().map(PosArg::new).collect();
+    runtime_name(name).call_expr(Args::new(args, None, kw_args, None, None))
+}
+
 /// Gives each parameter of a control block a Python name of its own.
 ///
 /// The body of a `for!` or a `with!` and the arms of a `match` are written into the
@@ -594,7 +644,10 @@ impl BlockParamRenamer {
                 self.acc(&mut redef.attr);
                 self.block(redef.block.iter_mut());
             }
-            Expr::TypeAsc(tasc) => self.expr(&mut tasc.expr),
+            Expr::TypeAsc(tasc) => {
+                self.expr(&mut tasc.expr);
+                convert_cast(tasc);
+            }
             Expr::Code(block) | Expr::Compound(block) => self.block(block.iter_mut()),
             Expr::Dummy(dummy) => self.block(dummy.iter_mut()),
         }

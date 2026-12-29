@@ -613,6 +613,11 @@ fn exec_pyimport_builtin() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_mut_conversion() -> Result<(), ()> {
+    expect_success("tests/should_ok/mut_conversion.er", 0)
+}
+
+#[test]
 fn exec_mut_variance() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_variance.er", 0)
 }
@@ -1322,6 +1327,16 @@ fn exec_mut_composite_type_err() -> Result<(), ()> {
 #[test]
 fn exec_if_union_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/if_union.er", 0, 5)
+}
+
+#[test]
+fn exec_mut_conversion_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/mut_conversion.er", 0, 4)
+}
+
+#[test]
+fn exec_mut_conversion_move_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/mut_conversion_move.er", 0, 1)
 }
 
 #[test]

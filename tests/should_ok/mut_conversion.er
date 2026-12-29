@@ -1,0 +1,76 @@
+# Where it is known at run time only that a value is a `Nat!`, it is converted there when
+# it is moved into a place for an `Int!`: a `Nat!` refuses a negative.
+mk(b: Bool): Nat! or NoneType =
+    if b:
+        do: !1
+
+# a value that may be a cell
+neg!(x: Int! or NoneType, y: Int) =
+    if! x != None, do!:
+        x.set! y
+        assert x == y
+        print! x
+n = mk True
+neg! n, -1
+neg! mk(True), -2
+neg! mk(False), -3
+neg! !1, -4
+widen(b: Bool): Int! or NoneType = mk b
+neg! widen(True), -5
+p as Int! or NoneType = mk True
+neg! p, -6
+
+# the cell it becomes is the one like it
+some!(x: Int! or Str!) = print! x
+some! !1
+some! !"a"
+items!(xs: [Int!; 1] or NoneType) =
+    if! xs != None, do!:
+        xs[0].set! -7
+        print! xs
+items! [!1]
+
+# what a function returns
+g(): Nat! = !1
+ret!(k: () -> Int!, y: Int) =
+    m = k()
+    m.set! y
+    assert m == y
+    print! m
+ret! g, -8
+ret!(() -> !1, -9)
+inner!() = ret! g, -10
+inner!()
+k as () -> Int! = g
+ret! k, -11
+get_g(): (() -> Int!) = g
+ret! get_g(), -12
+field!(r: {.f = () -> Int!}) = ret! r.f, -13
+field! {.f = g}
+opt!(k: () -> (Int! or NoneType)) = neg! k(), -14
+opt! g
+opt!(() -> mk True)
+id|T|(x: T): T = x
+generic!(f: Nat! -> Int!) =
+    m = f !1
+    m.set! -15
+    print! m
+generic! id
+
+# and what it is given
+low!(x: Int!) =
+    x.set! -16
+    print! x
+call!(f!: (x: Nat!) => NoneType) =
+    f! !1
+    f!(x := !1)
+call! low!
+
+# the same type is still the same object
+same!(x: Nat! or NoneType) =
+    if! x != None, do!:
+        x.set! 5
+s = mk True
+same! s
+if! s != None, do!:
+    assert s == 5

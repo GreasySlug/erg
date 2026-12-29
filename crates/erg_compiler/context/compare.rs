@@ -1216,6 +1216,21 @@ impl Context {
                 || self.same_type_of(sup, sub);
         }
         match (sup, sub) {
+            (_, Or(types)) => types.iter().all(|t| self.can_borrow_mut_as(sup, t)),
+            (Or(types), _) => {
+                let mut wider = types
+                    .iter()
+                    .filter(|t| self.supertype_of(t, sub))
+                    .peekable();
+                wider.peek().is_none() || wider.any(|t| self.can_borrow_mut_as(t, sub))
+            }
+            // what goes in and out of a function that is called as a `sup`
+            (Subr(l), Subr(r)) => {
+                self.can_borrow_mut_as(&l.return_t, &r.return_t)
+                    && self.can_pass_mut_params(l, r, |taken, given| {
+                        self.can_borrow_mut_as(taken, given)
+                    })
+            }
             (Refinement(l), _) => self.can_borrow_mut_as(&l.t, sub),
             (_, Refinement(r)) => self.can_borrow_mut_as(sup, &r.t),
             (Record(l), Record(r)) => l
@@ -1247,6 +1262,32 @@ impl Context {
             }
             _ => true,
         }
+    }
+
+    /// Can a function `sub` take what is passed to it as a `sup`? `pass` judges what is
+    /// passed by position, given what `sub` takes and what `sup` is given.
+    pub(crate) fn can_pass_mut_params(
+        &self,
+        sup: &SubrType,
+        sub: &SubrType,
+        pass: impl Fn(&Type, &Type) -> bool,
+    ) -> bool {
+        let taken = sub.non_default_params.iter().chain(&sub.default_params);
+        sup.non_default_params
+            .iter()
+            .zip(taken)
+            .all(|(given, taken)| pass(taken.typ(), given.typ()))
+            && sup.default_params.iter().all(|given| {
+                sub.default_params
+                    .iter()
+                    .find(|taken| taken.name() == given.name())
+                    .is_none_or(|taken| self.can_borrow_mut_as(taken.typ(), given.typ()))
+            })
+            && sup
+                .var_params
+                .as_ref()
+                .zip(sub.var_params.as_ref())
+                .is_none_or(|(given, taken)| self.can_borrow_mut_as(taken.typ(), given.typ()))
     }
 
     /// `can_borrow_mut_as` for the parameters of an immutable container, whose

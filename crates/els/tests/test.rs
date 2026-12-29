@@ -1957,3 +1957,25 @@ fn test_code_action_only() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+/// The links in a comment are at the words, however it is indented and whatever
+/// follows it.
+#[test]
+#[exec_new_thread]
+fn test_document_link_in_comment() -> Result<(), Box<dyn std::error::Error>> {
+    let (path, uri) = scratch_file("doc_link.er", "x = 1\n    # math   \n")?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify_open(&path.to_string_lossy())?;
+    let links = client
+        .request::<DocumentLinkRequest>(DocumentLinkParams {
+            text_document: TextDocumentIdentifier::new(uri.raw()),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })?
+        .ok_or("no links")?;
+    let ranges = links.iter().map(|link| link.range).collect::<Vec<_>>();
+    assert_eq!(ranges, vec![oneline_range(1, 6, 10)]);
+    Ok(())
+}

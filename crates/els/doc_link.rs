@@ -266,7 +266,8 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         if let Ok(code) = self.file_cache.get_entire_code(uri) {
             for (line, li) in code.lines().enumerate() {
                 if let Some(com) = li.trim().strip_prefix("#") {
-                    let col = li.len() - com.len();
+                    // in `char`s, like the columns of the lexer: the indent and `#`
+                    let col = li.chars().take_while(|c| c.is_whitespace()).count() + 1;
                     let token = Token::new(
                         TokenKind::DocComment,
                         Str::rc(com),

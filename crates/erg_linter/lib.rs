@@ -14,6 +14,34 @@ use erg_compiler::error::{CompileError, CompileErrors, CompileWarnings};
 use erg_compiler::hir::HIR;
 use erg_compiler::module::SharedCompilerResource;
 
+/// The closers of the brackets left open in `text`, outermost first.
+/// `None` if `text` cannot be completed by appending to it: it closes a bracket
+/// it has not opened, or ends inside a string.
+fn unclosed_brackets(text: &str) -> Option<Vec<char>> {
+    let mut closers = vec![];
+    let mut chars = text.chars();
+    let mut in_str = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if in_str => {
+                chars.next();
+            }
+            '"' => in_str = !in_str,
+            _ if in_str => {}
+            '(' => closers.push(')'),
+            '[' => closers.push(']'),
+            '{' => closers.push('}'),
+            ')' | ']' | '}' => {
+                if closers.pop() != Some(c) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    (!in_str).then_some(closers)
+}
+
 #[derive(Debug)]
 pub struct Linter {
     pub cfg: ErgConfig,
@@ -128,12 +156,28 @@ impl Linter {
         }
         let line = self.src.lines().nth(ln_begin as usize - 1)?;
         // columns count `char`s
-        let text: String = line
-            .chars()
-            .skip(col_begin as usize)
-            .take((col_end - col_begin) as usize)
-            .collect();
-        let complete = text.chars().count() == (col_end - col_begin) as usize;
+        let mut chars = line.chars().skip(col_begin as usize);
+        let len = (col_end - col_begin) as usize;
+        let mut text: String = chars.by_ref().take(len).collect();
+        if text.chars().count() != len {
+            return None;
+        }
+        // The location of a subscript ends before its `]`.
+        for closer in unclosed_brackets(&text)?.into_iter().rev() {
+            let mut blank = String::new();
+            let next = chars.by_ref().find(|c| {
+                let is_blank = c.is_whitespace();
+                if is_blank {
+                    blank.push(*c);
+                }
+                !is_blank
+            });
+            if next != Some(closer) {
+                return None;
+            }
+            text.push_str(&blank);
+            text.push(closer);
+        }
         let text = text.trim();
         (complete && !text.is_empty()).then(|| text.to_string())
     }

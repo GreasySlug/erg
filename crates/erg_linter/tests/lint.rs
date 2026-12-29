@@ -503,3 +503,28 @@ _ = (x > 0 and y > 0) != False
 ";
     assert_eq!(count_warns(src, "equality checks against True"), 3);
 }
+
+#[test]
+fn hints_quote_subscripts_with_their_closing_bracket() {
+    let src = "\
+l = [1, 2]
+x = 1
+_ = l[0] * 1
+_ = [x, x][0] * 1
+_ = {\"]\": 1}[\"]\"] * 1
+_ = (x, x)[0] * 1
+_ = [[1, 2], [3, 4]][0][1] * 1
+_ = l[ 0 ] + 0
+";
+    assert_eq!(
+        hints(src, "this operation has no effect"),
+        [
+            "write more succinctly: l[0]",
+            "write more succinctly: [x, x][0]",
+            "write more succinctly: {\"]\": 1}[\"]\"]",
+            "write more succinctly: (x, x)[0]",
+            "write more succinctly: [[1, 2], [3, 4]][0][1]",
+            "write more succinctly: l[ 0 ]",
+        ]
+    );
+}

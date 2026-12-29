@@ -1,6 +1,7 @@
 .dumb = pyimport "dumb"
 .gnu = pyimport "gnu"
 .ndbm = pyimport "ndbm"
+@since("3.13")
 .sqlite3 = pyimport "sqlite3"
 
 {Dumbdbm!;} = pyimport "dumb"

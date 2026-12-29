@@ -473,7 +473,7 @@ impl Desugarer {
                 let t_spec_as_expr = desugar(*tasc.t_spec.t_spec_as_expr);
                 let t_spec =
                     TypeSpecWithOp::new(tasc.t_spec.op, tasc.t_spec.t_spec, t_spec_as_expr);
-                expr.type_asc_expr(t_spec)
+                Expr::TypeAscription(expr.type_asc(t_spec).with_decorators(tasc.decorators))
             }
             Expr::Methods(method_defs) => {
                 let mut new_attrs = vec![];
@@ -495,7 +495,8 @@ impl Desugarer {
                                 decl.t_spec.t_spec,
                                 t_spec_as_expr,
                             );
-                            new_attrs.push(ClassAttr::Decl(expr.type_asc(t_spec)));
+                            let decl = expr.type_asc(t_spec).with_decorators(decl.decorators);
+                            new_attrs.push(ClassAttr::Decl(decl));
                         }
                         ClassAttr::Doc(doc) => {
                             new_attrs.push(ClassAttr::Doc(doc));

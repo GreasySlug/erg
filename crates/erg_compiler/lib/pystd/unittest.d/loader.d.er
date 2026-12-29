@@ -11,8 +11,9 @@ re = pyimport "re"
 
 .defaultTestLoader: .TestLoader!
 
-# removed in Python 3.13
-# the three below were removed in Python 3.13
+@until("3.12")
 .getTestCaseNames: (ClassType, prefix: Str) -> [Str; _]
+@until("3.12")
 .makeSuite: (ClassType, prefix := Str) -> .suite.TestSuite!
+@until("3.12")
 .findTestCases: (module: GenericModule, prefix := Str) -> [.case.TestCase!; _]

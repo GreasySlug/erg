@@ -18,6 +18,7 @@ use crate::ty::free::{Constraint, HasLevel};
 use crate::ty::value::{GenTypeObj, TypeObj, ValueObj};
 use crate::ty::{HasType, TyParam, Type, Visibility};
 
+use crate::availability::Declared;
 use crate::compile::AccessKind;
 use crate::error::{LowerError, LowerErrors, LowerResult};
 use crate::hir::HIR;
@@ -1146,14 +1147,20 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     pub(crate) fn declare_module(&mut self, ast: AST) -> HIR {
         let mut module = hir::Module::with_capacity(ast.module.len());
         // Register const items speculatively
-        for chunk in ast.module.iter() {
+        let (chunks, errs) = self.select_by_version(ast.module);
+        for (chunk, _) in chunks.iter() {
             self.pre_declare_chunk(chunk);
         }
         self.warns.clear();
         self.errs.clear();
-        for chunk in ast.module.into_iter() {
+        self.errs.extend(errs);
+        for (chunk, range) in chunks {
+            let annotated = range.zip(Declared::of(&chunk));
             match self.declare_chunk(chunk, false) {
                 Ok(chunk) => {
+                    if let Some((range, declared)) = annotated {
+                        self.set_availability(declared, range);
+                    }
                     module.push(chunk);
                 }
                 Err(errs) => {

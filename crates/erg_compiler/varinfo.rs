@@ -3,6 +3,7 @@ use std::path::Path;
 
 use erg_common::error::Location;
 use erg_common::pathutil::NormalizedPathBuf;
+use erg_common::python_util::VersionRange;
 use erg_common::set::Set;
 use erg_common::traits::Immutable;
 use erg_common::{Str, switch_lang};
@@ -238,6 +239,8 @@ pub struct VarInfo {
     pub py_name: Option<Str>,
     pub def_loc: AbsLocation,
     pub alias_of: Option<Box<AliasInfo>>,
+    /// the versions of Python it exists in, if its declaration says so (`@since` / `@until`)
+    pub availability: Option<VersionRange>,
 }
 
 impl fmt::Display for VarInfo {
@@ -325,6 +328,7 @@ impl VarInfo {
             py_name,
             def_loc,
             alias_of: None,
+            availability: None,
         }
     }
 
@@ -350,6 +354,7 @@ impl VarInfo {
             py_name,
             def_loc,
             alias_of: alias_of.map(Box::new),
+            availability: None,
         }
     }
 

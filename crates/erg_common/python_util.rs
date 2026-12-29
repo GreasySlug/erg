@@ -772,6 +772,52 @@ impl std::str::FromStr for PythonVersion {
     }
 }
 
+/// The versions of Python something exists in, both ends included.
+/// `@since("3.13")` / `@until("3.12")` of a `.d.er` file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct VersionRange {
+    pub since: Option<(u8, u8)>,
+    pub until: Option<(u8, u8)>,
+}
+
+impl VersionRange {
+    /// Reads `3.13`: a major and a minor version, nothing else.
+    pub fn parse_bound(s: &str) -> Option<(u8, u8)> {
+        let (major, minor) = s.split_once('.')?;
+        let is_number = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        if !is_number(major) || !is_number(minor) {
+            return None;
+        }
+        Some((major.parse().ok()?, minor.parse().ok()?))
+    }
+
+    pub fn contains(&self, version: &PythonVersion) -> bool {
+        let Some(minor) = version.minor else {
+            return true;
+        };
+        let version = (version.major, minor);
+        self.since.is_none_or(|since| since <= version)
+            && self.until.is_none_or(|until| version <= until)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.since
+            .zip(self.until)
+            .is_some_and(|(since, until)| since > until)
+    }
+
+    pub fn overlaps(&self, other: &Self) -> bool {
+        let both = Self {
+            since: self.since.max(other.since),
+            until: match (self.until, other.until) {
+                (Some(l), Some(r)) => Some(l.min(r)),
+                (l, r) => l.or(r),
+            },
+        };
+        !both.is_empty()
+    }
+}
+
 pub fn get_python_version(py_command: &str) -> Option<PythonVersion> {
     let out = if cfg!(windows) {
         Command::new("cmd")
@@ -1071,6 +1117,49 @@ pub fn exec_py_code(code: &str, args: &[&str]) -> std::io::Result<ExitStatus> {
     let res = exec_py(&tmp_file, args);
     remove_file(tmp_file)?;
     res
+}
+
+#[cfg(test)]
+mod version_range_tests {
+    use super::{PythonVersion, VersionRange};
+
+    fn range(since: Option<&str>, until: Option<&str>) -> VersionRange {
+        let bound = |s| VersionRange::parse_bound(s).unwrap();
+        VersionRange {
+            since: since.map(bound),
+            until: until.map(bound),
+        }
+    }
+
+    #[test]
+    fn both_ends_are_included() {
+        let v = |minor| PythonVersion::new(3, Some(minor), Some(4));
+        let since = range(Some("3.13"), None);
+        assert!(!since.contains(&v(12)));
+        assert!(since.contains(&v(13)));
+        let until = range(None, Some("3.12"));
+        assert!(until.contains(&v(12)));
+        assert!(!until.contains(&v(13)));
+        assert!(range(Some("3.12"), Some("3.12")).contains(&v(12)));
+        assert!(since.contains(&PythonVersion::new(3, None, None)));
+    }
+
+    #[test]
+    fn overlaps() {
+        let since = range(Some("3.13"), None);
+        assert!(!since.overlaps(&range(None, Some("3.12"))));
+        assert!(since.overlaps(&range(None, Some("3.13"))));
+        assert!(since.overlaps(&VersionRange::default()));
+        assert!(range(Some("3.13"), Some("3.12")).is_empty());
+    }
+
+    #[test]
+    fn bounds_are_major_and_minor() {
+        assert_eq!(VersionRange::parse_bound("3.13"), Some((3, 13)));
+        for s in ["3", "3.", ".13", "3.13.1", "3.x", "+3.13", "3.999", ""] {
+            assert_eq!(VersionRange::parse_bound(s), None, "{s}");
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

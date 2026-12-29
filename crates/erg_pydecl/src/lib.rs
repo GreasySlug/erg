@@ -14,8 +14,12 @@
 //!   declarations are trusted unconditionally anyway.
 //! - Unknown or unsupported annotations map to `Obj`.
 //! - `@overload`: the first overload wins.
-//! - `if` blocks (e.g. `sys.version_info` guards): the first definition
-//!   of a name wins, so the `if` branch takes precedence over `else`.
+//! - `if` blocks on `sys.version_info`: the definitions are annotated with
+//!   the versions they are for (`@since("3.13")` / `@until("3.12")`), so a
+//!   name can have one for each. A class defined more than once has the
+//!   annotation on its members too: they are told apart by it.
+//! - Other `if` blocks (e.g. `sys.platform`): the first definition of a name
+//!   wins, so the `if` branch takes precedence over `else`.
 //! - Private names (leading `_`) are skipped; dunder methods are kept.
 //!
 //! `.py` mode additionally declares every public name it cannot type as
@@ -29,6 +33,10 @@ use std::fmt;
 use erg_parser::parse::SimpleParser;
 use rustpython_parser::Parse;
 use rustpython_parser::ast;
+
+mod version;
+
+use version::{Condition, Declared, Versions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertError(pub String);
@@ -75,9 +83,10 @@ fn convert(src: &str, kind: SrcKind) -> Result<String, ConvertError> {
     }
     let mut conv = Converter::new(kind);
     conv.collect(&suite);
+    collect_rebound(&suite, Versions::ALL, &mut conv.rebound);
     let mut chunks = vec![];
-    let mut seen = HashSet::new();
-    conv.emit_stmts(&suite, &mut chunks, &mut seen);
+    let mut seen = Declared::default();
+    conv.emit_stmts(&suite, Versions::ALL, &mut chunks, &mut seen);
     conv.emit_imported(&mut chunks, &mut seen);
     Ok(assemble(chunks))
 }
@@ -119,6 +128,106 @@ struct Chunk {
     /// emitted instead when `text` fails to parse (e.g. a class header
     /// without its members)
     fallback: Option<String>,
+}
+
+/// Declares one name with `line` for `versions`.
+fn push_line(chunks: &mut Vec<Chunk>, line: &str, versions: Versions) {
+    for run in versions.runs() {
+        let annotation = run.annotation(Versions::ALL, "");
+        chunks.push(Chunk {
+            text: format!("{annotation}{line}\n"),
+            fallback: None,
+        });
+    }
+}
+
+/// The versions in which a name is bound by an import or an assignment
+type Rebound = HashMap<String, Versions>;
+
+/// Imports and aliases are not declared like definitions are, but the name exists:
+/// ```python
+/// if sys.version_info >= (3, 11):
+///     from enum import StrEnum
+/// else:
+///     class StrEnum(str): ...
+/// ```
+/// `StrEnum` must not be said to exist until 3.10. It is declared as the class for
+/// those versions too, so that it stays usable as a type.
+fn collect_rebound(stmts: &[ast::Stmt], versions: Versions, out: &mut Rebound) {
+    let mut bind = |name: &str, versions| {
+        let bound = or_rebound(out, name, versions);
+        out.insert(name.to_string(), bound);
+    };
+    for stmt in stmts {
+        match stmt {
+            ast::Stmt::ImportFrom(imp) => {
+                for alias in &imp.names {
+                    bind(alias.asname.as_ref().unwrap_or(&alias.name), versions);
+                }
+            }
+            ast::Stmt::Import(imp) => {
+                for alias in &imp.names {
+                    let name = alias.asname.as_ref().unwrap_or(&alias.name).as_str();
+                    bind(name.split('.').next().unwrap_or(name), versions);
+                }
+            }
+            // `x = 1` is declared
+            ast::Stmt::Assign(assign) if literal_type(&assign.value).is_none() => {
+                for target in &assign.targets {
+                    if let ast::Expr::Name(name) = target {
+                        bind(name.id.as_str(), versions);
+                    }
+                }
+            }
+            // `X: TypeAlias = Y`
+            ast::Stmt::AnnAssign(ann) if ann.value.is_some() => {
+                if let (ast::Expr::Name(name), "TypeAlias") =
+                    (ann.target.as_ref(), deco_name(&ann.annotation))
+                {
+                    bind(name.id.as_str(), versions);
+                }
+            }
+            _ => {}
+        }
+    }
+    for stmt in stmts {
+        if let ast::Stmt::If(if_) = stmt {
+            let cond = Condition::of(&if_.test);
+            for (body, holds) in [(&if_.body, cond.holds), (&if_.orelse, cond.fails)] {
+                let versions = versions.and(holds);
+                if !versions.is_empty() {
+                    collect_rebound(body, versions, out);
+                }
+            }
+        }
+    }
+}
+
+fn or_rebound(rebound: &Rebound, name: &str, versions: Versions) -> Versions {
+    rebound
+        .get(name)
+        .map_or(versions, |bound| bound.or(versions))
+}
+
+/// What the body of a class declares, each with the versions it is for.
+#[derive(Default)]
+struct ClassBody {
+    members: Vec<(Versions, String)>,
+    /// from `__init__`, which is preferred to `__new__`
+    init: Vec<(Versions, String)>,
+    new: Vec<(Versions, String)>,
+    seen: Declared,
+    rebound: Rebound,
+}
+
+impl ClassBody {
+    fn push(&mut self, name: &str, versions: Versions, decl: String) {
+        let rest = self
+            .seen
+            .rest(name, or_rebound(&self.rebound, name, versions));
+        self.seen.insert(name, rest);
+        self.members.push((rest, decl));
+    }
 }
 
 fn parses_ok(src: &str) -> bool {
@@ -348,6 +457,8 @@ struct Converter {
     kind: SrcKind,
     /// locally defined (public) class names
     classes: HashSet<String>,
+    /// those of `classes` with several definitions, e.g. one for each version
+    redefined_classes: HashSet<String>,
     /// TypeVar/ParamSpec name -> optional `bound=` expression
     typevars: HashMap<String, Option<ast::Expr>>,
     /// import alias -> canonical name, for names imported from
@@ -357,6 +468,8 @@ struct Converter {
     typing_mods: HashSet<String>,
     /// local type aliases: name -> aliased type expression
     aliases: HashMap<String, ast::Expr>,
+    /// see [`collect_rebound`]
+    rebound: Rebound,
     /// public names bound by import statements, in source order
     /// (Py mode only: declared as `Obj` after everything else)
     imported: Vec<String>,
@@ -380,7 +493,10 @@ impl Converter {
             match stmt {
                 ast::Stmt::ClassDef(cls) => {
                     if !cls.name.starts_with('_') {
-                        self.classes.insert(cls.name.to_string());
+                        let name = cls.name.to_string();
+                        if !self.classes.insert(name.clone()) {
+                            self.redefined_classes.insert(name);
+                        }
                     }
                 }
                 ast::Stmt::ImportFrom(imp) => {
@@ -872,11 +988,22 @@ impl Converter {
     }
 
     /// Pass 2 (module level): emit declarations in source order.
-    /// `seen` implements first-definition-wins deduplication.
-    fn emit_stmts(&self, stmts: &[ast::Stmt], chunks: &mut Vec<Chunk>, seen: &mut HashSet<String>) {
+    /// `versions` are those in which `stmts` are run. `seen` implements
+    /// first-definition-wins deduplication (for each version).
+    fn emit_stmts(
+        &self,
+        stmts: &[ast::Stmt],
+        versions: Versions,
+        chunks: &mut Vec<Chunk>,
+        seen: &mut Declared,
+    ) {
+        if versions.is_empty() {
+            return;
+        }
         for stmt in stmts {
             if let Some(view) = FuncView::from_stmt(stmt) {
-                if view.name.starts_with('_') || seen.contains(view.name) {
+                let rest = seen.rest(view.name, or_rebound(&self.rebound, view.name, versions));
+                if view.name.starts_with('_') || rest.is_empty() {
                     continue;
                 }
                 let info = analyze_decos(view.decorators);
@@ -884,21 +1011,20 @@ impl Converter {
                     continue;
                 }
                 let line = self.render_func(&view, None, MethodKind::Plain);
-                seen.insert(view.name.to_string());
-                chunks.push(Chunk {
-                    text: format!("{line}\n"),
-                    fallback: None,
-                });
+                seen.insert(view.name, rest);
+                push_line(chunks, &line, rest);
                 continue;
             }
             match stmt {
                 ast::Stmt::ClassDef(cls) => {
-                    if cls.name.starts_with('_') || seen.contains(cls.name.as_str()) {
+                    let name = cls.name.as_str();
+                    let rest = seen.rest(name, or_rebound(&self.rebound, name, versions));
+                    if cls.name.starts_with('_') || rest.is_empty() {
                         continue;
                     }
-                    if let Some(chunk) = self.render_class(cls) {
-                        seen.insert(cls.name.to_string());
-                        chunks.push(chunk);
+                    seen.insert(cls.name.as_str(), rest);
+                    for run in rest.runs() {
+                        chunks.push(self.render_class(cls, run, run != rest));
                     }
                 }
                 ast::Stmt::AnnAssign(ann) => {
@@ -906,7 +1032,8 @@ impl Converter {
                         continue;
                     };
                     let name = target.id.as_str();
-                    if name.starts_with('_') || seen.contains(name) {
+                    let rest = seen.rest(name, versions);
+                    if name.starts_with('_') || rest.is_empty() {
                         continue;
                     }
                     // type aliases are resolved inline, not re-declared
@@ -924,16 +1051,14 @@ impl Converter {
                             continue;
                         }
                     }
-                    seen.insert(name.to_string());
-                    chunks.push(Chunk {
-                        text: format!("{name}: {ty}\n"),
-                        fallback: None,
-                    });
+                    seen.insert(name, rest);
+                    push_line(chunks, &format!("{name}: {ty}"), rest);
                 }
                 ast::Stmt::Assign(assign) => {
                     if let [ast::Expr::Name(target)] = &assign.targets[..] {
                         let name = target.id.as_str();
-                        if name.starts_with('_') || seen.contains(name) {
+                        let rest = seen.rest(name, versions);
+                        if name.starts_with('_') || rest.is_empty() {
                             continue;
                         }
                         // TypeVars and aliases were collected in pass 1;
@@ -949,11 +1074,8 @@ impl Converter {
                             None if self.is_py() => "Obj",
                             None => continue,
                         };
-                        seen.insert(name.to_string());
-                        chunks.push(Chunk {
-                            text: format!("{name}: {ty}\n"),
-                            fallback: None,
-                        });
+                        seen.insert(name, rest);
+                        push_line(chunks, &format!("{name}: {ty}"), rest);
                     } else if self.is_py() {
                         // chained / unpacking assignments: element types unknown
                         let mut names = vec![];
@@ -961,38 +1083,37 @@ impl Converter {
                             target_names(target, &mut names);
                         }
                         for name in names {
-                            if name.starts_with('_') || seen.contains(&name) {
+                            let rest = seen.rest(&name, versions);
+                            if name.starts_with('_') || rest.is_empty() {
                                 continue;
                             }
-                            seen.insert(name.clone());
-                            chunks.push(Chunk {
-                                text: format!("{name}: Obj\n"),
-                                fallback: None,
-                            });
+                            seen.insert(&name, rest);
+                            push_line(chunks, &format!("{name}: Obj"), rest);
                         }
                     }
                 }
                 ast::Stmt::If(if_) => {
-                    self.emit_stmts(&if_.body, chunks, seen);
-                    self.emit_stmts(&if_.orelse, chunks, seen);
+                    let cond = Condition::of(&if_.test);
+                    self.emit_stmts(&if_.body, versions.and(cond.holds), chunks, seen);
+                    self.emit_stmts(&if_.orelse, versions.and(cond.fails), chunks, seen);
                 }
                 ast::Stmt::Try(s) => {
-                    self.emit_stmts(&s.body, chunks, seen);
+                    self.emit_stmts(&s.body, versions, chunks, seen);
                     for h in &s.handlers {
                         let ast::ExceptHandler::ExceptHandler(h) = h;
-                        self.emit_stmts(&h.body, chunks, seen);
+                        self.emit_stmts(&h.body, versions, chunks, seen);
                     }
-                    self.emit_stmts(&s.orelse, chunks, seen);
-                    self.emit_stmts(&s.finalbody, chunks, seen);
+                    self.emit_stmts(&s.orelse, versions, chunks, seen);
+                    self.emit_stmts(&s.finalbody, versions, chunks, seen);
                 }
                 ast::Stmt::TryStar(s) => {
-                    self.emit_stmts(&s.body, chunks, seen);
+                    self.emit_stmts(&s.body, versions, chunks, seen);
                     for h in &s.handlers {
                         let ast::ExceptHandler::ExceptHandler(h) = h;
-                        self.emit_stmts(&h.body, chunks, seen);
+                        self.emit_stmts(&h.body, versions, chunks, seen);
                     }
-                    self.emit_stmts(&s.orelse, chunks, seen);
-                    self.emit_stmts(&s.finalbody, chunks, seen);
+                    self.emit_stmts(&s.orelse, versions, chunks, seen);
+                    self.emit_stmts(&s.finalbody, versions, chunks, seen);
                 }
                 _ => {}
             }
@@ -1002,58 +1123,64 @@ impl Converter {
     /// Py mode: declare public import-bound names as `Obj` so that
     /// accessing them does not become a missing-attribute error.
     /// Emitted last so that real definitions win.
-    fn emit_imported(&self, chunks: &mut Vec<Chunk>, seen: &mut HashSet<String>) {
+    fn emit_imported(&self, chunks: &mut Vec<Chunk>, seen: &mut Declared) {
         for name in &self.imported {
-            if seen.contains(name) {
-                continue;
-            }
-            seen.insert(name.clone());
-            chunks.push(Chunk {
-                text: format!("{name}: Obj\n"),
-                fallback: None,
-            });
+            let rest = seen.rest(name, Versions::ALL);
+            seen.insert(name, rest);
+            push_line(chunks, &format!("{name}: Obj"), rest);
         }
     }
 
-    fn render_class(&self, cls: &ast::StmtClassDef) -> Option<Chunk> {
+    /// The declaration of `cls` for `versions` (one run). `is_part`: there is another for
+    /// other versions.
+    fn render_class(&self, cls: &ast::StmtClassDef, versions: Versions, is_part: bool) -> Chunk {
         let name = cls.name.as_str();
-        let mut members: Vec<String> = vec![];
-        let mut seen = HashSet::new();
-        let mut init: Option<String> = None;
-        let mut new_: Option<String> = None;
-        self.walk_class_body(
-            &cls.body,
-            name,
-            &mut members,
-            &mut seen,
-            &mut init,
-            &mut new_,
-        );
-        let ctor = init
-            .or(new_)
-            .unwrap_or_else(|| format!("__call__: (*args: Obj) -> {name}"));
-        let mut text = format!("{name}: ClassType\n{name}.\n    {ctor}\n");
-        for member in &members {
-            text.push_str("    ");
-            text.push_str(member);
-            text.push('\n');
+        let mut body = ClassBody::default();
+        collect_rebound(&cls.body, versions, &mut body.rebound);
+        self.walk_class_body(&cls.body, name, versions, &mut body);
+        let default_ctor = (versions, format!("__call__: (*args: Obj) -> {name}"));
+        let mut members = vec![];
+        let mut declared = Declared::default();
+        for (versions, ctor) in body.init.into_iter().chain(body.new).chain([default_ctor]) {
+            let rest = declared.rest("__call__", versions);
+            declared.insert("__call__", rest);
+            members.push((rest, ctor));
         }
-        Some(Chunk {
+        members.extend(body.members);
+        // The method blocks of a class are all of the one class that is selected: only
+        // the members' own annotations tell those of the other definitions apart.
+        let scope = if is_part || self.redefined_classes.contains(name) {
+            Versions::ALL
+        } else {
+            versions
+        };
+        let header = format!(
+            "{}{name}: ClassType\n",
+            versions.annotation(Versions::ALL, "")
+        );
+        let mut text = format!("{header}{name}.\n");
+        for (versions, member) in members {
+            for run in versions.runs() {
+                let annotation = run.annotation(scope, "    ");
+                text.push_str(&format!("    {annotation}{member}\n"));
+            }
+        }
+        Chunk {
             text,
-            fallback: Some(format!("{name}: ClassType\n")),
-        })
+            fallback: Some(header),
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn walk_class_body(
         &self,
         body: &[ast::Stmt],
         class_name: &str,
-        members: &mut Vec<String>,
-        seen: &mut HashSet<String>,
-        init: &mut Option<String>,
-        new_: &mut Option<String>,
+        versions: Versions,
+        out: &mut ClassBody,
     ) {
+        if versions.is_empty() {
+            return;
+        }
         let ctx = Some(class_name);
         for stmt in body {
             if let Some(view) = FuncView::from_stmt(stmt) {
@@ -1064,25 +1191,23 @@ impl Converter {
                 }
                 if name == "__init__" || name == "__new__" {
                     if self.is_py() && name == "__init__" {
-                        self.scan_init_attrs(view.body, members, seen, class_name);
-                    }
-                    let slot = if name == "__init__" {
-                        &mut *init
-                    } else {
-                        &mut *new_
-                    };
-                    if slot.is_some() {
-                        continue;
+                        self.scan_init_attrs(view.body, versions, out, class_name);
                     }
                     let mut used = vec![];
                     let params = self.render_params(view.args, true, None, &mut used, ctx);
                     let quant = self.render_quant(&used);
-                    *slot = Some(format!("__call__: {quant}({params}) -> {class_name}"));
+                    let ctor = format!("__call__: {quant}({params}) -> {class_name}");
+                    let ctors = if name == "__init__" {
+                        &mut out.init
+                    } else {
+                        &mut out.new
+                    };
+                    ctors.push((versions, ctor));
                     continue;
                 }
                 if is_skipped_dunder(name)
                     || (name.starts_with('_') && !is_dunder(name))
-                    || seen.contains(name)
+                    || out.seen.rest(name, versions).is_empty()
                 {
                     continue;
                 }
@@ -1095,8 +1220,7 @@ impl Converter {
                 } else {
                     MethodKind::Instance
                 };
-                seen.insert(name.to_string());
-                members.push(self.render_func(&view, ctx, kind));
+                out.push(name, versions, self.render_func(&view, ctx, kind));
                 continue;
             }
             match stmt {
@@ -1105,7 +1229,7 @@ impl Converter {
                         continue;
                     };
                     let name = target.id.as_str();
-                    if name.starts_with('_') || seen.contains(name) {
+                    if name.starts_with('_') || out.seen.rest(name, versions).is_empty() {
                         continue;
                     }
                     let mut used = vec![];
@@ -1113,15 +1237,14 @@ impl Converter {
                     if !used.is_empty() {
                         continue;
                     }
-                    seen.insert(name.to_string());
-                    members.push(format!("{name}: {ty}"));
+                    out.push(name, versions, format!("{name}: {ty}"));
                 }
                 ast::Stmt::Assign(assign) => {
                     let [ast::Expr::Name(target)] = &assign.targets[..] else {
                         continue;
                     };
                     let name = target.id.as_str();
-                    if name.starts_with('_') || seen.contains(name) {
+                    if name.starts_with('_') || out.seen.rest(name, versions).is_empty() {
                         continue;
                     }
                     let ty = match literal_type(&assign.value) {
@@ -1129,12 +1252,12 @@ impl Converter {
                         None if self.is_py() => "Obj",
                         None => continue,
                     };
-                    seen.insert(name.to_string());
-                    members.push(format!("{name}: {ty}"));
+                    out.push(name, versions, format!("{name}: {ty}"));
                 }
                 ast::Stmt::If(if_) => {
-                    self.walk_class_body(&if_.body, class_name, members, seen, init, new_);
-                    self.walk_class_body(&if_.orelse, class_name, members, seen, init, new_);
+                    let cond = Condition::of(&if_.test);
+                    self.walk_class_body(&if_.body, class_name, versions.and(cond.holds), out);
+                    self.walk_class_body(&if_.orelse, class_name, versions.and(cond.fails), out);
                 }
                 _ => {}
             }
@@ -1146,10 +1269,13 @@ impl Converter {
     fn scan_init_attrs(
         &self,
         body: &[ast::Stmt],
-        members: &mut Vec<String>,
-        seen: &mut HashSet<String>,
+        versions: Versions,
+        out: &mut ClassBody,
         class_name: &str,
     ) {
+        if versions.is_empty() {
+            return;
+        }
         let ctx = Some(class_name);
         for stmt in body {
             match stmt {
@@ -1157,7 +1283,7 @@ impl Converter {
                     let Some(name) = self_attr_name(&ann.target) else {
                         continue;
                     };
-                    if name.starts_with('_') || seen.contains(name) {
+                    if name.starts_with('_') || out.seen.rest(name, versions).is_empty() {
                         continue;
                     }
                     let mut used = vec![];
@@ -1165,25 +1291,24 @@ impl Converter {
                     if !used.is_empty() {
                         ty = "Obj".into();
                     }
-                    seen.insert(name.to_string());
-                    members.push(format!("{name}: {ty}"));
+                    out.push(name, versions, format!("{name}: {ty}"));
                 }
                 ast::Stmt::Assign(assign) => {
                     for target in &assign.targets {
                         let Some(name) = self_attr_name(target) else {
                             continue;
                         };
-                        if name.starts_with('_') || seen.contains(name) {
+                        if name.starts_with('_') || out.seen.rest(name, versions).is_empty() {
                             continue;
                         }
                         let ty = literal_type(&assign.value).unwrap_or("Obj");
-                        seen.insert(name.to_string());
-                        members.push(format!("{name}: {ty}"));
+                        out.push(name, versions, format!("{name}: {ty}"));
                     }
                 }
                 ast::Stmt::If(s) => {
-                    self.scan_init_attrs(&s.body, members, seen, class_name);
-                    self.scan_init_attrs(&s.orelse, members, seen, class_name);
+                    let cond = Condition::of(&s.test);
+                    self.scan_init_attrs(&s.body, versions.and(cond.holds), out, class_name);
+                    self.scan_init_attrs(&s.orelse, versions.and(cond.fails), out, class_name);
                 }
                 _ => {}
             }
@@ -1333,7 +1458,7 @@ def f(x: str) -> str: ...
     }
 
     #[test]
-    fn version_guard_if_branch_wins() {
+    fn version_guard() {
         let src = "\
 import sys
 if sys.version_info >= (3, 12):
@@ -1341,7 +1466,229 @@ if sys.version_info >= (3, 12):
 else:
     def f(x: str) -> str: ...
 ";
+        assert_eq!(
+            conv(src),
+            "\
+@since(\"3.12\")
+f: (x: Int) -> Int
+@until(\"3.11\")
+f: (x: Str) -> Str
+"
+        );
+    }
+
+    #[test]
+    fn platform_guard_if_branch_wins() {
+        let src = "\
+import sys
+if sys.platform == \"win32\":
+    def f(x: int) -> int: ...
+else:
+    def f(x: str) -> str: ...
+";
         assert_eq!(conv(src), "f: (x: Int) -> Int\n");
+    }
+
+    #[test]
+    fn version_guard_chain() {
+        let src = "\
+import sys
+if sys.version_info >= (3, 13):
+    x: int
+elif sys.version_info >= (3, 12):
+    x: str
+    y: int
+else:
+    x: bytes
+z: int
+if sys.version_info >= (3, 13):
+    z: str
+if sys.version_info < (3, 0):
+    dead: int
+";
+        assert_eq!(
+            conv(src),
+            "\
+@since(\"3.13\")
+x: Int
+@since(\"3.12\")
+@until(\"3.12\")
+x: Str
+@since(\"3.12\")
+@until(\"3.12\")
+y: Int
+@until(\"3.11\")
+x: Bytes
+z: Int
+"
+        );
+    }
+
+    #[test]
+    fn version_guard_rest() {
+        // the unconditional definition is left with the other versions
+        let src = "\
+import sys
+if sys.version_info >= (3, 13):
+    @overload
+    def f(x: int) -> int: ...
+@overload
+def f(x: str) -> str: ...
+";
+        assert_eq!(
+            conv(src),
+            "\
+@since(\"3.13\")
+f: (x: Int) -> Int
+@until(\"3.12\")
+f: (x: Str) -> Str
+"
+        );
+    }
+
+    #[test]
+    fn version_guard_in_class() {
+        let src = "\
+import sys
+class C:
+    if sys.version_info >= (3, 13):
+        def __init__(self, x: int) -> None: ...
+        def added(self) -> int: ...
+    else:
+        def __init__(self) -> None: ...
+    def plain(self) -> int: ...
+";
+        assert_eq!(
+            conv(src),
+            "\
+C: ClassType
+C.
+    @since(\"3.13\")
+    __call__: (x: Int) -> C
+    @until(\"3.12\")
+    __call__: () -> C
+    @since(\"3.13\")
+    added: (self: C) -> Int
+    plain: (self: C) -> Int
+"
+        );
+    }
+
+    #[test]
+    fn version_guard_around_class() {
+        let src = "\
+import sys
+if sys.version_info >= (3, 13):
+    class New:
+        def f(self) -> int: ...
+";
+        // using `New` is reported already: `f` need not be
+        assert_eq!(
+            conv(src),
+            "\
+@since(\"3.13\")
+New: ClassType
+New.
+    __call__: (*args: Obj) -> New
+    f: (self: New) -> Int
+"
+        );
+    }
+
+    #[test]
+    fn version_guard_two_classes() {
+        let src = "\
+import sys
+if sys.version_info >= (3, 13):
+    class C:
+        def f(self) -> int: ...
+else:
+    class C:
+        def f(self) -> str: ...
+";
+        assert_eq!(
+            conv(src),
+            "\
+@since(\"3.13\")
+C: ClassType
+C.
+    @since(\"3.13\")
+    __call__: (*args: Obj) -> C
+    @since(\"3.13\")
+    f: (self: C) -> Int
+@until(\"3.12\")
+C: ClassType
+C.
+    @until(\"3.12\")
+    __call__: (*args: Obj) -> C
+    @until(\"3.12\")
+    f: (self: C) -> Str
+"
+        );
+    }
+
+    #[test]
+    fn version_guard_import_or_alias() {
+        let src = "\
+import sys
+if sys.version_info >= (3, 11):
+    from enum import StrEnum
+    Old = int
+    from asyncio import timeout as wait
+else:
+    class StrEnum(str): ...
+    class Old: ...
+    def wait() -> int: ...
+    def gone() -> int: ...
+class C:
+    def f(self) -> int: ...
+    if sys.version_info >= (3, 13):
+        g = f
+    else:
+        def g(self) -> int: ...
+";
+        assert_eq!(
+            conv(src),
+            "\
+StrEnum: ClassType
+StrEnum.
+    __call__: (*args: Obj) -> StrEnum
+Old: ClassType
+Old.
+    __call__: (*args: Obj) -> Old
+wait: () -> Int
+@until(\"3.10\")
+gone: () -> Int
+C: ClassType
+C.
+    __call__: (*args: Obj) -> C
+    f: (self: C) -> Int
+    g: (self: C) -> Int
+"
+        );
+    }
+
+    #[test]
+    fn py_version_guard() {
+        let src = "\
+import sys
+if sys.version_info >= (3, 13):
+    from warnings import deprecated
+else:
+    def deprecated(msg): return msg
+if sys.version_info >= (3, 13):
+    new = object()
+";
+        // `deprecated` exists in every version
+        assert_eq!(
+            convert_py_to_decl(src).unwrap(),
+            "\
+deprecated: (msg: Obj) -> Obj
+@since(\"3.13\")
+new: Obj
+sys: Obj
+"
+        );
     }
 
     #[test]

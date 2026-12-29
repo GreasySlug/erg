@@ -1,5 +1,6 @@
 use erg_common::error::{ErrorCore, ErrorKind::*, Location, SubMessage, did_you_mean};
 use erg_common::io::Input;
+use erg_common::python_util::{PythonVersion, VersionRange};
 use erg_common::style::{StyledStr, StyledString, StyledStrings, Stylize};
 use erg_common::traits::Locational;
 use erg_common::{Str, switch_lang};
@@ -1325,6 +1326,52 @@ impl LowerWarning {
                 ),
                 errno,
                 UnusedWarning,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
+    /// `name` does not exist in `target`, the version of Python compiled for
+    pub fn unavailable_warning(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        name: &str,
+        range: VersionRange,
+        target: PythonVersion,
+    ) -> Self {
+        let name = StyledString::new(readable_name(name), Some(WARN), Some(ATTR));
+        let target = PythonVersion::new(target.major, target.minor, None);
+        let too_old = range.since.filter(|&since| {
+            target
+                .minor
+                .is_some_and(|minor| (target.major, minor) < since)
+        });
+        let msg = if let Some((major, minor)) = too_old {
+            switch_lang!(
+                "japanese" => format!("{name}はPython {major}.{minor}以降で使えます(対象は{target})"),
+                "simplified_chinese" => format!("{name}从Python {major}.{minor}起可用(目标版本为{target})"),
+                "traditional_chinese" => format!("{name}從Python {major}.{minor}起可用(目標版本為{target})"),
+                "english" => format!("{name} is available since Python {major}.{minor} (the target is {target})"),
+            )
+        } else {
+            let (major, minor) = range.until.unwrap_or_default();
+            switch_lang!(
+                "japanese" => format!("{name}はPython {major}.{minor}まで使えます(対象は{target})"),
+                "simplified_chinese" => format!("{name}仅在Python {major}.{minor}及之前可用(目标版本为{target})"),
+                "traditional_chinese" => format!("{name}僅在Python {major}.{minor}及之前可用(目標版本為{target})"),
+                "english" => format!("{name} is available until Python {major}.{minor} (the target is {target})"),
+            )
+        };
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::only_loc(loc)],
+                msg,
+                errno,
+                AttributeWarning,
                 loc,
             ),
             input,

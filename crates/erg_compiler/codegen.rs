@@ -635,7 +635,7 @@ pub struct PyCodeGenerator {
 
 impl PyCodeGenerator {
     pub fn new(cfg: ErgConfig) -> Self {
-        let py_version = cfg.target_version.unwrap_or_else(|| {
+        let py_version = cfg.python_version().unwrap_or_else(|| {
             let Some(version) = env_python_version() else {
                 panic!("Failed to get python version");
             };

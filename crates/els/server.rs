@@ -84,14 +84,19 @@ pub const ASK_AUTO_SAVE_ID: i64 = 10001;
 /// IDs for server-initiated LSP requests (`workspace/applyEdit`, etc.).
 /// Starts well above the reserved health-check / auto-save IDs.
 static NEXT_CLIENT_REQ_ID: AtomicI64 = AtomicI64::new(20000);
+/// Internal ids of client requests whose id is not an integer (see
+/// [`Server::intern_request_id`]). LSP integers are 32-bit, so no client
+/// number is in this range.
+static NEXT_INTERNED_REQ_ID: AtomicI64 = AtomicI64::new(i64::MIN);
 
 pub type ELSResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// The JSON-RPC error code of a failure of the server itself.
 const INTERNAL_ERROR: i64 = -32603;
 
-/// The id of a request. Numbers sent as strings are accepted.
-fn request_id(id: &Value) -> Option<i64> {
+/// The id of a response to a request of the server, which sends numbers only.
+/// Numbers sent back as strings are accepted.
+fn response_id(id: &Value) -> Option<i64> {
     id.as_i64()
         .or_else(|| id.as_str().and_then(|s| s.parse().ok()))
 }
@@ -363,6 +368,9 @@ pub struct Server<Checker: BuildRunnable = PackageBuilder, Parser: Parsable = Si
     /// IDs of server->client requests whose reply is actually read back;
     /// see [`Server::await_answer`].
     pub(crate) awaited_answers: Shared<Set<i64>>,
+    /// The ids, as the client sent them, of the unanswered requests known by an
+    /// internal id; see [`Server::intern_request_id`].
+    pub(crate) interned_ids: Shared<Dict<i64, Value>>,
     pub(crate) disabled_features: Shared<Vec<DefaultFeatures>>,
     pub(crate) opt_features: Shared<Vec<OptionalFeatures>>,
     pub(crate) file_cache: FileCache,
@@ -392,9 +400,36 @@ pub struct Server<Checker: BuildRunnable = PackageBuilder, Parser: Parsable = Si
     pub(crate) _checker: std::marker::PhantomData<fn() -> Checker>,
 }
 
+/// The output as it is, without what [`Server::send_stdout`] does to responses.
+struct Output<'a>(Option<&'a mpsc::Sender<Value>>);
+
+impl RedirectableStdout for Output<'_> {
+    fn sender(&self) -> Option<&mpsc::Sender<Value>> {
+        self.0
+    }
+}
+
 impl<C: BuildRunnable, P: Parsable> RedirectableStdout for Server<C, P> {
     fn sender(&self) -> Option<&mpsc::Sender<Value>> {
         self.stdout_redirect.as_ref()
+    }
+
+    /// Responses (results and errors alike) all come through here, and get back
+    /// the id the client sent.
+    fn send_stdout<T: ?Sized + Serialize>(&self, message: &T) -> ELSResult<()> {
+        let output = Output(self.sender());
+        if self.interned_ids.borrow().is_empty() {
+            return output.send_stdout(message);
+        }
+        let mut message = serde_json::to_value(message)?;
+        // a request or a notification of the server has a `method`
+        if message.get("method").is_none() {
+            let id = message.get("id").and_then(Value::as_i64);
+            if let Some(original) = id.and_then(|id| self.interned_ids.borrow_mut().remove(&id)) {
+                message["id"] = original;
+            }
+        }
+        output.send_stdout(&message)
     }
 }
 
@@ -425,6 +460,7 @@ impl<C: BuildRunnable, P: Parsable> Clone for Server<C, P> {
             init_params: self.init_params.clone(),
             client_answers: self.client_answers.clone(),
             awaited_answers: self.awaited_answers.clone(),
+            interned_ids: self.interned_ids.clone(),
             disabled_features: self.disabled_features.clone(),
             opt_features: self.opt_features.clone(),
             file_cache: self.file_cache.clone(),
@@ -485,6 +521,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             init_params: InitializeParams::default(),
             client_answers: Shared::new(Dict::new()),
             awaited_answers: Shared::new(Set::new()),
+            interned_ids: Shared::new(Dict::new()),
             disabled_features: Shared::new(disabled_features),
             opt_features: Shared::new(opt_features),
             file_cache: FileCache::new(stdout_redirect.clone()),
@@ -1252,15 +1289,44 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
     }
 
     fn dispatch_inner(&mut self, msg: Value) -> ELSResult<()> {
-        match (
-            msg.get("id").and_then(request_id),
-            msg.get("method").and_then(|m| m.as_str()),
-        ) {
-            (Some(id), Some(method)) => self.handle_request(&msg, id, method),
-            (Some(id), None) => self.handle_response(id, &msg),
+        let id = msg.get("id").filter(|id| !id.is_null());
+        match (id, msg.get("method").and_then(|m| m.as_str())) {
+            (Some(id), Some(method)) => {
+                let id = self.intern_request_id(id);
+                self.handle_request(&msg, id, method)
+            }
+            (Some(id), None) => match response_id(id) {
+                Some(id) => self.handle_response(id, &msg),
+                None => self.send_invalid_req_error(),
+            },
             (None, Some(notification)) => self.handle_notification(&msg, notification),
             _ => self.send_invalid_req_error(),
         }
+    }
+
+    /// The number a request is known by inside the server. An integer id is
+    /// itself. Any other (a string, even `"77"`) gets a number of its own, and
+    /// is kept until the request is answered.
+    fn intern_request_id(&self, id: &Value) -> i64 {
+        id.as_i64().unwrap_or_else(|| {
+            let internal = NEXT_INTERNED_REQ_ID.fetch_add(1, Ordering::Relaxed);
+            self.interned_ids.borrow_mut().insert(internal, id.clone());
+            internal
+        })
+    }
+
+    /// The numbers of the requests a `$/cancelRequest` of `id` is about.
+    fn internal_ids(&self, id: &Value) -> Vec<i64> {
+        if let Some(id) = id.as_i64() {
+            return vec![id];
+        }
+        // none if it has been answered
+        self.interned_ids
+            .borrow()
+            .iter()
+            .filter(|(_, original)| *original == id)
+            .map(|(internal, _)| *internal)
+            .collect()
     }
 
     fn parse_send<R>(&self, id: i64, msg: &Value) -> ELSResult<()>
@@ -1520,13 +1586,11 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 self.send_empty_diagnostics(closed)
             }
             "$/cancelRequest" => {
-                // no request is being handled under an id that is not a number
-                let Some(id) = request_id(&msg["params"]["id"]) else {
-                    return Ok(());
-                };
-                let task = self.scheduler.cancel(id);
-                if task.is_some() {
-                    _log!(self, "cancellation approved: {id}");
+                for id in self.internal_ids(&msg["params"]["id"]) {
+                    let task = self.scheduler.cancel(id);
+                    if task.is_some() {
+                        _log!(self, "cancellation approved: {id}");
+                    }
                 }
                 Ok(())
             }
@@ -2032,6 +2096,33 @@ mod check_tests {
             .find(|msg| msg.get("id") == Some(&json!(42)))
             .expect("no answer");
         assert_eq!(answer["error"]["code"], json!(INTERNAL_ERROR));
+    }
+
+    #[test]
+    fn a_request_is_cancelled_by_its_string_id() {
+        let (mut server, receiver, uri) = server("cancel_string");
+        let id = server.intern_request_id(&json!("abc"));
+        server
+            .dispatch(json!({
+                "jsonrpc": "2.0",
+                "method": "$/cancelRequest",
+                "params": { "id": "abc" },
+            }))
+            .unwrap();
+        let params = lsp_types::HoverParams {
+            text_document_position_params: lsp_types::TextDocumentPositionParams::new(
+                lsp_types::TextDocumentIdentifier::new(uri.raw()),
+                Position::new(0, 0),
+            ),
+            work_done_progress_params: Default::default(),
+        };
+        server.execute_request::<HoverRequest>(id, params, |_, _| Ok(None));
+        let answer = receiver
+            .try_iter()
+            .find(|msg| msg.get("id") == Some(&json!("abc")))
+            .expect("no answer");
+        assert_eq!(answer["error"]["code"], json!(REQUEST_CANCELLED));
+        assert!(server.interned_ids.borrow().is_empty());
     }
 
     #[test]

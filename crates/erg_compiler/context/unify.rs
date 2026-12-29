@@ -1121,6 +1121,46 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
     /// sub_unify(Nat, Add(?R)): (?R => Nat, Nat.Output => Nat)
     /// sub_unify([?T; 0], Mutate): (/* OK */)
     /// ```
+    /// Whether `t` is `?T.Output`, or a variable that is at least `?T.Output`, for the
+    /// unbound variable `sup` = `?T`. `(?T.Output).Output` counts as well, and
+    /// `?L.Output` with `?L :> ?T.Output`: it is the type of `f(n - 1) + f(n - 1) + "a"`
+    fn is_proj_of(t: &Type, sup: &Type) -> bool {
+        if !sup.is_unbound_var() {
+            return false;
+        }
+        let bound = if t.is_unbound_var() {
+            t.get_sub()
+        } else {
+            Some(t.clone())
+        };
+        bound.is_some_and(|bound| bound.is_proj() && bound.contains_type(sup))
+    }
+
+    /// What `t`, a projection of the variable `sup`, is if `sup` is `known`
+    fn eval_proj_of(&self, t: &Type, sup: &Type, known: &Type, depth: usize) -> Option<Type> {
+        if depth > 8 {
+            return None;
+        }
+        if t.addr_eq(sup) {
+            return Some(known.clone());
+        }
+        match t {
+            Type::FreeVar(fv) if fv.is_linked() => {
+                self.eval_proj_of(&fv.unwrap_linked(), sup, known, depth + 1)
+            }
+            Type::FreeVar(_) => self.eval_proj_of(&t.get_sub()?, sup, known, depth + 1),
+            Type::Proj { lhs, rhs } => {
+                let lhs = self.eval_proj_of(lhs, sup, known, depth + 1)?;
+                let output = self
+                    .ctx
+                    .eval_proj(lhs, rhs.clone(), self.ctx.level, self.loc)
+                    .ok()?;
+                (!output.has_proj() && output != Type::Failure).then_some(output)
+            }
+            _ => (!t.contains_type(sup)).then(|| t.clone()),
+        }
+    }
+
     fn sub_unify(&self, maybe_sub: &Type, maybe_super: &Type) -> TyCheckResult<()> {
         log!(info "trying {}sub_unify:\nmaybe_sub: {maybe_sub}\nmaybe_super: {maybe_super}", self.undoable.map_or("", |_| "undoable_"));
         set_recursion_limit!(
@@ -1150,11 +1190,39 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
             let members = maybe_sub.ors();
             if members.iter().any(|t| t.addr_eq(maybe_super)) {
                 let rest = members
-                    .into_iter()
+                    .iter()
                     .filter(|t| !t.addr_eq(maybe_super))
+                    .cloned()
                     .fold(Type::Never, |l, r| self.ctx.union(&l, &r));
                 return self.sub_unify(&rest, maybe_super);
             }
+            // `(A or ?T.Output) <: ?T` with `?T <: Add(?T)`: the function adds two calls
+            // of itself (`fib(n - 1) + fib(n - 2)`). What `?T.Output` is depends on `A`,
+            // so `A <: ?T` goes first
+            let (of_super, rest): (Vec<_>, Vec<_>) = members
+                .into_iter()
+                .partition(|t| Self::is_proj_of(t, maybe_super));
+            if !of_super.is_empty() && !rest.is_empty() {
+                let rest = rest
+                    .into_iter()
+                    .fold(Type::Never, |l, r| self.ctx.union(&l, &r));
+                self.sub_unify(&rest, maybe_super)?;
+                for member in of_super {
+                    self.sub_unify(&member, maybe_super)?;
+                }
+                return Ok(());
+            }
+        }
+        // `?T.Output` as a lower bound of `?T` itself cannot be solved. With what `?T` is
+        // at least by now, it is a type that can be one
+        if Self::is_proj_of(maybe_sub, maybe_super) {
+            let Some(known) = maybe_super.get_sub() else {
+                return Ok(());
+            };
+            return match self.eval_proj_of(maybe_sub, maybe_super, &known, 0) {
+                Some(output) => self.sub_unify(&output, maybe_super),
+                None => Ok(()),
+            };
         }
         self.occur(maybe_sub, maybe_super)
             .inspect_err(|_e| log!(err "occur error: {maybe_sub} / {maybe_super}"))?;

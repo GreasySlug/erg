@@ -1,0 +1,15 @@
+# what the other branch returns cannot be added
+f n =
+    if n <= 0, do: None, do: f(n - 1) + f(n - 1) # ERR
+
+# `n > 0` is not `n >= 2`
+g(n: Nat): Nat =
+    if n > 0, do: n - 2, do: 0 # ERR
+
+# an integer that is not greater than 1 may be negative
+h(n: Int): Nat =
+    if n > 1, do: 0, do: n # ERR
+
+fib n =
+    if n <= 1, do: n, do: fib(n - 1) + fib(n - 2)
+_: Str = fib(3) # ERR

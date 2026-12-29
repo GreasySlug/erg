@@ -1964,6 +1964,16 @@ fn exec_unannotated_param_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_recursive_sum() -> Result<(), ()> {
+    expect_success("tests/should_ok/recursive_sum.er", 0)
+}
+
+#[test]
+fn exec_recursive_sum_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/recursive_sum.er", 2, 4)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

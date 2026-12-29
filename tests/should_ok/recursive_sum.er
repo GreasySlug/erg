@@ -1,0 +1,54 @@
+# A function that adds two calls of itself: the type it returns is `?R <: Add(?R)`,
+# and the sum is `?R.Output`, which is known once the other branch is
+fib n =
+    if n <= 1, do: n, do: fib(n - 1) + fib(n - 2)
+assert fib(10) == 55
+
+fib2 n =
+    match n:
+        0 -> 0
+        1 -> 1
+        m -> fib2(m - 1) + fib2(m - 2)
+assert fib2(10) == 55
+
+# `n <= 1` is false in the second branch: `n >= 2`, and `n - 2` is a `Nat`
+fib3(n: Nat): Nat =
+    if n <= 1, do: n, do: fib3(n - 1) + fib3(n - 2)
+assert fib3(10) == 55
+
+fib4(n: Int) =
+    if n <= 1, do: n, do: fib4(n - 1) + fib4(n - 2)
+assert fib4(10) == 55
+
+pow2 n =
+    if n <= 0, do: 1, do: pow2(n - 1) + pow2(n - 1)
+assert pow2(5) == 32
+p: Nat = pow2(3)
+assert p == 8
+
+s n =
+    if n <= 0, do: "", do: s(n - 1) + s(n - 1) + "a"
+assert s(2) == "aaa"
+t: Str = s(1)
+assert t == "a"
+
+mixed n =
+    if n <= 0, do: 1, do: mixed(n - 1) * 2 + mixed(n - 1)
+assert mixed(2) == 9
+
+# the first arm of a `match` is not lost next to an arm whose type is not known yet
+dec n =
+    match n:
+        0 -> 0
+        m -> dec(m - 1) + 1
+q: Nat = dec(3)
+assert q == 3
+
+# a strict comparison of an integer
+gt(n: Nat): Nat =
+    if n > 1, do: n - 2, do: 0
+assert gt(5) == 3
+lt(n: Int): Nat =
+    if n < 0, do: 0, do: n
+assert lt(-3) == 0
+assert lt(4) == 4

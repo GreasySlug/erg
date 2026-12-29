@@ -9,23 +9,9 @@ use Type::*;
 
 use crate::context::Context;
 use crate::context::initialize::*;
-use crate::ty::ValueArgs;
 use crate::ty::typaram::TyParam;
-use crate::ty::value::{EvalValueError, EvalValueResult};
 use crate::varinfo::Mutability;
 use Mutability::*;
-
-// `zip` of more than two iterables is not folded at compile time
-
-fn zip_two_iterables(args: ValueArgs, ctx: &Context) -> EvalValueResult<TyParam> {
-    if args.pos_args.len() + args.kw_args.len() > 2 {
-        return Err(EvalValueError::not_foldable(
-            format!("zip{args}"),
-            "it has more than two iterables",
-        ));
-    }
-    zip_func(args, ctx)
-}
 
 impl Context {
     pub(super) fn init_builtin_funcs(&mut self) {
@@ -471,8 +457,9 @@ impl Context {
             vec![kw_default(KW_OBJECT, Obj, Obj)],
             out_dict_t(dict! { Str => Obj }.into()),
         );
-        let V = mono_q("V", instanceof(Type));
-        let t_zip = (nd_func(
+        // An overload for three iterables made the type an intersection, and the arguments
+        // then lost what they are expected to be (`zip([[1], [2, 3]], xs)` was refused).
+        let t_zip = nd_func(
             vec![
                 kw(KW_ITERABLE1, poly(ITERABLE, vec![ty_tp(T.clone())])),
                 kw(KW_ITERABLE2, poly(ITERABLE, vec![ty_tp(U.clone())])),
@@ -480,24 +467,10 @@ impl Context {
             None,
             poly(ZIP, vec![ty_tp(T.clone()), ty_tp(U.clone())]),
         )
-        .quantify()
-            & nd_func(
-                vec![
-                    kw(KW_ITERABLE1, poly(ITERABLE, vec![ty_tp(T.clone())])),
-                    kw(KW_ITERABLE2, poly(ITERABLE, vec![ty_tp(U.clone())])),
-                    kw("iterable3", poly(ITERABLE, vec![ty_tp(V.clone())])),
-                ],
-                None,
-                poly(
-                    ITERATOR,
-                    vec![ty_tp(tuple_t(vec![T.clone(), U.clone(), V.clone()]))],
-                ),
-            )
-            .quantify())
-        .with_default_intersec_index(0);
+        .quantify();
         let zip = ValueObj::Subr(ConstSubr::Builtin(BuiltinConstSubr::new(
             FUNC_ZIP,
-            zip_two_iterables,
+            zip_func,
             t_zip.clone(),
             None,
         )));

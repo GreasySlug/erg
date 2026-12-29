@@ -1950,9 +1950,8 @@ impl PyCodeGenerator {
                     .into_iter()
                     .for_each(|default| self.emit_expr(default.default_val));
                 self.emit_load_const(names);
-                self.stack_dec();
                 self.emit_op(Op::BUILD_CONST_KEY_MAP, defaults_len);
-                self.stack_dec_n(defaults_len - 1);
+                self.stack_dec_n(defaults_len);
             }
             *function_flag += MakeFunctionFlags::KwDefaults as usize;
         } else if !defaults.is_empty() {
@@ -2099,6 +2098,10 @@ impl PyCodeGenerator {
             }
         } else {
             self.emit_op(Op::MAKE_FUNCTION, flag);
+        }
+        // the tuple `enclose_vars` built
+        if flag & MakeFunctionFlags::Closure as usize != 0 {
+            self.stack_dec();
         }
     }
 
@@ -2249,10 +2252,13 @@ impl PyCodeGenerator {
                 self.emit_make_cell(idx);
             }
             self.emit_op(self.opcode_set.load_closure(), idx);
+            self.stack_inc();
             nloaded += 1;
         }
         if nloaded > 0 {
+            // the tuple stays until `emit_make_function` takes it
             self.emit_op(Op::BUILD_TUPLE, nloaded);
+            self.stack_dec_n(nloaded - 1);
             *flag += MakeFunctionFlags::Closure as usize;
         }
     }
@@ -2745,7 +2751,10 @@ impl PyCodeGenerator {
         // (and the interpreter skips it), and not past what pops the iterator.
         self.bind(exhausted);
         if self.opcode_set.features().loop_exit.has_end_for() {
+            // what the exhausted FOR_ITER leaves for END_FOR to pop
+            self.stack_inc();
             self.emit_op(Op::END_FOR, 0);
+            self.stack_dec();
         }
         match self.opcode_set.features().loop_exit {
             LoopExit::ForIter | LoopExit::EndFor => {}
@@ -2834,8 +2843,8 @@ impl PyCodeGenerator {
             self.emit_simple_block(lambda.body);
             // If we move on to the next arm, the stack size will increase
             // so `self.stack_dec();` for now (+1 at the end).
-            self.stack_dec();
             self.emit_jump(Op::JUMP_FORWARD, end);
+            self.stack_dec();
             // a guard that fails goes on to the next arm
             if let Some(next_arm) = next_arm {
                 self.bind(next_arm);

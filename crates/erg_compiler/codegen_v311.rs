@@ -54,14 +54,15 @@ impl PyCodeGenerator {
             // `LOAD_SPECIAL` pushes a dunder together with its receiver, so the
             // two SWAPs bury the manager under `__exit__` before `__enter__` is
             // called on it.
+            // three above the manager at the peak
+            self.stack_inc_n(3);
             self.emit_op(Op::COPY, 1);
             self.emit_op(Op::LOAD_SPECIAL, 1); // __exit__
             self.emit_op(Op::SWAP, 2);
             self.emit_op(Op::SWAP, 3);
             self.emit_op(Op::LOAD_SPECIAL, 0); // __enter__
-            // three above the manager at the peak, back to one net -- the two
-            // `stack_inc_n(2)` below covers, as it does for `BEFORE_WITH`
-            self.stack_inc_n(3);
+            // back to one net -- the `stack_inc_n(2)` below covers, as it does
+            // for `BEFORE_WITH`
             self.emit_precall_and_call(0);
             self.stack_dec_n(2);
         } else {

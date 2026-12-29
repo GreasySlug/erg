@@ -29,7 +29,9 @@ use crate::hir::{
     Identifier, Lambda, List, Literal, NonDefaultParamSignature, Params, PatchDef, ReDef, Record,
     Set, Signature, Tuple, UnaryOp,
 };
-use crate::link_hir::{HIRLinker, IMPORT_LOCAL, IMPORT_MODULE, RUNTIME_MODULE, SeparateModule};
+use crate::link_hir::{
+    HIRLinker, IMPORT_LOCAL, IMPORT_MODULE, MAIN_MODULE, RUNTIME_MODULE, SeparateModule,
+};
 use crate::module::SharedCompilerResource;
 use crate::ty::typaram::OpKind;
 use crate::ty::value::{GenTypeObj, ValueObj};
@@ -672,6 +674,14 @@ impl PyScriptGenerator {
             });
         }
         let mut script = self.transpile(main);
+        // Before it imports them. It is `__main__` only if it is what is run.
+        let main_module = format!("\"{package}.{MAIN_MODULE}\"");
+        if files.iter().any(|file| file.code.contains(&main_module)) {
+            script.code = format!(
+                "__import__(\"sys\").modules[{main_module}] = __import__(\"sys\").modules[__name__]\n{}",
+                script.code
+            );
+        }
         loaded_mods.extend(self.loaded_mods.iter().copied());
         if !loaded_mods.is_empty() {
             let mut code = String::new();

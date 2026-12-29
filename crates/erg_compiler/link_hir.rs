@@ -46,6 +46,10 @@ pub(crate) const IMPORT_LOCAL: &str = "import_local__";
 /// of a transpiled program.
 pub(crate) const RUNTIME_MODULE: &str = "_runtime";
 
+/// The name in the package under which the modules of a transpiled program import the main
+/// one. There is no such file: the main module enters itself into `sys.modules`.
+pub(crate) const MAIN_MODULE: &str = "_main";
+
 /// Where Python finds a module.
 #[derive(Debug)]
 enum PyModulePath {
@@ -99,6 +103,7 @@ impl SeparateModules {
         let is_taken = |name: &str| {
             // the file system may not tell the cases apart
             name.eq_ignore_ascii_case(RUNTIME_MODULE)
+                || name.eq_ignore_ascii_case(MAIN_MODULE)
                 || self.names.values().any(|n| n.eq_ignore_ascii_case(name))
         };
         let name = std::iter::once(base.clone())
@@ -108,6 +113,13 @@ impl SeparateModules {
         let name = Str::from(name);
         self.names.insert(path.to_path_buf(), name.clone());
         name
+    }
+
+    fn import(&self, name: &str, line: u32) -> Expr {
+        let full_name = format!("\"{}.{name}\"", self.package);
+        let token = Token::new_fake(TokenKind::StrLit, full_name, line, 0, 0);
+        let import = Accessor::public_with_line(Str::ever(IMPORT_MODULE), line);
+        Expr::Accessor(import).call1(Expr::from(Literal::try_from(token).unwrap()))
     }
 }
 
@@ -157,6 +169,8 @@ pub struct HIRLinker<'a> {
     separate: Option<Rc<RefCell<SeparateModules>>>,
     /// The directory of the main module, which is on `sys.path`
     main_dir: PathBuf,
+    /// `None` if the main module is not a file
+    main_path: Option<PathBuf>,
     fresh_gen: SharedFreshNameGenerator,
 }
 
@@ -169,6 +183,7 @@ impl<'a> HIRLinker<'a> {
             current: None,
             separate: None,
             main_dir: canonicalize(&cfg.input.dir()),
+            main_path: cfg.input.path().canonicalize().ok(),
             fresh_gen: SharedFreshNameGenerator::new("hir_linker"),
         }
     }
@@ -181,6 +196,7 @@ impl<'a> HIRLinker<'a> {
             current: None,
             separate: self.separate.clone(),
             main_dir: self.main_dir.clone(),
+            main_path: self.main_path.clone(),
             fresh_gen: self.fresh_gen.clone(),
         }
     }
@@ -542,6 +558,10 @@ impl<'a> HIRLinker<'a> {
         if let Some(module) = &self.current {
             return module.clone();
         }
+        Self::module_of_name()
+    }
+
+    fn module_of_name() -> Expr {
         let __import__ = Identifier::static_public("__import__");
         let __name__ = Identifier::static_public("__name__");
         Expr::from(__import__).call1(Expr::from(__name__))
@@ -589,6 +609,12 @@ impl<'a> HIRLinker<'a> {
             *expr = self.self_module();
             return;
         }
+        // The main module is running already, and what is linked into it has its `__name__`
+        let is_main = self.main_path.is_some() && path.canonicalize().ok() == self.main_path;
+        if is_main && self.separate.is_none() {
+            *expr = Self::module_of_name();
+            return;
+        }
         // In the case of REPL, entries cannot be used up
         let hir_cfg = if self.cfg.input.is_repl() {
             self.mod_cache
@@ -600,6 +626,10 @@ impl<'a> HIRLinker<'a> {
                 .and_then(|entry| entry.hir.map(|hir| (hir, entry.module.context.cfg.clone())))
         };
         if let Some(separate) = &self.separate {
+            if is_main {
+                *expr = separate.borrow().import(MAIN_MODULE, line);
+                return;
+            }
             let is_known = separate.borrow().names.get(&path).is_some();
             if hir_cfg.is_none() && !is_known {
                 log!(err "{expr}");
@@ -615,10 +645,7 @@ impl<'a> HIRLinker<'a> {
                 };
                 separate.borrow_mut().modules.push(module);
             }
-            let full_name = format!("\"{}.{name}\"", separate.borrow().package);
-            let token = Token::new_fake(TokenKind::StrLit, full_name, line, 0, 0);
-            let import = Accessor::public_with_line(Str::ever(IMPORT_MODULE), line);
-            *expr = Expr::Accessor(import).call1(Expr::from(Literal::try_from(token).unwrap()));
+            *expr = separate.borrow().import(&name, line);
             return;
         }
         let Expr::Call(call) = expr else {

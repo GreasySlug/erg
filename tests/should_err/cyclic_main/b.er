@@ -1,0 +1,2 @@
+a = import "./main"
+.y = a.x

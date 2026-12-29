@@ -1071,6 +1071,11 @@ fn exec_import_cyclic_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_import_cyclic_main_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/cyclic_main/main.er", 0, 1)
+}
+
+#[test]
 fn exec_import_cyclic_eager_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/cyclic_eager/import.er", 0, 5)
 }

@@ -339,6 +339,14 @@ cached HIR once one is called. Of builtins only the names matter (`CALLERS`, `LA
 followed: functions kept in a variable, a collection or an attribute before they are called, and
 those passed to Python functions.
 
+The main module can be in a cycle too. It goes by the path the user gave (`main.er`), while an
+`import` resolves to a full path, so what an `import` was resolved to is passed through
+`SharedModuleNames::path_of`: otherwise the main module is loaded once more, as another module.
+At run time it is running already, and is never linked in: `import "main"` is
+`__import__(__name__)` in the one `.pyc`, and `main_erg._main` in transpiled modules, which
+`main.py` enters into `sys.modules` itself. Its name is `<module>`, also in the names of its
+types, and is only found among the modules around (`get_namespace`).
+
 ### The transpiler's scopes
 
 A multi-line `if` (a `match`, a lambda of several chunks, a multi-chunk definition) is

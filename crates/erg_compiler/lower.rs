@@ -5442,6 +5442,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let mut builder = GenericHIRBuilder::<A>::new_submodule(mod_ctx, &mod_name);
         builder.lowerer.module.context.cfg.input = inline.input.clone();
         builder.cfg_mut().input = inline.input.clone();
+        builder.lowerer.module.context.init_module_consts();
         let mode = if path.to_string_lossy().ends_with(".d.er") {
             "declare"
         } else {

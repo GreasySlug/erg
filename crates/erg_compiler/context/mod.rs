@@ -1431,21 +1431,17 @@ impl Context {
     }
 
     pub(crate) fn get_module(&self) -> Option<&Context> {
-        self.get_outer()
-            .and_then(|outer| {
-                if outer.kind == ContextKind::Module {
-                    Some(outer)
-                } else {
-                    outer.get_module()
-                }
-            })
-            .or_else(|| {
-                if self.kind == ContextKind::Module {
-                    Some(self)
-                } else {
-                    None
-                }
-            })
+        match self.get_outer() {
+            // The scope of `x = import "..."` is of this kind too, and it is in the module that
+            // imports. So is a module in an import cycle, but that is another file.
+            Some(outer)
+                if self.kind != ContextKind::Module
+                    || outer.module_path() == self.module_path() =>
+            {
+                outer.get_module()
+            }
+            _ => (self.kind == ContextKind::Module).then_some(self),
+        }
     }
 
     pub(crate) fn get_module_from_stack(&self, path: &NormalizedPathBuf) -> Option<&Context> {

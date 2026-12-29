@@ -94,6 +94,14 @@ impl Context {
         self.mod_cache().get(path).is_some() || self.py_mod_cache().get(path).is_some()
     }
 
+    /// The path the module that an `import` was resolved to goes by
+    pub(crate) fn path_of_module(&self, resolved: PathBuf) -> PathBuf {
+        match &self.shared {
+            Some(shared) => shared.names.path_of(resolved),
+            None => resolved,
+        }
+    }
+
     /// Get the context of the module. If it was in analysis, wait until analysis is complete and join the thread.
     /// If you only want to know if the module is registered, use `mod_registered`.
     pub(crate) fn get_mod_with_path(&self, path: &Path) -> Option<&Context> {
@@ -4969,6 +4977,11 @@ impl Context {
             return self.get_builtins();
         } else if &namespace[..] == "module" || namespace.is_empty() {
             return self.get_module();
+        }
+        // The main module has no other name. What imports it is checked in the middle of it.
+        if &namespace[..] == "<module>" {
+            let mut outers = std::iter::successors(Some(self), |ctx| ctx.get_outer());
+            return outers.find(|ctx| ctx.kind.is_module() && &ctx.name == namespace);
         }
         self.get_mod_with_path(self.get_namespace_path(namespace)?.as_path())
     }

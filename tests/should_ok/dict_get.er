@@ -1,0 +1,11 @@
+d = {"a": 1, "b": 2}
+x = d.get("z")
+assert x == None
+assert d.get("a") == 1
+e = {1: "a", 2: "b"}
+assert e.get(3, "c") == "c"
+f = {"a": 1, "b": "x"}
+k as Str = "a"
+print! f.get(k)
+print! f.get("a")
+print! f.get("z", 0)

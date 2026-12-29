@@ -463,6 +463,11 @@ fn exec_and_or_narrowing() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_dict_get() -> Result<(), ()> {
+    expect_success("tests/should_ok/dict_get.er", 0)
+}
+
+#[test]
 fn exec_closure_over_params_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/closure_over_params.er", 0, 1)
 }

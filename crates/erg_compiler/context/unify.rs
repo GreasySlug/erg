@@ -717,6 +717,35 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
                     self.sub_unify_tp(sub_value, sup_value, _variance, allow_divergence)?;
                     return Ok(());
                 }
+                // `d.get(x)` of `d = {"a": 1, "b": "x"}`: the `{K: V}` of a method is to
+                // take all the entries at once, not one and then what is left
+                let as_var = |tp: &TyParam| {
+                    <&Type>::try_from(tp)
+                        .ok()
+                        .filter(|t| t.is_unbound_var())
+                        .cloned()
+                };
+                if sub.len() > 1 && sup.len() == 1 {
+                    let (sup_key, sup_value) = sup.iter().next().unwrap();
+                    if let (Some(key_var), Some(value_var)) = (as_var(sup_key), as_var(sup_value)) {
+                        let mut key_t = Type::Never;
+                        let mut value_t = Type::Never;
+                        for (k, v) in sub.iter() {
+                            let k = self.ctx.convert_tp_into_type(k.clone());
+                            let v = self.ctx.convert_tp_into_type(v.clone());
+                            let (Ok(k), Ok(v)) = (k, v) else {
+                                key_t = Type::Obj;
+                                value_t = Type::Obj;
+                                break;
+                            };
+                            key_t = self.ctx.union(&key_t, &k.derefine());
+                            value_t = self.ctx.union(&value_t, &v.derefine());
+                        }
+                        self.sub_unify(&key_t, &key_var)?;
+                        self.sub_unify(&value_t, &value_var)?;
+                        return Ok(());
+                    }
+                }
                 for (sub_k, sub_v) in sub.iter() {
                     if let Some(sup_v) = sup
                         .linear_get(sub_k)

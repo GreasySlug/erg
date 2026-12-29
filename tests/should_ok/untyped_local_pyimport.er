@@ -10,3 +10,16 @@ print! f("ok")
 if! False:
     do!:
         print! _empty.x
+
+# a method of such a value is called by its name
+assert str(m.NAME.upper()) == "N"
+k = m.K(3)
+assert str(k.get()) == "3"
+assert str(k.add(1, y := 2)) == "6"
+assert str(m.K(4).get()) == "4"
+l = m.mk()
+discard l.append! 1
+discard l.append 2
+assert str(l) == "[1, 2]"
+up(o: Obj) = o.upper()
+assert str(up("a")) == "A"

@@ -1513,7 +1513,9 @@ impl Context {
                 ..VarInfo::default()
             });
         }
-        // Obj(args) -> Obj: untyped Python value used as callable
+        // Obj(args) -> Obj: untyped Python value used as callable.
+        // This is what a method of it gets too (`o.upper()`), and that is public: with the
+        // private default it was compiled to `::upper`, a name no object has.
         if *obj.ref_t() == Type::Obj {
             return Ok(VarInfo {
                 t: Type::Subr(SubrType::new(
@@ -1524,7 +1526,11 @@ impl Context {
                     Some(ParamTy::Pos(ref_(Obj))),
                     Obj,
                 )),
-                ..VarInfo::default()
+                // and it has the name Python knows: `l.append! 1` calls `append`
+                py_name: attr_name
+                    .as_ref()
+                    .map(|attr| Str::rc(attr.inspect().trim_end_matches('!'))),
+                ..VarInfo::const_default_public()
             });
         }
         if let Some(attr_name) = attr_name.as_ref() {
@@ -1579,7 +1585,9 @@ impl Context {
                 ..VarInfo::default()
             });
         }
-        // Obj(args) -> Obj: untyped Python value used as callable
+        // Obj(args) -> Obj: untyped Python value used as callable.
+        // This is what a method of it gets too (`o.upper()`), and that is public: with the
+        // private default it was compiled to `::upper`, a name no object has.
         if *obj.ref_t() == Type::Obj {
             return Ok(VarInfo {
                 t: Type::Subr(SubrType::new(
@@ -1590,7 +1598,11 @@ impl Context {
                     Some(ParamTy::Pos(ref_(Obj))),
                     Obj,
                 )),
-                ..VarInfo::default()
+                // and it has the name Python knows: `l.append! 1` calls `append`
+                py_name: attr_name
+                    .as_ref()
+                    .map(|attr| Str::rc(attr.inspect().trim_end_matches('!'))),
+                ..VarInfo::const_default_public()
             });
         }
         if let Some(attr_name) = attr_name.as_ref() {

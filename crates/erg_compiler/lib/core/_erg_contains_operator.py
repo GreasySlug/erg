@@ -1,11 +1,14 @@
 from _erg_range import Range
 from _erg_result import is_ok
 from _erg_type import (
+    MutType,
     StructuralType,
     UnionType,
     _is_type_record,
     _isinstance,
     _record_fields,
+    is_builtin_cell,
+    is_narrower_cell,
     is_type,
 )
 
@@ -44,8 +47,14 @@ def contains_operator(y, elem) -> bool:
         return any(contains_operator(t, elem) for t in y.__args__)
     # 1 in Int
     elif is_type(y):
-        if _isinstance(elem, y):
+        if _isinstance(elem, y) or is_narrower_cell(elem, y):
             return True
+        # `1` can be made an `Int!`, but it is none
+        elif isinstance(y, type) and issubclass(y, MutType):
+            return False
+        # an `Int!` is an `Int`
+        elif is_builtin_cell(elem):
+            return contains_operator(y, elem.value)
         elif hasattr(y, "generic_try_new"):
             return is_ok(y.generic_try_new(elem, y))
         elif hasattr(y, "try_new") and is_ok(y.try_new(elem)):

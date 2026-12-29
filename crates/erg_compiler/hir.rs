@@ -3078,8 +3078,9 @@ pub fn mutable_cast_class(target: &Type, value_t: &Type) -> Option<&'static str>
     (value_t.derefine().qual_name() != target.derefine().qual_name()).then_some(class)
 }
 
-/// The builtin cells that hold numbers, from the narrowest to the widest
-const NUM_CELLS: [&str; 5] = ["BoolMut", "NatMut", "IntMut", "RatioMut", "FloatMut"];
+/// The builtin cells that are subtypes of one another, from the narrowest to the widest.
+/// `Ratio!` is related to none of them.
+const NUM_CELLS: [&str; 4] = ["BoolMut", "NatMut", "IntMut", "FloatMut"];
 
 /// How a value is made one of a wider type at run time, where its class is not known
 /// beforehand (see `_erg_type.py`)

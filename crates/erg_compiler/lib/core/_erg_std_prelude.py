@@ -5,7 +5,7 @@
 
 from numbers import Rational
 
-from _erg_bool import Bool
+from _erg_bool import Bool, BoolMut
 from _erg_bytes import Bytes
 from _erg_contains_operator import contains_operator
 from _erg_dict import Dict

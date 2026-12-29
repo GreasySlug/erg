@@ -1,9 +1,7 @@
 use erg_common::error::{ErrorCore, ErrorKind, Location, SubMessage};
 use erg_common::io::Input;
 use erg_common::switch_lang;
-use erg_common::traits::NoTypeDisplay;
 use erg_compiler::error::CompileWarning;
-use erg_compiler::hir::Expr;
 
 pub(crate) fn too_many_params(input: Input, caused_by: String, loc: Location) -> CompileWarning {
     CompileWarning::new(
@@ -24,7 +22,7 @@ pub(crate) fn tautology(
     errno: usize,
     caused_by: String,
     loc: Location,
-    expr: Expr,
+    expr: String,
 ) -> CompileWarning {
     let msg = switch_lang!(
             "japanese" => "比較演算子が冗長です",
@@ -34,10 +32,10 @@ pub(crate) fn tautology(
     )
     .to_string();
     let hint = switch_lang!(
-            "japanese" => format!("より簡潔に書きましょう: {}", expr.to_string_notype()),
-            "simplified_chinese" => format!("更简洁地写作: {}", expr.to_string_notype()),
-            "traditional_chinese" => format!("寫作更簡潔: {}", expr.to_string_notype()),
-            "english" => format!("write more succinctly: {}", expr.to_string_notype()),
+            "japanese" => format!("より簡潔に書きましょう: {}", expr),
+            "simplified_chinese" => format!("更简洁地写作: {}", expr),
+            "traditional_chinese" => format!("寫作更簡潔: {}", expr),
+            "english" => format!("write more succinctly: {}", expr),
     )
     .to_string();
     CompileWarning::new(
@@ -58,7 +56,7 @@ pub(crate) fn contradiction(
     errno: usize,
     caused_by: String,
     loc: Location,
-    expr: Expr,
+    expr: String,
 ) -> CompileWarning {
     let msg = switch_lang!(
             "japanese" => "この比較は常に偽になります",
@@ -68,10 +66,10 @@ pub(crate) fn contradiction(
     )
     .to_string();
     let hint = switch_lang!(
-            "japanese" => format!("`{}` は自身と等しいので、この条件は決して成立しません", expr.to_string_notype()),
-            "simplified_chinese" => format!("`{}` 等于自身, 因此该条件永远不成立", expr.to_string_notype()),
-            "traditional_chinese" => format!("`{}` 等於自身, 因此該條件永遠不成立", expr.to_string_notype()),
-            "english" => format!("`{}` is equal to itself, so this condition never holds", expr.to_string_notype()),
+            "japanese" => format!("`{}` は自身と等しいので、この条件は決して成立しません", expr),
+            "simplified_chinese" => format!("`{}` 等于自身, 因此该条件永远不成立", expr),
+            "traditional_chinese" => format!("`{}` 等於自身, 因此該條件永遠不成立", expr),
+            "english" => format!("`{}` is equal to itself, so this condition never holds", expr),
     )
     .to_string();
     CompileWarning::new(
@@ -126,7 +124,7 @@ pub(crate) fn double_negation(
     errno: usize,
     caused_by: String,
     loc: Location,
-    expr: Expr,
+    expr: String,
 ) -> CompileWarning {
     let msg = switch_lang!(
             "japanese" => "二重否定は冗長です",
@@ -136,10 +134,10 @@ pub(crate) fn double_negation(
     )
     .to_string();
     let hint = switch_lang!(
-            "japanese" => format!("より簡潔に書きましょう: {}", expr.to_string_notype()),
-            "simplified_chinese" => format!("更简洁地写作: {}", expr.to_string_notype()),
-            "traditional_chinese" => format!("寫作更簡潔: {}", expr.to_string_notype()),
-            "english" => format!("write more succinctly: {}", expr.to_string_notype()),
+            "japanese" => format!("より簡潔に書きましょう: {}", expr),
+            "simplified_chinese" => format!("更简洁地写作: {}", expr),
+            "traditional_chinese" => format!("寫作更簡潔: {}", expr),
+            "english" => format!("write more succinctly: {}", expr),
     )
     .to_string();
     CompileWarning::new(
@@ -189,7 +187,7 @@ pub(crate) fn too_many_instance_attributes(
 }
 
 pub(crate) fn true_comparison(
-    expr: &Expr,
+    expr: String,
     input: Input,
     caused_by: String,
     loc: Location,
@@ -199,7 +197,7 @@ pub(crate) fn true_comparison(
             vec![SubMessage::ambiguous_new(
                 loc,
                 vec![],
-                Some(format!("just write: {}", expr.to_string_notype())),
+                Some(format!("just write: {}", expr)),
             )],
             "equality checks against True are redundant".to_string(),
             0,
@@ -212,7 +210,7 @@ pub(crate) fn true_comparison(
 }
 
 pub(crate) fn false_comparison(
-    expr: &Expr,
+    expr: String,
     input: Input,
     caused_by: String,
     loc: Location,
@@ -222,7 +220,7 @@ pub(crate) fn false_comparison(
             vec![SubMessage::ambiguous_new(
                 loc,
                 vec![],
-                Some(format!("just write: not {}", expr.to_string_notype())),
+                Some(format!("just write: not {}", expr)),
             )],
             "equality checks against False are redundant".to_string(),
             0,

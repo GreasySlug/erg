@@ -25,7 +25,7 @@ impl Linter {
                 line!() as usize,
                 self.caused_by(),
                 call.loc(),
-                operand.expr.clone(),
+                self.source_of(&operand.expr),
             ));
         }
         self.check_recursively(&Self::lint_double_negation, expr);

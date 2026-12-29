@@ -12,7 +12,7 @@
 //! whose `body` is a `Block`. A diverging expression (`return`/`panic`/…) has
 //! type `Never`.
 
-use erg_common::traits::{Locational, NoTypeDisplay, Stream};
+use erg_common::traits::{Locational, Stream};
 
 use erg_compiler::hir::{Block, Call, Expr};
 use erg_compiler::ty::{HasType, Type, ValueObj};
@@ -32,14 +32,14 @@ impl Linter {
                     line!() as usize,
                     self.caused_by(),
                     call.loc(),
-                    block_suggestion(then_blk),
+                    self.block_suggestion(then_blk),
                 ));
             } else if let (Some(then_b), Some(else_b)) =
                 (single_bool(then_blk), single_bool(else_blk))
             {
                 // `if cond, do(True), do(False)` → `cond`
                 // `if cond, do(False), do(True)` → `not cond`
-                let cond = cond.to_string_notype();
+                let cond = self.source_of(cond);
                 let suggestion = match (then_b, else_b) {
                     (true, false) => cond,
                     (false, true) => format!("not ({cond})"),
@@ -131,9 +131,11 @@ fn single_bool(block: &Block) -> Option<bool> {
 }
 
 /// A human-readable rendering of a branch body for the warning hint.
-fn block_suggestion(block: &Block) -> String {
-    match block.iter().next() {
-        Some(expr) if block.len() == 1 => expr.to_string_notype(),
-        _ => "the branch body".to_string(),
+impl Linter {
+    fn block_suggestion(&self, block: &Block) -> String {
+        match block.iter().next() {
+            Some(expr) if block.len() == 1 => self.source_of(expr),
+            _ => "the branch body".to_string(),
+        }
     }
 }

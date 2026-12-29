@@ -3,10 +3,10 @@ mod traverse;
 mod warn;
 
 use erg_common::config::ErgConfig;
-use erg_common::error::MultiErrorDisplay;
+use erg_common::error::{Location, MultiErrorDisplay};
 use erg_common::io::Input;
 use erg_common::log;
-use erg_common::traits::{ExitStatus, New, Runnable, Stream};
+use erg_common::traits::{ExitStatus, Locational, New, NoTypeDisplay, Runnable, Stream};
 
 use erg_compiler::artifact::{Buildable, ErrorArtifact};
 use erg_compiler::build_package::PackageBuilder;
@@ -19,6 +19,8 @@ pub struct Linter {
     pub cfg: ErgConfig,
     builder: PackageBuilder,
     warns: CompileWarnings,
+    /// The text being linted, for quoting it in hints (`source_of`).
+    src: String,
 }
 
 impl Default for Linter {
@@ -34,6 +36,7 @@ impl New for Linter {
             builder: PackageBuilder::new(cfg.copy(), shared),
             cfg,
             warns: CompileWarnings::empty(),
+            src: String::new(),
         }
     }
 }
@@ -106,6 +109,35 @@ impl Linter {
         self.builder.input().clone()
     }
 
+    /// `expr` as the user wrote it, for a hint: `x > y`, not the HIR's
+    /// `` `>`(::x, ::y) ``.
+    ///
+    /// Cut out of the source by the location of `expr`. Where that is not
+    /// possible (the expression spans several lines, or was generated and has no
+    /// place in the source), the HIR notation is the fallback.
+    pub(crate) fn source_of<E: Locational + NoTypeDisplay>(&self, expr: &E) -> String {
+        self.slice_source(expr.loc())
+            .unwrap_or_else(|| expr.to_string_notype())
+    }
+
+    fn slice_source(&self, loc: Location) -> Option<String> {
+        let (ln_begin, ln_end) = (loc.ln_begin()?, loc.ln_end()?);
+        let (col_begin, col_end) = (loc.col_begin()?, loc.col_end()?);
+        if ln_begin != ln_end || ln_begin == 0 || col_begin >= col_end {
+            return None;
+        }
+        let line = self.src.lines().nth(ln_begin as usize - 1)?;
+        // columns count `char`s
+        let text: String = line
+            .chars()
+            .skip(col_begin as usize)
+            .take((col_end - col_begin) as usize)
+            .collect();
+        let complete = text.chars().count() == (col_end - col_begin) as usize;
+        let text = text.trim();
+        (complete && !text.is_empty()).then(|| text.to_string())
+    }
+
     /// Whether `name` resolves to a built-in in the module scope.
     ///
     /// `get_var_info` falls back to the builtins context, so a name that is not
@@ -123,6 +155,7 @@ impl Linter {
     }
 
     pub fn lint_from_string(&mut self, src: String) -> Result<CompileWarnings, ErrorArtifact> {
+        self.src.clone_from(&src);
         let art = self.builder.build(src, "exec")?;
         self.warns.extend(art.warns);
         let warns = self.lint(&art.object);

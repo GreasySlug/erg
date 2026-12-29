@@ -13,6 +13,7 @@ use erg_compiler::ty::{HasType, Type, ValueObj};
 use erg_parser::token::TokenKind;
 
 use crate::Linter;
+use crate::rules::effect::expr_has_effect;
 use crate::warn::{
     contradiction, false_comparison, nat_bound_comparison, tautology, true_comparison,
 };
@@ -30,14 +31,16 @@ impl Linter {
             if let Some(is_tautology) = kind {
                 let lhs = binop.lhs.as_ref();
                 let rhs = binop.rhs.as_ref();
-                if lhs == rhs {
+                // Two calls of a procedure are not the same value:
+                // `random.randint!(1, 6) != random.randint!(1, 6)`.
+                if lhs == rhs && !expr_has_effect(lhs) {
                     let warn = if is_tautology {
                         tautology(
                             self.input(),
                             line!() as usize,
                             self.caused_by(),
                             binop.loc(),
-                            lhs.clone(),
+                            self.source_of(lhs),
                         )
                     } else {
                         contradiction(
@@ -45,7 +48,7 @@ impl Linter {
                             line!() as usize,
                             self.caused_by(),
                             binop.loc(),
-                            lhs.clone(),
+                            self.source_of(lhs),
                         )
                     };
                     self.warns.push(warn);
@@ -81,8 +84,17 @@ impl Linter {
                     self.lint_bool_comparison(&binop.rhs);
                     return;
                 };
-                let warn = func(expr, self.input(), self.caused_by(), binop.loc());
-                self.warns.push(warn);
+                // `o == True` with `o: Int or Bool` is not `o`: `1 == True` is
+                // `True`, and `2 == True` is `False` while `2` is truthy.
+                if is_bool(expr.ref_t()) {
+                    // `not a and b` would be `(not a) and b`
+                    let text = match expr {
+                        Expr::BinOp(_) => format!("({})", self.source_of(expr)),
+                        _ => self.source_of(expr),
+                    };
+                    let warn = func(text, self.input(), self.caused_by(), binop.loc());
+                    self.warns.push(warn);
+                }
                 self.lint_bool_comparison(&binop.lhs);
                 self.lint_bool_comparison(&binop.rhs);
             }
@@ -126,6 +138,16 @@ impl Linter {
             }
         }
         self.check_recursively(&Self::lint_absurd_comparison, expr);
+    }
+}
+
+/// Whether `t` is `Bool` (or a refinement of it, or the `Bool` a comparison
+/// gives, which carries what it narrows).
+fn is_bool(t: &Type) -> bool {
+    match t {
+        Type::Bool | Type::Guard(_) => true,
+        Type::Refinement(refine) => is_bool(refine.t.as_ref()),
+        _ => false,
     }
 }
 

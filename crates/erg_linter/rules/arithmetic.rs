@@ -4,7 +4,7 @@
 //! - `erasing_op`: `x * 0` (analogous to `clippy::erasing_op`).
 //! - `modulo_one`: `x % 1` (analogous to `clippy::modulo_one`).
 
-use erg_common::traits::{Locational, NoTypeDisplay, Stream};
+use erg_common::traits::{Locational, Stream};
 
 use erg_compiler::hir::{BinOp, Expr};
 use erg_compiler::ty::{HasType, Type, ValueObj};
@@ -29,12 +29,24 @@ impl Linter {
         let rhs_val = num_literal_value(rhs);
         match binop.op.kind {
             // `x + 0` / `0 + x` / `x - 0` are just `x`.
-            TokenKind::Plus if rhs_val == Some(0.0) => self.warn_identity(binop, lhs),
-            TokenKind::Plus if lhs_val == Some(0.0) => self.warn_identity(binop, rhs),
-            TokenKind::Minus if rhs_val == Some(0.0) => self.warn_identity(binop, lhs),
+            // Numbers only, like the rest: a class implements `+` as it likes
+            // (`C|<: Add(Int)|`), `"a" * 1` is not known to be `"a"` by this rule.
+            TokenKind::Plus if rhs_val == Some(0.0) && is_numeric(lhs.ref_t()) => {
+                self.warn_identity(binop, lhs)
+            }
+            TokenKind::Plus if lhs_val == Some(0.0) && is_numeric(rhs.ref_t()) => {
+                self.warn_identity(binop, rhs)
+            }
+            TokenKind::Minus if rhs_val == Some(0.0) && is_numeric(lhs.ref_t()) => {
+                self.warn_identity(binop, lhs)
+            }
             // `x * 1` / `1 * x` are just `x`; `x * 0` / `0 * x` are `0` (numeric only).
-            TokenKind::Star if rhs_val == Some(1.0) => self.warn_identity(binop, lhs),
-            TokenKind::Star if lhs_val == Some(1.0) => self.warn_identity(binop, rhs),
+            TokenKind::Star if rhs_val == Some(1.0) && is_numeric(lhs.ref_t()) => {
+                self.warn_identity(binop, lhs)
+            }
+            TokenKind::Star if lhs_val == Some(1.0) && is_numeric(rhs.ref_t()) => {
+                self.warn_identity(binop, rhs)
+            }
             TokenKind::Star
                 if (rhs_val == Some(0.0) && is_numeric(lhs.ref_t()))
                     || (lhs_val == Some(0.0) && is_numeric(rhs.ref_t())) =>
@@ -65,7 +77,7 @@ impl Linter {
             line!() as usize,
             self.caused_by(),
             binop.loc(),
-            kept.to_string_notype(),
+            self.source_of(kept),
         ));
     }
 }
@@ -88,8 +100,9 @@ fn num_literal_value(expr: &Expr) -> Option<f64> {
 
 /// Whether `t` is a numeric type, looking through refinements.
 ///
-/// Used to gate `* 0` / `% 1`, which only reduce to `0` for numbers
-/// (`list * 0` is `[]`, `str * 0` is `""`).
+/// Every rule here is gated on it: `* 0` / `% 1` only reduce to `0` for numbers
+/// (`list * 0` is `[]`, `str * 0` is `""`), and `+ 0` is only known to change
+/// nothing for them (a class may implement `Add(Int)` any way it likes).
 fn is_numeric(t: &Type) -> bool {
     match t {
         Type::Int | Type::Nat | Type::Ratio | Type::Float | Type::Bool => true,

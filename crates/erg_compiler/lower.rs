@@ -4493,16 +4493,37 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                             // What is called through the superclass is this one, so it
                             // has to take what that one takes and return what it returns.
                             // Only methods: `new` belongs to the class it is called on.
-                            let expected = sup_vi.t.clone().replace(&sup.typ, class);
+                            // The superclass in the signature is either `Self` (the
+                            // subclass here) or the superclass as such (`zero(self): Base`),
+                            // and the type no longer says which: either is accepted.
+                            let mut as_self = sup_vi.t.clone().replace(&sup.typ, class);
+                            let mut as_written = sup_vi.t.clone();
+                            if let Type::Subr(subr) = &mut as_written
+                                && let Some(slf) = subr.non_default_params.first_mut()
+                            {
+                                *slf.typ_mut() = slf.typ().clone().replace(&sup.typ, class);
+                            }
+                            // A return type that was inferred is the value itself
+                            // (`name self = "animal"` returns `{"animal"}`): it says
+                            // nothing of what an override may return.
+                            for expected in [&mut as_self, &mut as_written] {
+                                if let Some(ret) = expected.mut_return_t()
+                                    && ret.is_refinement()
+                                {
+                                    *ret = Type::Obj;
+                                }
+                            }
                             let is_method = |t: &Type| t.self_t().is_some();
                             let context = &self.module.context;
                             // `__add__` of `Add(Str)` is not what one of `Add(Nat)` overrides
                             if sup_vi.impl_of() == impl_trait
                                 && is_method(&vi.t)
-                                && is_method(&expected)
-                                && !context.supertype_of(&expected, &vi.t)
+                                && is_method(&as_self)
+                                && !context.supertype_of(&as_self, &vi.t)
+                                && !context.supertype_of(&as_written, &vi.t)
                             {
-                                let hint = context.get_simple_type_mismatch_hint(&expected, &vi.t);
+                                let expected = &as_self;
+                                let hint = context.get_simple_type_mismatch_hint(expected, &vi.t);
                                 self.errs.push(LowerError::trait_member_type_error(
                                     self.cfg.input.clone(),
                                     line!() as usize,

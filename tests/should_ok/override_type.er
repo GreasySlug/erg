@@ -1,0 +1,31 @@
+@Inheritable
+Base = Class { .x = Int }
+Base.
+    # the superclass as such, not `Self`
+    zero(self): Base = Base.new { .x = self.x - self.x }
+    # no return type is written: what is inferred is the value
+    name self = "base"
+    items self = [1, 2]
+    double(self): Int = self.x * 2
+
+Kid = Inherit Base
+Kid.
+    @Override
+    zero(self): Base = Base.new { .x = 0 * self.x }
+    @Override
+    name self = "kid"
+    @Override
+    items self = [3]
+    @Override
+    double(self): Nat = 4
+
+k = Kid.new { .x = 3 }
+assert k.zero().x == 0
+assert k.name() == "kid"
+assert k.items() == [3]
+assert k.double() == 4
+
+MyStr = Inherit Str
+MyStr.
+    @Override
+    upper(self): Str = "UP"

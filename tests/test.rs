@@ -438,6 +438,11 @@ fn exec_pattern_class() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_override_type() -> Result<(), ()> {
+    expect_success("tests/should_ok/override_type.er", 6)
+}
+
+#[test]
 fn exec_rest_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/rest_pattern.er", 0)
 }

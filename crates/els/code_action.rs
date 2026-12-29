@@ -197,15 +197,14 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         let visitor = self.get_visitor(&uri)?;
         // See `gen_extract_action`: `resolve` needs this back.
         let data = serde_json::to_value(params.clone()).ok()?;
-        let title = match visitor.get_min_expr(params.range.start)? {
-            Expr::Def(def) if def.sig.is_subr() => "Inline function",
-            Expr::Def(_) => "Inline variable",
-            Expr::Accessor(acc) if acc.ref_t().is_subr() => "Inline function",
-            Expr::Accessor(_) => "Inline variable",
+        // Functions cannot be inlined yet, so nothing is offered for them.
+        match visitor.get_min_expr(params.range.start)? {
+            Expr::Def(def) if !def.sig.is_subr() => {}
+            Expr::Accessor(acc) if !acc.ref_t().is_subr() => {}
             _ => return None,
-        };
+        }
         Some(CodeAction {
-            title: title.to_string(),
+            title: "Inline variable".to_string(),
             kind: Some(CodeActionKind::REFACTOR_INLINE),
             data: Some(data),
             ..Default::default()
@@ -250,19 +249,18 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
         params: CodeActionParams,
     ) -> ELSResult<Option<CodeActionResponse>> {
         self.send_log(format!("code action requested: {params:?}"))?;
-        let result = match params
-            .context
-            .only
-            .as_ref()
-            .and_then(|kinds| kinds.first().map(|s| s.as_str()))
-        {
-            Some("quickfix") => self.send_quick_fix(&params)?,
-            None => self.send_normal_action(&params)?,
-            Some(other) => {
-                self.send_log(format!("Unknown code action requested: {other}"))?;
-                vec![]
-            }
-        };
+        let mut result = self.send_normal_action(&params)?;
+        if let Some(only) = params.context.only.as_ref().filter(|only| !only.is_empty()) {
+            // A kind stands for its sub-kinds too: `refactor` asks for `refactor.extract`.
+            result.retain(|action| {
+                let kind = action.kind.as_ref().map_or("", |kind| kind.as_str());
+                only.iter().any(|only| {
+                    kind.strip_prefix(only.as_str()).is_some_and(|rest| {
+                        only.as_str().is_empty() || rest.is_empty() || rest.starts_with('.')
+                    })
+                })
+            });
+        }
         Ok(Some(
             result
                 .into_iter()

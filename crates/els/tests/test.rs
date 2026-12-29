@@ -1908,3 +1908,52 @@ fn test_eliminate_unused_parameter_keeps_the_function() -> Result<(), Box<dyn st
     );
     Ok(())
 }
+
+#[test]
+#[exec_new_thread]
+fn test_code_action_only() -> Result<(), Box<dyn std::error::Error>> {
+    let (path, uri) = scratch_file("only.er", "x = 1\ny = x + 1\nf a = a\nz = f 1\n")?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify_open(&path.to_string_lossy())?;
+    let mut titles = |range: Range, only: Option<&'static str>| {
+        let params = CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone().raw()),
+            range,
+            context: CodeActionContext {
+                diagnostics: vec![],
+                only: only.map(|only| vec![only.into()]),
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+        let actions = client.request::<CodeActionRequest>(params)?;
+        Ok::<_, Box<dyn std::error::Error>>(
+            actions
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|action| match action {
+                    CodeActionOrCommand::CodeAction(action) => Some(action.title),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let selected = oneline_range(1, 4, 9);
+    for only in ["refactor", "refactor.extract"] {
+        let titles = titles(selected, Some(only))?;
+        assert!(
+            titles.iter().any(|t| t == "Extract into variable"),
+            "{only}: {titles:?}"
+        );
+    }
+    assert!(titles(selected, Some("quickfix"))?.is_empty());
+    assert!(titles(selected, Some("source"))?.is_empty());
+    // there is no way to apply "Inline function", on the definition or at a use
+    for (line, col) in [(2, 0), (3, 4)] {
+        let titles = titles(oneline_range(line, col, col), None)?;
+        assert!(!titles.iter().any(|t| t == "Inline function"), "{titles:?}");
+    }
+    Ok(())
+}

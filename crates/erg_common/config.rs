@@ -370,7 +370,10 @@ impl ErgConfig {
                     break;
                 }
                 "-c" | "--code" => {
-                    cfg.input = Input::str(args.next().expect("the value of `-c` is not passed"));
+                    cfg.input = Input::str(
+                        args.next()
+                            .unwrap_or_else(|| missing_value("the value of `-c` is not passed")),
+                    );
                 }
                 "--no-std" => {
                     cfg.no_std = true;
@@ -385,12 +388,14 @@ impl ErgConfig {
                 "-m" | "--module" => {
                     let module = args
                         .next()
-                        .expect("the value of `-m` is not passed")
+                        .unwrap_or_else(|| missing_value("the value of `-m` is not passed"))
                         .into_boxed_str();
                     cfg.module = Box::leak(module);
                 }
                 "--mode" => {
-                    let mode = args.next().expect("the value of `--mode` is not passed");
+                    let mode = args
+                        .next()
+                        .unwrap_or_else(|| missing_value("the value of `--mode` is not passed"));
                     if let "-?" | "-h" | "--help" = &mode[..] {
                         println!("{}", mode_message());
                         process::exit(0);
@@ -403,15 +408,19 @@ impl ErgConfig {
                 "--use-package" => {
                     let name = args
                         .next()
-                        .expect("`name` of `--use-package` is not passed")
+                        .unwrap_or_else(|| missing_value("`name` of `--use-package` is not passed"))
                         .into_boxed_str();
                     let as_name = args
                         .next()
-                        .expect("`as_name` of `--use-package` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("`as_name` of `--use-package` is not passed")
+                        })
                         .into_boxed_str();
                     let version = args
                         .next()
-                        .expect("`version` of `--use-package` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("`version` of `--use-package` is not passed")
+                        })
                         .into_boxed_str();
                     packages.push(Package::new(
                         Box::leak(name),
@@ -445,26 +454,30 @@ impl ErgConfig {
                 "--exclude" => {
                     let pattern = args
                         .next()
-                        .expect("the value of `--exclude` is not passed")
+                        .unwrap_or_else(|| missing_value("the value of `--exclude` is not passed"))
                         .into_boxed_str();
                     excludes.push(Box::leak(pattern) as &'static str);
                 }
                 "--use-local-package" => {
                     let name = args
                         .next()
-                        .expect("`name` of `--use-package` is not passed")
+                        .unwrap_or_else(|| missing_value("`name` of `--use-package` is not passed"))
                         .into_boxed_str();
                     let as_name = args
                         .next()
-                        .expect("`as_name` of `--use-package` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("`as_name` of `--use-package` is not passed")
+                        })
                         .into_boxed_str();
                     let version = args
                         .next()
-                        .expect("`version` of `--use-package` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("`version` of `--use-package` is not passed")
+                        })
                         .into_boxed_str();
                     let path = args
                         .next()
-                        .expect("`path` of `--use-package` is not passed")
+                        .unwrap_or_else(|| missing_value("`path` of `--use-package` is not passed"))
                         .into_boxed_str();
                     packages.push(Package::new(
                         Box::leak(name),
@@ -480,35 +493,39 @@ impl ErgConfig {
                 "--ps1" => {
                     let ps1 = args
                         .next()
-                        .expect("the value of `--ps1` is not passed")
+                        .unwrap_or_else(|| missing_value("the value of `--ps1` is not passed"))
                         .into_boxed_str();
                     cfg.ps1 = Box::leak(ps1);
                 }
                 "--ps2" => {
                     let ps2 = args
                         .next()
-                        .expect("the value of `--ps2` is not passed")
+                        .unwrap_or_else(|| missing_value("the value of `--ps2` is not passed"))
                         .into_boxed_str();
                     cfg.ps2 = Box::leak(ps2);
                 }
                 "-o" | "--opt-level" | "--optimization-level" => {
                     cfg.opt_level = args
                         .next()
-                        .expect("the value of `-o` is not passed")
+                        .unwrap_or_else(|| missing_value("the value of `-o` is not passed"))
                         .parse::<u8>()
                         .expect("the value of `-o` is not a number");
                 }
                 "--output-dir" | "--dest" | "--dist" | "--dest-dir" | "--dist-dir" => {
                     let output_dir = args
                         .next()
-                        .expect("the value of `--output-dir` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("the value of `--output-dir` is not passed")
+                        })
                         .into_boxed_str();
                     cfg.dist_dir = Some(Box::leak(output_dir));
                 }
                 "--py-command" | "--python-command" => {
                     let py_command = args
                         .next()
-                        .expect("the value of `--py-command` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("the value of `--py-command` is not passed")
+                        })
                         .parse::<String>()
                         .expect("the value of `-py-command` is not a valid Python command");
                     let version = get_python_version(&py_command);
@@ -539,7 +556,9 @@ impl ErgConfig {
                 "--py-magic-num" | "--python-magic-number" => {
                     let py_magic_num = args
                         .next()
-                        .expect("the value of `--py-magic-num` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("the value of `--py-magic-num` is not passed")
+                        })
                         .parse::<u32>()
                         .expect("the value of `--py-magic-num` is not a number");
                     let version = opt_ver_from_magic_num(py_magic_num);
@@ -549,7 +568,9 @@ impl ErgConfig {
                 "--py-server-timeout" => {
                     cfg.py_server_timeout = args
                         .next()
-                        .expect("the value of `--py-server-timeout` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("the value of `--py-server-timeout` is not passed")
+                        })
                         .parse::<u64>()
                         .expect("the value of `--py-server-timeout` is not a number");
                 }
@@ -562,7 +583,9 @@ impl ErgConfig {
                 "--target-version" => {
                     let target_version = args
                         .next()
-                        .expect("the value of `--target-version` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("the value of `--target-version` is not passed")
+                        })
                         .parse::<PythonVersion>()
                         .expect("the value of `--target-version` is not a valid Python version");
                     let version = supported_version(Some(target_version), "--target-version");
@@ -571,14 +594,16 @@ impl ErgConfig {
                 "--transpile-target" | "--target" => {
                     let transpile_target = args
                         .next()
-                        .expect("the value of `--transpile-target` is not passed")
+                        .unwrap_or_else(|| {
+                            missing_value("the value of `--transpile-target` is not passed")
+                        })
                         .into_boxed_str();
                     cfg.transpile_target = Some(TranspileTarget::from(&transpile_target[..]));
                 }
                 "-v" | "--verbose" => {
                     cfg.verbose = args
                         .next()
-                        .expect("the value of `--verbose` is not passed")
+                        .unwrap_or_else(|| missing_value("the value of `--verbose` is not passed"))
                         .parse::<u8>()
                         .expect("the value of `--verbose` is not a number");
                 }
@@ -777,4 +802,11 @@ mod tests {
             );
         }
     }
+}
+
+/// An option at the end of the command line, without its value: an error of the
+/// user, to be reported like the others and not a panic.
+fn missing_value<T>(msg: &str) -> T {
+    eprintln!("{msg}");
+    process::exit(2)
 }

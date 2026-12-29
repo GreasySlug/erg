@@ -96,3 +96,19 @@ fn malformed_magic_number_is_reported() {
         assert!(!stderr.contains("panicked"), "{stderr}");
     }
 }
+
+/// An option without its value is an error of the command line (2), not a panic (101).
+#[test]
+fn missing_option_value_is_reported() {
+    for opt in ["-c", "-m", "--mode", "-o", "--exclude", "--py-command"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_erg"))
+            .arg(opt)
+            .stdin(Stdio::null())
+            .output()
+            .expect("failed to run erg");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{opt}: {stderr}");
+        assert!(stderr.contains("is not passed"), "{opt}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{opt}: {stderr}");
+    }
+}

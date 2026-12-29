@@ -3302,6 +3302,19 @@ impl Default for Expr {
 }
 
 impl Expr {
+    /// `pat` of `pat.Rev`, a patch of another module. Its methods are functions
+    /// of that module, and the module is where to look for them.
+    pub(crate) fn module_of_patch(&self) -> Option<&Expr> {
+        match self {
+            Expr::Accessor(Accessor::Attr(attr))
+                if matches!(self.ref_t(), Type::Patch) && attr.obj.ref_t().is_erg_module() =>
+            {
+                Some(&attr.obj)
+            }
+            _ => None,
+        }
+    }
+
     pub fn receiver_t(&self) -> Option<&Type> {
         match self {
             Self::Accessor(Accessor::Attr(attr)) => Some(attr.obj.ref_t()),

@@ -1598,3 +1598,55 @@ json = pyimport \"json\"
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A method of a patch is a function of the module that defines the patch, and is
+/// looked for there.
+#[test]
+fn patch_of_another_module() {
+    let (bytecode, transpiled) = package_outputs(
+        "patch_module",
+        &[
+            (
+                "main.er",
+                "\
+deep = import \"sub/deep\"
+mid = import \"mid\"
+Rev = Patch Str
+Rev.
+    twice self = self + \"!\"
+print! deep.Dbl.dbl(3), deep.Dbl.addn(3, n:=5), deep.Dbl.lim, deep.v()
+print! mid.t(\"x\"), mid.pat.Rev.twice(\"y\"), Rev.twice(\"z\"), \"z\".twice()
+f(x: Int) =
+    g(y: Int) = deep.Dbl.addn(x, y)
+    g(1)
+print! f(1), list(map(deep.Dbl.dbl, [1, 2]))
+for! [1, 2], i =>
+    deep.Dbl.show! i
+",
+            ),
+            (
+                "sub/deep.er",
+                "\
+.Dbl = Patch Int
+.Dbl.
+    dbl(self: Int): Int = self * 2
+    addn self, n: Int = self + n
+    show! self = print! \"v\", self
+    lim = 10
+.v() = module.Dbl.dbl(4)
+",
+            ),
+            (
+                "mid.er",
+                ".pat = import \"pat\"\n.t(s: Str) = .pat.Rev.twice(s)\n",
+            ),
+            (
+                "pat.er",
+                ".Rev = Patch Str\n.Rev.\n    twice self = self + self\n",
+            ),
+        ],
+    );
+    let expected = "6 8 10 8\nxx yy z! z!\n2 [2, 4]\nv 1\nv 2\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}

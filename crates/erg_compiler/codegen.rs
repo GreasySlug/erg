@@ -1653,8 +1653,7 @@ impl PyCodeGenerator {
                 }
                 if let Some(varname) = debind(&a.ident) {
                     a.ident.raw.vis = VisModifierSpec::Private;
-                    a.ident.raw.name = VarName::from_str(varname);
-                    self.emit_load_name_instr(a.ident);
+                    self.emit_load_patch_method(&a.obj, varname, a.ident);
                 } else {
                     self.emit_expr(*a.obj);
                     self.emit_load_attr_instr(a.ident);
@@ -3454,6 +3453,17 @@ impl PyCodeGenerator {
     }
 
     /// 1.abs() => abs(1)
+    /// The function a patch method is: a variable of the module that defines the patch
+    fn emit_load_patch_method(&mut self, obj: &Expr, func_name: Str, mut method: Identifier) {
+        method.vi.py_name = Some(func_name);
+        if let Some(module) = obj.module_of_patch() {
+            self.emit_expr(module.clone());
+            self.emit_load_attr_instr(method);
+        } else {
+            self.emit_load_name_instr(method);
+        }
+    }
+
     fn emit_call_fake_method(
         &mut self,
         obj: Expr,
@@ -3463,9 +3473,8 @@ impl PyCodeGenerator {
     ) {
         log!(info "entered {}", fn_name!());
         method_name.raw.vis = VisModifierSpec::Private;
-        method_name.vi.py_name = Some(func_name);
         self.emit_push_null();
-        self.emit_load_name_instr(method_name);
+        self.emit_load_patch_method(&obj, func_name, method_name);
         self.fixup_push_null_order();
         // `1.foo()`: the receiver is the first argument of the patch's function;
         // `P1.foo(1)`: the patch only names the function, and the receiver is

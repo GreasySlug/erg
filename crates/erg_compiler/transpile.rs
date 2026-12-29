@@ -54,6 +54,10 @@ fn demangle(name: &str) -> String {
     name.trim_start_matches("::<module>")
         .replace("::", "__")
         .replace('.', "_")
+        .replace('!', "__erg_proc__")
+        .replace('$', "__erg_shared__")
+        // the module of a patch is a path: `::sub/pat.Rev.twice`
+        .replace(['/', '\\', '-', ' '], "_")
 }
 
 // TODO:
@@ -1329,9 +1333,7 @@ impl PyScriptGenerator {
             Accessor::Attr(attr) => {
                 // the class wrapper is not applied to debinded patch methods
                 if let Some(name) = debind(&attr.ident) {
-                    let name = demangle(&name);
-                    self.load_runtime_name(&name);
-                    out.push_str(&name);
+                    self.write_patch_method(&attr.obj, &name, out);
                 } else {
                     if let Some(class) = &class {
                         out.push_str(class);
@@ -1750,6 +1752,19 @@ impl PyScriptGenerator {
                 .is_some_and(|arg| arg.local_name() == Some("__name__"))
     }
 
+    /// The function a patch method is: a variable of the module that defines the patch
+    fn write_patch_method(&mut self, obj: &Expr, func_name: &str, out: &mut String) {
+        let name = demangle(func_name);
+        if let Some(module) = obj.module_of_patch() {
+            out.push('(');
+            self.write_expr(module.clone(), out);
+            out.push_str(").");
+        } else {
+            self.load_runtime_name(&name);
+        }
+        out.push_str(&name);
+    }
+
     fn write_simple_call(&mut self, call: Call, out: &mut String) {
         // a plain `str`, as in `PyCodeGenerator::emit_call_local`
         if matches!(
@@ -1827,9 +1842,7 @@ impl PyScriptGenerator {
         let is_py_api = if let Some(attr) = &call.attr_name {
             let is_py_api = attr.is_py_api();
             if let Some(name) = debind(attr) {
-                let name = demangle(&name);
-                self.load_runtime_name(&name);
-                out.push_str(&name);
+                self.write_patch_method(&call.obj, &name, out);
                 out.push('(');
                 // `1.foo()`: the receiver is the first argument of the patch's
                 // function; `P1.foo(1)`: the patch only names the function, and

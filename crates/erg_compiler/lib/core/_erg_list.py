@@ -4,7 +4,14 @@ from _erg_int import IntMut
 from _erg_nat import NatMut
 from _erg_range import Range
 from _erg_result import Error, is_ok
-from _erg_type import UnionType
+from _erg_type import UnionType, is_type
+
+
+# `[1]` and `[]` are, `[Int]` is not (it is the type of `[1]`), nor is `[{1, 2}]`
+def _is_list_of_values(x) -> bool:
+    if isinstance(x, (list, tuple)):
+        return all(_is_list_of_values(elem) for elem in x)
+    return not (isinstance(x, (Range, set, dict)) or is_type(x))
 
 
 class List(list):
@@ -84,6 +91,9 @@ class List(list):
 
     def type_check(self, t: type) -> bool:
         if isinstance(t, list):
+            # `[1] in [[2], [1]]`: `t` is not a type but has lists as its elements
+            if len(t) > 0 and isinstance(t[0], list) and _is_list_of_values(t):
+                return self in t
             if len(t) < len(self):
                 return False
             for inner_t, elem in zip(t, self):

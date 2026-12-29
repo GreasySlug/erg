@@ -1,0 +1,2 @@
+discard([1] in [[1], 1])
+discard(1 in [![1], 1])

@@ -796,6 +796,11 @@ fn exec_tuple_test() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_list_in_list() -> Result<(), ()> {
+    expect_success("tests/should_ok/list_in_list.er", 0)
+}
+
+#[test]
 fn exec_tuple_ord() -> Result<(), ()> {
     expect_success("tests/should_ok/tuple_ord.er", 0)
 }
@@ -1423,6 +1428,11 @@ fn exec_subtyping_err() -> Result<(), ()> {
 #[test]
 fn exec_tuple_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/tuple.er", 0, 2)
+}
+
+#[test]
+fn exec_list_in_list_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/list_in_list.er", 0, 2)
 }
 
 #[test]

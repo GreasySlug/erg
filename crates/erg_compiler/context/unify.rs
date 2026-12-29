@@ -2227,20 +2227,12 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
                 if r_sup == Obj || self.ctx.is_trait(&r_sup) {
                     continue;
                 }
-                let Ok(l_substituter) = Substituter::substitute_typarams(self.ctx, &l_sup, lhs)
-                else {
+                let Some(detached_l_sup) = self.instantiate_super(&l_sup, lhs) else {
                     continue;
                 };
-                let mut tv_cache = TyVarCache::new(self.ctx.level, self.ctx);
-                let detached_l_sup = self.ctx.detach(l_sup.clone(), &mut tv_cache);
-                drop(l_substituter);
-                let Ok(r_substituter) = Substituter::substitute_typarams(self.ctx, &r_sup, rhs)
-                else {
+                let Some(detached_r_sup) = self.instantiate_super(&r_sup, rhs) else {
                     continue;
                 };
-                let mut tv_cache = TyVarCache::new(self.ctx.level, self.ctx);
-                let detached_r_sup = self.ctx.detach(r_sup.clone(), &mut tv_cache);
-                drop(r_substituter);
                 if let Some(t) = self.ctx.max(&detached_l_sup, &detached_r_sup).either() {
                     for l_tp in l_sup.typarams() {
                         if l_tp.has_qvar() && t.contains_tp(&l_tp) {
@@ -2260,6 +2252,22 @@ impl<L: Locational> Unifier<'_, '_, '_, L> {
             }
         }
         None
+    }
+
+    /// `sup` is a supertype of `t` as it is defined: `List(T, N)` for `t: List(Int, 3)`.
+    /// Returns it with the parameters of `t`.
+    fn instantiate_super(&self, sup: &Type, t: &Type) -> Option<Type> {
+        // All the lists share the `T` of `List(T, N)`. While the type of `[[1]]` is examined, it
+        // is linked to that of `[1]`. That has to be overwritten here for the time being:
+        // `substitute_typarams` would unify the type of `[1]` with that of its element,
+        // which leads here again, and forever.
+        let _substituter = if sup.has_undoable_linked_var() {
+            Substituter::overwrite_typarams(self.ctx, sup, t).ok()?
+        } else {
+            Substituter::substitute_typarams(self.ctx, sup, t).ok()?
+        };
+        let mut tv_cache = TyVarCache::new(self.ctx.level, self.ctx);
+        Some(self.ctx.detach(sup.clone(), &mut tv_cache))
     }
 }
 

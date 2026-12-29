@@ -117,6 +117,9 @@ pub struct HIRLinker<'a> {
     cfg: &'a ErgConfig,
     mod_cache: &'a SharedModuleCache,
     removed_mods: Rc<RefCell<Dic<PathBuf, Mod>>>,
+    /// The variable of the module being linked. `None` in the main module, and in one that
+    /// is kept apart: those are found by their `__name__`.
+    current: Option<Expr>,
     /// `Some` if the modules are to be kept apart
     separate: Option<Rc<RefCell<SeparateModules>>>,
     fresh_gen: SharedFreshNameGenerator,
@@ -128,6 +131,7 @@ impl<'a> HIRLinker<'a> {
             cfg,
             mod_cache,
             removed_mods: Rc::new(RefCell::new(Dic::new())),
+            current: None,
             separate: None,
             fresh_gen: SharedFreshNameGenerator::new("hir_linker"),
         }
@@ -138,6 +142,7 @@ impl<'a> HIRLinker<'a> {
             cfg,
             mod_cache: self.mod_cache,
             removed_mods: self.removed_mods.clone(),
+            current: None,
             separate: self.separate.clone(),
             fresh_gen: self.fresh_gen.clone(),
         }
@@ -339,7 +344,7 @@ impl<'a> HIRLinker<'a> {
                     }
                     Accessor::Ident(ident) => match &ident.inspect()[..] {
                         "module" => {
-                            *expr = Self::self_module();
+                            *expr = self.self_module();
                         }
                         "global" => {
                             *expr = Expr::from(Identifier::static_public("__builtins__"));
@@ -463,7 +468,12 @@ impl<'a> HIRLinker<'a> {
         }
     }
 
-    fn self_module() -> Expr {
+    /// `module`. The `__name__` of a module that is linked into the main one is `__main__`
+    /// like that one's, so it cannot be used to find the module.
+    fn self_module(&self) -> Expr {
+        if let Some(module) = &self.current {
+            return module.clone();
+        }
         let __import__ = Identifier::static_public("__import__");
         let __name__ = Identifier::static_public("__name__");
         Expr::from(__import__).call1(Expr::from(__name__))
@@ -508,7 +518,7 @@ impl<'a> HIRLinker<'a> {
         // self = __import__(__name__)
         if matches!((path.canonicalize(), self.cfg.input.path().canonicalize()), (Ok(l), Ok(r)) if l == r)
         {
-            *expr = Self::self_module();
+            *expr = self.self_module();
             return;
         }
         // In the case of REPL, entries cannot be used up
@@ -581,7 +591,8 @@ impl<'a> HIRLinker<'a> {
         self.removed_mods
             .borrow_mut()
             .insert(path, Mod::new(mod_var.clone(), mod_def));
-        let linker = self.inherit(&cfg);
+        let mut linker = self.inherit(&cfg);
+        linker.current = Some(mod_var.clone());
         let hir = linker.link_child(hir);
         let code = Expr::Code(Block::new(Vec::from(hir.module)));
         let __dict__ = Identifier::static_public("__dict__");

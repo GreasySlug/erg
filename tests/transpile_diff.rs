@@ -1437,15 +1437,60 @@ fn imported_modules_can_be_cyclic() {
 /// `module` is the module it is written in, not the main one
 #[test]
 fn module_of_an_imported_module() {
-    let (_, transpiled) = package_outputs(
+    let (bytecode, transpiled) = package_outputs(
         "self_module",
         &[
-            ("main.er", "a = import \"a\"\n.k = 1\nprint! a.f(), a.g()\n"),
+            (
+                "main.er",
+                "\
+a = import \"a\"
+b = import \"b\"
+.k = 1
+hid = 10
+f() = module.k + module::hid
+print! f(), a.f(), a.g(), a.C.new({.n = 0}).m(), a.nested(), b.f()
+",
+            ),
             (
                 "a.er",
-                ".k = 2\nhid = 3\n.f() = module.k\n.g() = module::hid\n",
+                "\
+b = import \"b\"
+self = import \"a\"
+.k = 2
+hid = 3
+.f() = module.k
+.g() = module::hid
+.C = Class { .n = Int }
+.C.
+    m self =
+        k = self.n
+        module.k + k
+.nested() =
+    h() = module.k + b.f() + self.k
+    h()
+",
             ),
+            ("b.er", ".k = 4\n.f() =\n    k = 0\n    module.k + k\n"),
         ],
     );
-    assert_eq!(transpiled.as_deref(), Ok("2 3\n"));
+    let expected = "11 2 3 2 8 4\n";
+    assert_eq!(bytecode.as_deref(), Ok(expected));
+    assert_eq!(transpiled.as_deref(), Ok(expected));
+}
+
+#[test]
+fn module_in_a_cycle() {
+    let (bytecode, transpiled) = package_outputs(
+        "self_module_cyclic",
+        &[
+            (
+                "main.er",
+                "a = import \"a\"\nb = import \"b\"\n.k = 10\nprint! a.f(), b.g()\n",
+            ),
+            ("a.er", "b = import \"b\"\n.k = 1\n.f() = module.k + b.k\n"),
+            ("b.er", "a = import \"a\"\n.k = 5\n.g() = a.f()\n"),
+        ],
+    );
+    assert_eq!(bytecode.as_deref(), Ok("6 6\n"));
+    assert_eq!(transpiled, bytecode);
 }

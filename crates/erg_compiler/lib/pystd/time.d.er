@@ -23,11 +23,11 @@
 .pthread_getcpuclockid!: (thread_id: Nat) => Nat
 .clock_gettime!: (clock_id: Nat) => Float
 .clock_gettime_ns!: (clock_id: Nat) => Int
-.clock_settime!: (clock_id: Nat, time: Ratio or Float) => NoneType
+.clock_settime!: (clock_id: Nat, time: Int or Float) => NoneType
 .clock_settime_ns!: (clock_id: Nat, time: Int) => NoneType
-.ctime!: (secs := Ratio or Float) => Str
-.gmtime!: (secs := Ratio or Float) => StructTime
-.localtime!: (secs := Ratio or Float) => StructTime
+.ctime!: (secs := Int or Float) => Str
+.gmtime!: (secs := Int or Float) => StructTime
+.localtime!: (secs := Int or Float) => StructTime
 .mktime!: (tm: StructTime) => Float
 .monotonic!: () => Float
 .monotonic_ns!: () => Int
@@ -35,7 +35,7 @@
 .perf_counter_ns!: () => Int
 .process_time!: () => Float
 .process_time_ns!: () => Int
-.sleep!: (Ratio or Float) => NoneType
+.sleep!: (Int or Float) => NoneType
 .strftime!: (format: Str, tm := StructTime) => Str
 .strptime!: (string: Str, format := Str) => StructTime
 .time!: () => Float

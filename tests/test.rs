@@ -1794,6 +1794,11 @@ fn exec_comprehension_discard() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_multiline_record() -> Result<(), ()> {
+    expect_success("tests/should_ok/multiline_record.er", 0)
+}
+
+#[test]
 fn exec_mut_reflected_ops() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_reflected_ops.er", 0)
 }

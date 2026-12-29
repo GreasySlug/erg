@@ -618,3 +618,27 @@ fn discard_in_generator() {
     assert!(parses("x = [1 | _ <- 1..3]\n"));
     assert!(parses("x = {y | y <- 0..1; _ <- 0..1}\n"));
 }
+
+/// The attributes of a record can be on lines of their own, with no `;`.
+#[test]
+fn record_attrs_on_lines() {
+    let src = "x = {\n    .a = \"a\"\n        .upper()\n    .b = [1,\n        2]\n    c = {\n        .d = 1\n        .e = 2\n    }\n    .f y: Int = y; .g = 1\n    .h = f 1,\n        2\n}\n";
+    let ast = erg_parser::parse::SimpleParser::parse(src.into())
+        .unwrap()
+        .ast;
+    let erg_parser::ast::Expr::Def(def) = ast.first().unwrap() else {
+        panic!("{ast}")
+    };
+    let n_attrs = match def.body.block.first() {
+        Some(erg_parser::ast::Expr::Record(erg_parser::ast::Record::Mixed(rec))) => rec.attrs.len(),
+        Some(erg_parser::ast::Expr::Record(erg_parser::ast::Record::Normal(rec))) => {
+            rec.attrs.len()
+        }
+        _ => panic!("{ast}"),
+    };
+    assert_eq!(n_attrs, 6, "{ast}");
+    // not attributes: nothing is separated
+    assert!(parses("x = {\n    1,\n    2\n}\n"));
+    assert!(parses("x = {\n    \"a\": 1,\n    b: 2\n}\n"));
+    assert!(parses("x = {\n    y\n        .f(z := 1)\n}\n"));
+}

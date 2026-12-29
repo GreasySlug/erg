@@ -1,0 +1,54 @@
+x = {
+    .a = 1
+    .b = 2
+}
+assert x.a + x.b == 3
+y = {
+    .a = "abc"
+        .upper()
+        .lower()
+    .b = [1, 2,
+        3]
+    .c = {
+        .d = 1
+        .e = {1, 2}
+    }
+    .f = if True,
+        do 1,
+        do 2
+    .g = (1
+        + 2); .h = 4
+    .i = (z := 1) ->
+        z
+    .add = (n: Int) -> n + 1
+    .sub = (n: Int) ->
+        n - 1
+}
+assert y.a == "abc"
+assert y.b == [1, 2, 3]
+assert y.c.e == {1, 2}
+assert y.f == 1
+assert y.g == 3
+assert y.h == 4
+assert y.i() == 1
+assert y.add(1) == 2
+assert y.sub(1) == 0
+P = Class {
+    .x = Int
+    .y = Int
+}
+p = P.new {
+    .x = 1
+    .y = 2
+}
+assert p.x + p.y == 3
+s = {
+    1,
+    2
+}
+assert s == {1, 2}
+d = {
+    "a": 1,
+    "b": 2
+}
+assert d["b"] == 2

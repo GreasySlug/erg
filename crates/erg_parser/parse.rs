@@ -3469,6 +3469,7 @@ impl Parser {
     fn try_reduce_brace_container(&mut self) -> ParseResult<BraceContainer> {
         trace!(self);
         let l_brace = self.expect_or_skip_line(LBrace)?;
+        self.separate_record_attrs();
         if self.cur_is(EOF) {
             let err =
                 ParseError::expect_next_line_error(line!() as usize, l_brace.loc(), "Collections");
@@ -3628,6 +3629,77 @@ impl Parser {
                 Ok(BraceContainer::Set(self.try_reduce_set(l_brace, other)?))
             }
         }
+    }
+
+    /// Puts a `;` in front of each attribute of the record at the cursor (just past
+    /// its `{`) that starts a line without one, so that
+    ///
+    /// ```text
+    /// {
+    ///     .x = 1
+    ///     .inc self = self.x + 1
+    /// }
+    /// ```
+    ///
+    /// is `{.x = 1; .inc self = self.x + 1}`. Between brackets the lexer emits no
+    /// newlines, and `1 .inc self = ...` would be read as one expression.
+    ///
+    /// An attribute starts on a line whose first token is a name or a `.`, and that
+    /// has a `=` outside of any bracket: no expression has one, so a line that goes
+    /// on with a method (`.f()`) or an argument is not taken for an attribute, and
+    /// nothing else that is written between braces (a set, a dict) is changed.
+    fn separate_record_attrs(&mut self) {
+        let mut starts = vec![];
+        let mut depth = 0usize;
+        for (i, token) in self.tokens.iter().enumerate() {
+            match token.kind {
+                LParen | LSqBr | LBrace | StrInterpLeft => depth += 1,
+                RParen | RSqBr | RBrace | StrInterpRight => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                EOF => break,
+                Dot | Symbol if depth == 0 && i > 0 => {
+                    let prev = &self.tokens[i - 1];
+                    if !prev.is(Semi) && prev.lineno < token.lineno && self.line_has_assign(i) {
+                        starts.push(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for i in starts.into_iter().rev() {
+            let prev = &self.tokens[i - 1];
+            let semi = Token::new(Semi, ";", prev.lineno, prev.col_end);
+            self.tokens.ref_mut_payload().insert(i, semi);
+        }
+    }
+
+    /// Whether the line that the `idx`th token starts has a `=` outside of any
+    /// bracket opened on it.
+    fn line_has_assign(&self, idx: usize) -> bool {
+        let line = self.tokens[idx].lineno;
+        let mut depth = 0usize;
+        for token in self.tokens.iter().skip(idx) {
+            if depth == 0 && token.lineno > line {
+                return false;
+            }
+            match token.kind {
+                LParen | LSqBr | LBrace | StrInterpLeft => depth += 1,
+                RParen | RSqBr | RBrace | StrInterpRight => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Assign if depth == 0 => return true,
+                Semi | EOF if depth == 0 => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Parses the rest of a record after its first attribute, up to and including

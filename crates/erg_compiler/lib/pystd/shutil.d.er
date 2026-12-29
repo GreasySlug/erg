@@ -1,6 +1,15 @@
 logging = pyimport "logging"
 ._WINDOWS: Bool
 
+.Error: ClassType
+.Error <: OSError
+.SameFileError: ClassType
+.SameFileError <: .Error
+.SpecialFileError: ClassType
+.SpecialFileError <: OSError
+.ExecError: ClassType
+.ExecError <: OSError
+
 .chown!: (
     path: PathLike,
     user := Str,

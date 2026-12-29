@@ -5,6 +5,9 @@
 .QUOTE_NOTNULL: Nat
 .QUOTE_STRINGS: Nat
 
+.Error: ClassType
+.Error <: Exception
+
 .Dialect: ClassType
 .Dialect.
     delimiter: Str
@@ -89,3 +92,8 @@
     dialect := Str,
     **Str
 ) -> .Writer!
+.register_dialect!: (name: Str, dialect := Obj, **fmtparams: Obj) => NoneType
+.unregister_dialect!: (name: Str) => NoneType
+.get_dialect!: (name: Str) => .Dialect
+.list_dialects!: () => [Str; _]
+.field_size_limit!: (new_limit := Nat) => Nat

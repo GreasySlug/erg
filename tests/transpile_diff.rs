@@ -1662,6 +1662,11 @@ upper = pyimport \"../upper\"
         (dir.join("my app"), PathBuf::from("main.er")),
         (dir.clone(), PathBuf::from("my app/main.er")),
         (dir.join("my.lib"), dir.join("my app/main.er")),
+        (dir.join("my.lib"), PathBuf::from("../my app/main.er")),
+        (
+            dir.join("my.lib/pkg"),
+            PathBuf::from("../../my app/main.er"),
+        ),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_erg"))
             .arg(main)

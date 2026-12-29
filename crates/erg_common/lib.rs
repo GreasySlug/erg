@@ -196,6 +196,17 @@ pub fn normalize_path(path: PathBuf) -> PathBuf {
     PathBuf::from(lower)
 }
 
+/// Resolves `.` and `..` without looking at the file system.
+/// ```
+/// # use std::path::{Path, PathBuf};
+/// # use erg_common::cheap_canonicalize_path;
+/// let path = |path| cheap_canonicalize_path(Path::new(path));
+/// assert_eq!(path("./foo/../bar"), PathBuf::from("bar"));
+/// assert_eq!(path("../foo/./bar"), PathBuf::from("../foo/bar"));
+/// assert_eq!(path("foo/../../bar"), PathBuf::from("../bar"));
+/// assert_eq!(path("../../foo"), PathBuf::from("../../foo"));
+/// assert_eq!(path("/../foo"), PathBuf::from("/foo"));
+/// ```
 pub fn cheap_canonicalize_path(path: &Path) -> PathBuf {
     let mut components = path.components().peekable();
     let mut ret = if let Some(c @ Component::Prefix(..)) = components.peek().cloned() {
@@ -212,9 +223,14 @@ pub fn cheap_canonicalize_path(path: &Path) -> PathBuf {
                 ret.push(component.as_os_str());
             }
             Component::CurDir => {}
-            Component::ParentDir => {
-                ret.pop();
-            }
+            Component::ParentDir => match ret.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    ret.pop();
+                }
+                Some(Component::RootDir) => {}
+                // nothing to go up from: `../foo` is not `foo`
+                _ => ret.push(component.as_os_str()),
+            },
             Component::Normal(c) => {
                 ret.push(c);
             }

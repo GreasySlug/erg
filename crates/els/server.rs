@@ -204,6 +204,26 @@ fn is_watched_source(path: &Path) -> bool {
     name.ends_with(".er") || (PYTHON_MODE && name.ends_with(".py"))
 }
 
+/// Is `path` in a directory below `root` that holds no sources of the project: a hidden one
+/// (`.git`, `.venv`, a worktree in `.claude`) or a cache (`target`, marked by `CACHEDIR.TAG`)?
+fn is_in_ignored_dir(root: &Path, path: &Path) -> bool {
+    let root = NormalizedPathBuf::from(root);
+    let path = NormalizedPathBuf::from(path);
+    let Some(dir) = path
+        .strip_prefix(&*root)
+        .ok()
+        .and_then(|relative| relative.parent())
+    else {
+        return false;
+    };
+    let mut current = root.to_path_buf();
+    dir.components().any(|component| {
+        current.push(component);
+        component.as_os_str().to_string_lossy().starts_with('.')
+            || current.join("CACHEDIR.TAG").exists()
+    })
+}
+
 fn string_list(obj: &Value, keys: &[&str]) -> Option<Vec<String>> {
     for key in keys {
         let Some(value) = obj.get(*key) else {
@@ -927,6 +947,11 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 }
             } else if event.typ == FileChangeType::CREATED || event.typ == FileChangeType::CHANGED {
                 if self.file_cache.is_open(&uri) {
+                    continue;
+                }
+                // Checking whatever appears there means checking whole worktrees and
+                // the temporary files of tests, unless a module in use imports it.
+                if is_in_ignored_dir(&self.home, &path) && self.dependents_of(&uri).is_empty() {
                     continue;
                 }
                 let code = match self.file_cache.reload_from_disk(&uri) {
@@ -1848,6 +1873,23 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
 mod settings_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn ignores_hidden_and_cache_dirs() {
+        let root = std::env::temp_dir().join(format!("els_ignored_dir_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("target/tmp")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("target/CACHEDIR.TAG"), "").unwrap();
+        let ignored = |path: &str| is_in_ignored_dir(&root, &root.join(path));
+        assert!(ignored(".claude/worktrees/x/a.er"));
+        assert!(ignored("target/tmp/a.er"));
+        assert!(!ignored("a.er"));
+        assert!(!ignored("src/a.er"));
+        // the root itself may be in a hidden directory
+        let worktree = root.join(".claude/worktrees/x");
+        assert!(!is_in_ignored_dir(&worktree, &worktree.join("a.er")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn apply_client_settings_reads_els_disable_enable_indent() {

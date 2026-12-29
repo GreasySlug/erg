@@ -1845,6 +1845,46 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
     }
 
+    /// The classes of the operands, if one is a `Float` and the other a `Ratio`, an `Int`
+    /// or a `Nat`, for arithmetic and ordering. `Float` is independent of those: left to
+    /// unification, `x + 1` is "Float does not implement Add(Complex)", after the two
+    /// were widened to what they have in common, and `x > 1` passed until the end
+    fn float_mix(&self, op: &Token, lhs: &Type, rhs: &Type) -> Option<(Type, Type)> {
+        let is_numeric_op = matches!(
+            op.kind,
+            TokenKind::Plus
+                | TokenKind::Minus
+                | TokenKind::Star
+                | TokenKind::Slash
+                | TokenKind::FloorDiv
+                | TokenKind::Mod
+                | TokenKind::Pow
+                | TokenKind::Less
+                | TokenKind::LessEq
+                | TokenKind::Gre
+                | TokenKind::GreEq
+        );
+        if !is_numeric_op {
+            return None;
+        }
+        let class_of = |t: &Type| {
+            let t = t.derefine();
+            let determined = !t.has_unbound_var() && t != Type::Never && t != Type::Failure;
+            determined.then_some(t)
+        };
+        let (lhs, rhs) = (class_of(lhs)?, class_of(rhs)?);
+        // by name: `Nat!` is a subtype of `Float!`, and so of `Float`
+        let is_float = |t: &Type| matches!(&t.qual_name()[..], "Float" | "Float!");
+        let is_ratio = |t: &Type| {
+            matches!(
+                &t.qual_name()[..],
+                "Ratio" | "Int" | "Nat" | "Bool" | "Ratio!" | "Int!" | "Nat!" | "Bool!"
+            )
+        };
+        let mixed = (is_float(&lhs) && is_ratio(&rhs)) || (is_ratio(&lhs) && is_float(&rhs));
+        mixed.then_some((lhs, rhs))
+    }
+
     fn lower_bin(&mut self, bin: ast::BinOp, expect: Option<&Type>) -> Failable<hir::BinOp> {
         log!(info "entered {}({bin})", fn_name!());
         let mut errors = LowerErrors::empty();
@@ -1887,14 +1927,29 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         }
         let rhs = hir::PosArg::new(rhs);
         let mut args = [lhs, rhs];
-        let mut vi = self
-            .module
-            .context
-            .get_binop_t(&bin.op, &mut args, &self.cfg.input, &self.module.context)
-            .unwrap_or_else(|errs| {
-                errors.extend(errs);
-                VarInfo::ILLEGAL
-            });
+        let float_mix = self.float_mix(&bin.op, args[0].expr.ref_t(), args[1].expr.ref_t());
+        let mut vi = if let Some((lhs_t, rhs_t)) = &float_mix {
+            errors.push(LowerError::float_mix_error(
+                self.cfg.input.clone(),
+                line!() as usize,
+                bin.op.inspect(),
+                lhs_t,
+                rhs_t,
+                Location::concat(&args[0], &args[1]),
+                self.module.context.caused_by(),
+            ));
+            VarInfo::ILLEGAL
+        } else {
+            self.module
+                .context
+                .get_binop_t(&bin.op, &mut args, &self.cfg.input, &self.module.context)
+                .unwrap_or_else(|errs| {
+                    errors.extend(errs);
+                    VarInfo::ILLEGAL
+                })
+        };
+        // nothing is learned from a comparison that is refused
+        let guard = guard.filter(|_| float_mix.is_none());
         if let Some(guard) = guard {
             if let Some(return_t) = vi.t.mut_return_t() {
                 debug_assert!(

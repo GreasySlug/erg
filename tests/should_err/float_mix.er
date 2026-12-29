@@ -1,0 +1,21 @@
+# `Float` is independent of `Ratio`, `Int` and `Nat`: nothing is converted unless the
+# program says so
+x = 1.0f64
+print! x + 1 # ERR
+print! 1 - x # ERR
+print! x * 2.5 # ERR
+print! x / 2 # ERR
+print! x ** 2 # ERR
+print! x > 1 # ERR
+print! 1 <= x # ERR
+
+f(n: Float) =
+    if n > 1, do: 0, do: 1 # ERR
+print! f(x)
+
+g(n: Float): Float = n
+print! g(1) # ERR
+print! g(1.5) # ERR
+
+h(n: Int): Int = n
+print! h(x) # ERR

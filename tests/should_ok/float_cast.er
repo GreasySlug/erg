@@ -1,0 +1,17 @@
+# with a conversion that the program asks for, a `Float` and an `Int` meet
+x = 1.0f64
+assert x + float(1) > 1.5f64
+assert x * float(2.5) > 2.0f64
+assert int(x) + 1 == 2
+assert x > float(0)
+assert not x > float(1)
+assert x + x - 0.5f64 > 1.0f64
+
+f(n: Float): Nat =
+    if n > 1.0f64, do: 0, do: 1
+assert f(2.0f64) == 0
+assert f(float(0)) == 1
+
+# without a `Float`, numbers are mixed as before
+assert 1 + 2.5 == 3.5
+assert 2.5 > 1

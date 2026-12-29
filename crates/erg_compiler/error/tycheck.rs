@@ -1143,6 +1143,42 @@ passed type args:     {args_len}"
         )
     }
 
+    /// `x + 1` with `x: Float`: `Float` is neither a subtype nor a supertype of `Ratio`,
+    /// `Int` and `Nat`, and nothing is converted unless the program says so
+    pub fn float_mix_error(
+        input: Input,
+        errno: usize,
+        op: &str,
+        lhs: &Type,
+        rhs: &Type,
+        loc: Location,
+        caused_by: String,
+    ) -> Self {
+        let hint = switch_lang!(
+            "japanese" => "Floatは他の数値型と独立しています。float(x)やint(x)で明示的に変換してください",
+            "simplified_chinese" => "Float独立于其他数值类型。请使用float(x)或int(x)显式转换",
+            "traditional_chinese" => "Float獨立於其他數值類型。請使用float(x)或int(x)顯式轉換",
+            "english" => "Float is independent of the other numeric types: convert one side explicitly, with float(x) or int(x)",
+        )
+        .to_string();
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
+                switch_lang!(
+                    "japanese" => format!("{lhs}と{rhs}は`{op}`で混在できません"),
+                    "simplified_chinese" => format!("{lhs}和{rhs}不能在`{op}`中混用"),
+                    "traditional_chinese" => format!("{lhs}和{rhs}不能在`{op}`中混用"),
+                    "english" => format!("{lhs} and {rhs} cannot be mixed in `{op}`"),
+                ),
+                errno,
+                TypeError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
     /// `(1, 2) < (1, "a")`; `nth` is counted from 1
     pub fn incomparable_elements_error(
         input: Input,

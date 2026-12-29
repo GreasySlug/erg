@@ -1974,6 +1974,16 @@ fn exec_recursive_sum_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_float_cast() -> Result<(), ()> {
+    expect_success("tests/should_ok/float_cast.er", 0)
+}
+
+#[test]
+fn exec_float_mix_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/float_mix.er", 0, 11)
+}
+
+#[test]
 fn exec_pystd_runtime() -> Result<(), ()> {
     expect_success("tests/should_ok/pystd_runtime.er", 0)
 }

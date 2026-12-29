@@ -1,3 +1,5 @@
+from types import GenericAlias
+
 from _erg_range import Range
 from _erg_result import is_ok
 from _erg_type import (
@@ -33,9 +35,44 @@ def _structurally_contains(type_record, elem) -> bool:
     return True
 
 
+def _collection_contains(y, elem) -> bool:
+    """`y` is `List(T, N)`, `Set(T, N)`, `Dict({K: V})` or `Tuple([T, U])`.
+
+    `None` stands for a `_` in it, which accepts anything.
+    """
+    args = y.__args__
+    if not isinstance(elem, _collection_class(y)):
+        return False
+    if isinstance(elem, (dict, tuple)):
+        fields = args[0]
+        if isinstance(elem, tuple) and isinstance(fields, list):
+            fields = tuple(fields)
+        return fields is None or contains_operator(fields, elem)
+    if len(args) == 2 and args[1] is not None and args[1] != len(elem):
+        return False
+    return args[0] is None or all(contains_operator(args[0], e) for e in elem)
+
+
+def _collection_class(y):
+    origin = getattr(y, "__origin__", None)
+    if not isinstance(y, GenericAlias) or not isinstance(origin, type):
+        return None
+    for cls in (list, set, dict, tuple):
+        if issubclass(origin, cls):
+            return cls
+    return None
+
+
 # (elem in y) == contains_operator(y, elem)
 def contains_operator(y, elem) -> bool:
-    if hasattr(elem, "type_check"):
+    if _collection_class(y) is not None:
+        return _collection_contains(y, elem)
+    # `[T; _]`
+    elif type(y).__name__ == "UnsizedList":
+        return isinstance(elem, list) and (
+            y.elem is None or all(contains_operator(y.elem, e) for e in elem)
+        )
+    elif hasattr(elem, "type_check"):
         return elem.type_check(y)
     elif isinstance(y, StructuralType):
         base = y.base
@@ -55,8 +92,9 @@ def contains_operator(y, elem) -> bool:
         # an `Int!` is an `Int`
         elif is_builtin_cell(elem):
             return contains_operator(y, elem.value)
+        # `List` itself: `[1]` is one, and nothing else can be made one
         elif hasattr(y, "generic_try_new"):
-            return is_ok(y.generic_try_new(elem, y))
+            return False
         elif hasattr(y, "try_new") and is_ok(y.try_new(elem)):
             return True
         elif hasattr(y, "__origin__") and hasattr(y.__origin__, "type_check"):
@@ -115,5 +153,8 @@ def contains_operator(y, elem) -> bool:
     elif callable(elem):
         # TODO:
         return callable(y)
+    # `{1} in {Str: Int}`: a set cannot be looked up
+    elif isinstance(y, dict) and isinstance(elem, (list, set, dict)):
+        return False
     else:
         return elem in y

@@ -1,0 +1,60 @@
+# A type of a collection as a pattern. A value that is no collection made the test raise a
+# `TypeError`, and `_` was looked up as a variable.
+kind!(x): Str =
+    match! x:
+        (_: List(Int, 1)) => "one int"
+        (_: List(Str, 2)) => "two strs"
+        (xs: [Int; _]) => "ints \{xs}"
+        (xs: List(Str, _)) => "strs \{xs}"
+        (_: List(List(Int, 1), 1)) => "nested"
+        (_: Set(Int, 1)) => "one int in a set"
+        (_: {Int; 2}) => "two ints in a set"
+        (_: {Str; _}) => "strs in a set"
+        (_: Dict({Str: Int})) => "str to int"
+        (_: {Int: Str}) => "int to str"
+        (_: (Int, Str)) => "a pair"
+        _ => "other"
+assert kind!([1]) == "one int"
+assert kind!(["a", "b"]) == "two strs"
+assert kind!([1, 2]) == "ints [1, 2]"
+assert kind!(["a"]) == "strs ['a']"
+assert kind!([[1]]) == "nested"
+assert kind!([[1, 2]]) == "other"
+assert kind!({1}) == "one int in a set"
+assert kind!({1, 2}) == "two ints in a set"
+assert kind!({"a", "b", "c"}) == "strs in a set"
+assert kind!({1, 2, 3}) == "other"
+assert kind!({"a": 1}) == "str to int"
+assert kind!({1: "a"}) == "int to str"
+assert kind!({"a": "b"}) == "other"
+assert kind!((1, "a")) == "a pair"
+assert kind!((1, 2)) == "other"
+assert kind!(1) == "other"
+assert kind!("a") == "other"
+assert kind!(None) == "other"
+assert kind!(!1) == "other"
+
+mut!(x): Str =
+    match! x:
+        (_: List!(Int, 1)) => "one int"
+        (_: List!(Int, _)) => "ints"
+        _ => "other"
+assert mut!(![1]) == "one int"
+assert mut!(![1, 2]) == "ints"
+assert mut!(1) == "other"
+
+# a length written as `[T; N]` is an upper bound
+upto!(x): Str =
+    match! x:
+        (_: [Int; 2]) => "up to two ints"
+        _ => "other"
+assert upto!([1]) == "up to two ints"
+assert upto!([1, 2]) == "up to two ints"
+assert upto!([1, 2, 3]) == "other"
+assert upto!(1) == "other"
+
+len_or(x: List(Int, _) or Nat): Nat =
+    match x:
+        (xs: List(Int, _)) -> len xs
+        (n: Nat) -> n
+print! len_or([1, 2, 3]), len_or(5)

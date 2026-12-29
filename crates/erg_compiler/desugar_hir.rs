@@ -382,6 +382,58 @@ fn read_through_patches(obj: &mut Expr, member: &Identifier) {
     *obj = runtime_name("glued__").call_expr(Args::pos_only(args, None));
 }
 
+/// The `_` in a type to test a value by (`x in [Int; _]`, `match x: (y: List(Int, _)) -> ...`)
+/// is no variable: it accepts any length, or any type. `None` stands for it at run time.
+fn open_lengths(typ: &mut Expr) {
+    let is_open = |expr: &Expr| matches!(expr, Expr::Accessor(Accessor::Ident(ident)) if &ident.inspect()[..] == "_");
+    let open_args = |args: &mut Args| {
+        for arg in args.pos_args.iter_mut() {
+            open_lengths(&mut arg.expr);
+        }
+        for arg in args.kw_args.iter_mut() {
+            open_lengths(&mut arg.expr);
+        }
+    };
+    match typ {
+        _ if is_open(typ) => *typ = none_literal(),
+        Expr::List(List::WithLength(list)) => {
+            open_lengths(&mut list.elem);
+            if list.len.as_deref().is_some_and(is_open) {
+                list.len = None;
+            }
+        }
+        // a set of types is a type itself, so the length has to be told apart
+        Expr::Set(Set::WithLength(set)) => {
+            open_lengths(&mut set.elem);
+            open_lengths(&mut set.len);
+            let args = [set.elem.as_mut(), set.len.as_mut()]
+                .map(|arg| PosArg::new(std::mem::take(arg)))
+                .to_vec();
+            *typ = runtime_name("set_type__").call_expr(Args::pos_only(args, None));
+        }
+        Expr::List(List::Normal(list)) => open_args(&mut list.elems),
+        Expr::Tuple(Tuple::Normal(tuple)) => open_args(&mut tuple.elems),
+        Expr::Set(Set::Normal(set)) => open_args(&mut set.elems),
+        Expr::Dict(Dict::Normal(dict)) => {
+            for kv in dict.kvs.iter_mut() {
+                open_lengths(&mut kv.key);
+                open_lengths(&mut kv.value);
+            }
+        }
+        Expr::Call(call) => open_args(&mut call.args),
+        Expr::BinOp(bin) => {
+            open_lengths(&mut bin.lhs);
+            open_lengths(&mut bin.rhs);
+        }
+        _ => {}
+    }
+}
+
+fn none_literal() -> Expr {
+    let token = Token::new_fake(TokenKind::NoneLit, "None", 0, 0, 0);
+    Expr::Literal(Literal::new(ValueObj::None, token))
+}
+
 /// `n as Int! or NoneType` as `convert_mut__(n, cell_as__(IntMut))`. What is an `Int!` for
 /// sure is left to the backends (`hir::mutable_cast_class`).
 fn convert_cast(tasc: &mut TypeAscription) {
@@ -403,10 +455,7 @@ fn convert_cast(tasc: &mut TypeAscription) {
 fn conversion_expr(conversion: &MutConversion) -> Expr {
     let or_none = |conversion: Option<&MutConversion>| match conversion {
         Some(conversion) => conversion_expr(conversion),
-        None => {
-            let token = Token::new_fake(TokenKind::NoneLit, "None", 0, 0, 0);
-            Expr::Literal(Literal::new(ValueObj::None, token))
-        }
+        None => none_literal(),
     };
     // the parameters that can be passed by name
     let mut kw_args = vec![];
@@ -611,6 +660,9 @@ impl BlockParamRenamer {
                 }
             }
             Expr::BinOp(bin) => {
+                if bin.op.is(TokenKind::ContainsOp) {
+                    open_lengths(&mut bin.lhs);
+                }
                 self.expr(&mut bin.lhs);
                 self.expr(&mut bin.rhs);
                 if let Some(call) = call_overload(bin) {

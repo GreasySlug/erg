@@ -453,8 +453,8 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     set.l_brace,
                     set.r_brace,
                     Type::Failure,
-                    len,
                     elem,
+                    len,
                 )))
             }
             // TODO:

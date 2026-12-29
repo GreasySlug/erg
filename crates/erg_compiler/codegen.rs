@@ -1265,8 +1265,8 @@ impl PyCodeGenerator {
             "glue_patch__" | "glued__" | "collection_of__" => {
                 self.load_patch_ops();
             }
-            "convert_mut__" | "cell_as__" | "func_as__" => {
-                self.load_mut_conversions();
+            "convert_mut__" | "cell_as__" | "func_as__" | "set_type__" => {
+                self.load_type_ops();
             }
             "CodeType" => {
                 self.emit_global_import_items(
@@ -4920,8 +4920,8 @@ impl PyCodeGenerator {
     }
 
     /// Imported at each use, like `load_patch_ops`
-    fn load_mut_conversions(&mut self) {
-        let items = ["convert_mut__", "cell_as__", "func_as__"];
+    fn load_type_ops(&mut self) {
+        let items = ["convert_mut__", "cell_as__", "func_as__", "set_type__"];
         self.emit_global_import_items(
             Identifier::static_public("_erg_type"),
             items

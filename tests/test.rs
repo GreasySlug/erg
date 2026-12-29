@@ -618,6 +618,11 @@ fn exec_mut_conversion() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_match_collection() -> Result<(), ()> {
+    expect_success("tests/should_ok/match_collection.er", 0)
+}
+
+#[test]
 fn exec_mut_pattern() -> Result<(), ()> {
     expect_success("tests/should_ok/mut_pattern.er", 0)
 }

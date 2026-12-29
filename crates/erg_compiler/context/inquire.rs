@@ -316,6 +316,9 @@ impl Context {
         obj: &hir::Expr,
         namespace: &Context,
     ) -> SingleTyCheckResult<Vec<&Context>> {
+        if let Some(patch) = obj.ref_t().aliased_patch().and_then(|t| self.get_patch(t)) {
+            return Ok(vec![patch]);
+        }
         match obj {
             hir::Expr::Accessor(hir::Accessor::Ident(ident)) => {
                 // e.g. ident.t: {Int}
@@ -1028,7 +1031,7 @@ impl Context {
             Triple::Ok(vi) => {
                 // `P.foo` of a patch is the method itself, `self` still to be
                 // passed (`P.foo(1)`), as `Int.abs` is of the class
-                let is_namespace = matches!(obj.ref_t(), Type::Patch);
+                let is_namespace = obj.ref_t().is_patch();
                 if let Some(self_t) = vi.t.self_t().filter(|_| !is_namespace) {
                     let list = UndoableLinkedList::new();
                     if let Err(errs) = self
@@ -1754,7 +1757,7 @@ impl Context {
             _ => {
                 let patches = candidates
                     .iter()
-                    .map(|(patch, _)| patch.name.rsplit("::").next().unwrap_or(""))
+                    .map(|(patch, _)| patch.name.rsplit([':', '.']).next().unwrap_or(""))
                     .collect::<Vec<_>>();
                 // the class, not the singleton type of the receiver (`{1}`)
                 let class = match t {
@@ -2772,7 +2775,7 @@ impl Context {
         // the method is taken from, not the receiver
         let is_method_call = subr.self_t().is_some()
             && !obj.ref_t().is_singleton_refinement_type()
-            && !matches!(obj.ref_t(), Type::Patch);
+            && !obj.ref_t().is_patch();
         let callee = if let Some(ident) = attr_name {
             if is_method_call {
                 obj.clone()
@@ -4602,9 +4605,63 @@ impl Context {
         found
     }
 
+    /// The patches whose methods the types have here: those defined in this module, and
+    /// those of other modules that have a name in it.
     pub(crate) fn all_patches(&self) -> Vec<&Context> {
+        let mut patches = self.defined_patches();
+        patches.extend(self.imported_patches().into_iter().map(|(_, patch)| patch));
+        patches
+    }
+
+    /// The patches of other modules that a variable is a name of: `Rev` after
+    /// `{Rev;} = import "pat"` or `Rev = pat.Rev`.
+    ///
+    /// Glue patches need no name (`imported_glue_patches`).
+    pub(crate) fn imported_patches(&self) -> Vec<(&VarName, &Context)> {
+        let mut patches = vec![];
+        let mut scope = Some(self);
+        while let Some(ctx) = scope {
+            for (name, val) in ctx.consts.iter() {
+                let ValueObj::Type(TypeObj::Builtin {
+                    t,
+                    meta_t: Type::Patch,
+                }) = val
+                else {
+                    continue;
+                };
+                let is_defined_here = self
+                    .defined_patches()
+                    .iter()
+                    .any(|p| p.name == t.qual_name());
+                if is_defined_here {
+                    continue;
+                }
+                if let Some(patch) = self.get_patch(t)
+                    && matches!(patch.kind, ContextKind::Patch(_))
+                {
+                    patches.push((name, patch));
+                }
+            }
+            scope = ctx.get_outer_scope();
+        }
+        patches
+    }
+
+    /// The patch named `t`, `pat.Rev`
+    fn get_patch(&self, t: &Type) -> Option<&Context> {
+        let name = t.qual_name();
+        self.defined_patches()
+            .into_iter()
+            .find(|patch| patch.name == name)
+            .or_else(|| {
+                let module = self.get_namespace(&t.namespace())?;
+                module.patches.get(&t.local_name()[..])
+            })
+    }
+
+    fn defined_patches(&self) -> Vec<&Context> {
         if let Some(outer) = self.get_outer_scope_or_builtins() {
-            [outer.all_patches(), self.patches.values().collect()].concat()
+            [outer.defined_patches(), self.patches.values().collect()].concat()
         } else {
             self.patches.values().collect()
         }

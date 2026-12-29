@@ -1882,7 +1882,10 @@ impl PyCodeGenerator {
         // end of flagging
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {
-            let ld = unit.prev_lineno - self.cur_block().prev_lineno;
+            // 0 if an import above has moved the line of this block past the unit's
+            let ld = unit
+                .prev_lineno
+                .saturating_sub(self.cur_block().prev_lineno);
             if ld != 0 {
                 if let Some(l) = self.mut_cur_block_codeobj().lnotab.last_mut() {
                     *l += u8::try_from(ld).unwrap();
@@ -3482,7 +3485,7 @@ impl PyCodeGenerator {
         // `1.foo()`: the receiver is the first argument of the patch's function;
         // `P1.foo(1)`: the patch only names the function, and the receiver is
         // among the arguments already
-        if !matches!(obj.ref_t(), crate::ty::Type::Patch) {
+        if !obj.ref_t().is_patch() {
             args.insert_pos(0, PosArg::new(obj));
         }
         self.emit_args_311(args);
@@ -4081,7 +4084,10 @@ impl PyCodeGenerator {
         // end of flagging
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {
-            let ld = unit.prev_lineno - self.cur_block().prev_lineno;
+            // 0 if an import above has moved the line of this block past the unit's
+            let ld = unit
+                .prev_lineno
+                .saturating_sub(self.cur_block().prev_lineno);
             if ld != 0 {
                 if let Some(l) = self.mut_cur_block_codeobj().lnotab.last_mut() {
                     *l += u8::try_from(ld).unwrap();
@@ -5079,7 +5085,10 @@ impl PyCodeGenerator {
         // end of flagging
         let unit = self.units.pop().unwrap();
         if !self.units.is_empty() {
-            let ld = unit.prev_lineno - self.cur_block().prev_lineno;
+            // 0 if an import above has moved the line of this block past the unit's
+            let ld = unit
+                .prev_lineno
+                .saturating_sub(self.cur_block().prev_lineno);
             if ld != 0 {
                 if let Some(l) = self.mut_cur_block_codeobj().lnotab.last_mut() {
                     *l += u8::try_from(ld).unwrap();

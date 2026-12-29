@@ -347,6 +347,16 @@ directory of the main module, whichever module imports it (`HIRLinker::py_module
 Python has that directory on `sys.path` when it runs a script; `CodeObj::exec` puts it
 there for `erg main.er`. Never name one by the path it was opened with.
 
+### Names of patches
+
+A method of a patch is a function of the module that defines the patch (`::pat.Rev.twice`),
+so the run-time value of a patch is that module (`HIRLinker::replace_patch`):
+`Rev = pat.Rev` stores `pat`, and `Rev.twice("ab")` reads the function from it. The type tells
+the two apart: the patch itself is a `Patch`, another name of it is a `{pat.Rev}`
+(`Type::is_patch` is true for both). `"ab".twice()` with a patch of another module needs a
+name of the patch in scope and is lowered to `Rev.twice("ab")` (`imported_patch` in lower.rs);
+glue patches need no name.
+
 ### Bytecode Test Suites
 
 ```bash

@@ -15,11 +15,11 @@ use erg_common::traits::{Locational, Stream};
 use erg_parser::ast::{DefId, OperationKind};
 use erg_parser::token::{DOT, EQUAL, Token, TokenKind};
 
-use crate::ty::HasType;
 use crate::ty::value::ValueObj;
 
 use crate::hir::*;
 use crate::module::SharedModuleCache;
+use crate::ty::{HasType, Type};
 
 pub struct Mod {
     variable: Expr,
@@ -332,7 +332,34 @@ impl<'a> HIRLinker<'a> {
         }
     }
 
+    /// The value of a patch is the module it is defined in: its methods are functions of the
+    /// module. `Rev = pat.Rev` is `Rev = pat`, and `Rev.twice("ab")` is found in `Rev`.
+    fn replace_patch(&self, expr: &mut Expr) {
+        match expr {
+            Expr::Accessor(Accessor::Ident(_)) => *expr = self.self_module(),
+            Expr::Accessor(Accessor::Attr(attr)) => {
+                *expr = take(&mut *attr.obj);
+                self.replace_import(expr);
+            }
+            _ => {}
+        }
+    }
+
+    /// `expr` of `expr.attr`: a patch is only a part of the name there (`Rev.twice`)
+    fn replace_import_in_obj(&self, expr: &mut Expr) {
+        match expr {
+            Expr::Accessor(Accessor::Attr(attr)) if attr.ref_t() == &Type::Patch => {
+                self.replace_import(&mut attr.obj)
+            }
+            Expr::Accessor(acc) if acc.ref_t() == &Type::Patch => {}
+            _ => self.replace_import(expr),
+        }
+    }
+
     fn replace_import(&self, expr: &mut Expr) {
+        if expr.ref_t() == &Type::Patch {
+            return self.replace_patch(expr);
+        }
         match expr {
             Expr::Literal(_) => {}
             Expr::Accessor(acc) => {
@@ -342,7 +369,7 @@ impl<'a> HIRLinker<'a> {
                 }*/
                 match acc {
                     Accessor::Attr(attr) => {
-                        self.replace_import(&mut attr.obj);
+                        self.replace_import_in_obj(&mut attr.obj);
                         if attr.ident.inspect() == "__file__"
                             && attr.ident.vi.def_loc.module.is_none()
                         {
@@ -426,7 +453,11 @@ impl<'a> HIRLinker<'a> {
                     self.replace_py_import(expr);
                 }
                 _ => {
-                    self.replace_import(&mut call.obj);
+                    if call.attr_name.is_some() {
+                        self.replace_import_in_obj(&mut call.obj);
+                    } else {
+                        self.replace_import(&mut call.obj);
+                    }
                     for arg in call.args.pos_args.iter_mut() {
                         self.replace_import(&mut arg.expr);
                     }

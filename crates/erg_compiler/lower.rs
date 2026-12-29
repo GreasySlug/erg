@@ -1395,6 +1395,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                     // self.errs.extend(errs);
                 }
                 let ident = hir::Identifier::new(attr.ident, None, vi);
+                let obj = self.imported_patch(&obj, &ident).unwrap_or(obj);
                 let acc = hir::Accessor::Attr(hir::Attribute::new(obj, ident));
                 // debug_assert!(acc.ref_t().has_no_qvar(), "{acc} has qvar");
                 if errors.is_empty() {
@@ -1411,6 +1412,31 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 )
             }),
         }
+    }
+
+    /// The patch that gives `obj` the attribute, if it is of another module: `Rev` for
+    /// `"ab".twice` after `{Rev;} = import "pat"`. The function is not a variable of this
+    /// module, so it is called as `Rev.twice("ab")`.
+    fn imported_patch(&mut self, obj: &hir::Expr, attr: &hir::Identifier) -> Option<hir::Expr> {
+        let func = attr.vi.py_name.as_ref()?.strip_prefix("::")?;
+        if obj.ref_t().is_patch() {
+            return None;
+        }
+        let name = self
+            .module
+            .context
+            .imported_patches()
+            .into_iter()
+            .find_map(|(name, patch)| {
+                let method = func.strip_prefix(&patch.name[..])?;
+                method
+                    .starts_with(['.', ':'])
+                    .then(|| name.inspect().clone())
+            })?;
+        let token = Token::new_with_loc(TokenKind::Symbol, name, attr.loc());
+        let ident = ast::Identifier::private_from_token(token);
+        let ident = self.lower_ident(ident, None).ok()?;
+        Some(hir::Expr::Accessor(hir::Accessor::Ident(ident)))
     }
 
     fn lower_ident(
@@ -2277,6 +2303,13 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             }
             None
         };
+        if let Some(patch) = attr_name
+            .as_ref()
+            .and_then(|a| self.imported_patch(&obj, a))
+        {
+            let receiver = std::mem::replace(&mut obj, patch);
+            hir_args.insert_pos(0, hir::PosArg::new(receiver));
+        }
         let mut call = hir::Call::new(obj, attr_name, hir_args);
         if let Some((found, expect)) = call
             .signature_t()
@@ -2310,7 +2343,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         let is_method_call = is_attr
             && subr.self_t().is_some()
             && !obj.ref_t().is_singleton_refinement_type()
-            && !matches!(obj.ref_t(), Type::Patch);
+            && !obj.ref_t().is_patch();
         let params = subr
             .non_default_params
             .iter()

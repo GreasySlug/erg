@@ -2308,7 +2308,7 @@ impl Context {
     ) -> TyCheckResult<()> {
         // `P.foo(1)`: a patch is the namespace the method is taken from, not
         // its receiver; `self` is the first argument of the call
-        if matches!(sub_self, Type::Patch) {
+        if sub_self.is_patch() {
             return Ok(());
         }
         let unifier = Unifier::new(self, loc, None, false, param_name.cloned());

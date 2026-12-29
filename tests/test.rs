@@ -1016,6 +1016,11 @@ fn exec_import_cyclic_eager_err() -> Result<(), ()> {
 }
 
 #[test]
+fn exec_import_cyclic_indirect_err() -> Result<(), ()> {
+    expect_compile_failure("tests/should_err/cyclic_indirect/import.er", 0, 8)
+}
+
+#[test]
 fn exec_import_cyclic_var_err() -> Result<(), ()> {
     expect_compile_failure("tests/should_err/cyclic_var/import.er", 0, 3)
 }

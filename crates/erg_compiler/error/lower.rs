@@ -451,6 +451,53 @@ impl LowerError {
         )
     }
 
+    /// `caller` is called while modules that import each other are loaded, and uses `name`,
+    /// which is not defined yet. `is_own`: `name` is defined further down in this module.
+    pub fn call_in_import_cycle_error(
+        input: Input,
+        errno: usize,
+        loc: Location,
+        caused_by: String,
+        caller: &str,
+        name: &str,
+        is_own: bool,
+    ) -> Self {
+        let name = readable_name(name);
+        let caller = readable_name(caller);
+        let hint = if is_own {
+            switch_lang!(
+                "japanese" => format!("モジュールが互いにインポートし合っています。{name}の定義より下で{caller}を呼び出してください"),
+                "simplified_chinese" => format!("模块之间相互导入。请在{name}的定义之后再调用{caller}"),
+                "traditional_chinese" => format!("模組之間相互導入。請在{name}的定義之後再呼叫{caller}"),
+                "english" => format!("the modules import each other. Call {caller} below the definition of {name}"),
+            )
+        } else {
+            switch_lang!(
+                "japanese" => format!("モジュールが互いにインポートし合っています。{caller}を関数の中で呼び出すか、{name}の定義より下でこのモジュールをインポートしてください"),
+                "simplified_chinese" => format!("模块之间相互导入。请在函数中调用{caller}，或者在{name}的定义之后再导入本模块"),
+                "traditional_chinese" => format!("模組之間相互導入。請在函數中呼叫{caller}，或者在{name}的定義之後再導入本模組"),
+                "english" => format!("the modules import each other. Call {caller} in a function, or import this module below the definition of {name}"),
+            )
+        };
+        let found = name.with_color_and_attr(ERR, ATTR);
+        Self::new(
+            ErrorCore::new(
+                vec![SubMessage::ambiguous_new(loc, vec![], Some(hint))],
+                switch_lang!(
+                    "japanese" => format!("{caller}はまだ定義されていない{found}を使うため、ここで呼び出すことは出来ません"),
+                    "simplified_chinese" => format!("{caller}使用了尚未定义的{found}，不能在此处调用"),
+                    "traditional_chinese" => format!("{caller}使用了尚未定義的{found}，不能在此處呼叫"),
+                    "english" => format!("cannot call {caller} here: it uses {found}, which is not defined yet"),
+                ),
+                errno,
+                NameError,
+                loc,
+            ),
+            input,
+            caused_by,
+        )
+    }
+
     pub fn access_deleted_var_error(
         input: Input,
         errno: usize,

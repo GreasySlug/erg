@@ -99,6 +99,7 @@ foo = import "foo"
 ```
 
 Functions can use what the other module defines. Elsewhere, only what it defines above the import can be used: the rest is not defined yet when the code is evaluated.
+This includes functions that are called there.
 The type of a variable that is defined by calling a function of its module has to be stated.
 
 ```python

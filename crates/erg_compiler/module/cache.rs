@@ -20,6 +20,7 @@ use crate::build_package::CheckStatus;
 use crate::context::ModuleContext;
 use crate::hir::HIR;
 use crate::ty::ValueObj;
+use crate::varinfo::AbsLocation;
 
 const BUILTINS: &str = "<builtins>";
 
@@ -535,5 +536,41 @@ impl SharedGeneralizationCache {
 
     pub fn get(&self, key: &usize) -> Option<GeneralizationResult> {
         self.0.borrow().linear_get(key).cloned()
+    }
+}
+
+/// Something a function evaluates when it is called
+#[derive(Debug, Clone)]
+pub struct Use {
+    pub def_loc: AbsLocation,
+    pub name: Str,
+    pub is_called: bool,
+}
+
+/// What the functions of modules in import cycles use, by where they are defined
+#[derive(Debug, Clone, Default)]
+pub struct SharedFunctionUses(Shared<Dict<AbsLocation, Vec<Use>>>);
+
+impl SharedFunctionUses {
+    pub fn new() -> Self {
+        Self(Shared::new(Dict::new()))
+    }
+
+    pub fn get(&self, def_loc: &AbsLocation) -> Option<Vec<Use>> {
+        self.0.borrow().get(def_loc).cloned()
+    }
+
+    pub fn insert(&self, def_loc: AbsLocation, uses: Vec<Use>) {
+        self.0.borrow_mut().insert(def_loc, uses);
+    }
+
+    pub fn initialize(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    pub fn remove_module(&self, path: &NormalizedPathBuf) {
+        self.0
+            .borrow_mut()
+            .retain(|def_loc, _| def_loc.module.as_ref() != Some(path));
     }
 }

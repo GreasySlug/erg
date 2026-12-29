@@ -6,7 +6,8 @@ use erg_common::spawn::safe_yield;
 use crate::context::{Context, ModuleContext};
 
 use super::cache::{
-    ModuleEntry, SharedConstCallCache, SharedGeneralizationCache, SharedModuleCache,
+    ModuleEntry, SharedConstCallCache, SharedFunctionUses, SharedGeneralizationCache,
+    SharedModuleCache,
 };
 use super::errors::{SharedCompileErrors, SharedCompileWarnings};
 use super::graph::SharedModuleGraph;
@@ -38,6 +39,7 @@ pub struct SharedCompilerResource {
     pub warns: SharedCompileWarnings,
     pub gen_cache: SharedGeneralizationCache,
     pub const_calls: SharedConstCallCache,
+    pub function_uses: SharedFunctionUses,
 }
 
 impl SharedCompilerResource {
@@ -56,6 +58,7 @@ impl SharedCompilerResource {
             warns: SharedCompileWarnings::new(),
             gen_cache: SharedGeneralizationCache::new(),
             const_calls: SharedConstCallCache::new(),
+            function_uses: SharedFunctionUses::new(),
         };
         Context::init_builtins(cfg, self_.clone());
         self_
@@ -78,6 +81,7 @@ impl SharedCompilerResource {
         self.errors.clear();
         self.warns.clear();
         self.const_calls.initialize();
+        self.function_uses.initialize();
     }
 
     /// Clear all information about the module.
@@ -90,6 +94,7 @@ impl SharedCompilerResource {
         // the module's const functions are about to be redefined, so what they
         // returned last time says nothing about what they will return now
         self.const_calls.remove_module(path);
+        self.function_uses.remove_module(path);
         try_forever(|| {
             if let Some(ent) = self.mod_cache.try_remove(path)? {
                 old = Some(ent);
@@ -112,6 +117,7 @@ impl SharedCompilerResource {
     }
 
     pub fn clear_path(&self, path: &NormalizedPathBuf) {
+        self.function_uses.remove_module(path);
         try_forever(|| self.mod_cache.try_remove(path));
         try_forever(|| self.py_mod_cache.try_remove(path));
         self.index.remove_path(path);
@@ -126,6 +132,7 @@ impl SharedCompilerResource {
         // the definitions will re-register under the new path; keys under the
         // old one would never be matched (or cleared) again
         self.const_calls.remove_module(old);
+        self.function_uses.remove_module(old);
         self.mod_cache.rename_path(old, new.clone());
         self.py_mod_cache.rename_path(old, new.clone());
         self.index.rename_path(old, new.clone());

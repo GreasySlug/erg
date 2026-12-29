@@ -5284,17 +5284,18 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             self.forward_defs.current = i;
             match self.lower_chunk(chunk, None) {
                 Ok(chunk) => {
+                    self.check_forward_refs(&chunk);
                     module.push(chunk);
                 }
                 Err((chunk, errs)) => {
                     if let Some(chunk) = chunk {
+                        self.check_forward_refs(&chunk);
                         module.push(chunk);
                     }
                     self.errs.extend(errs);
                 }
             }
         }
-        self.check_forward_refs(&module);
         self.module.context.clear_invalid_vars();
         self.module.context.check_decls().unwrap_or_else(|errs| {
             self.errs.extend(errs);

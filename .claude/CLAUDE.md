@@ -318,6 +318,12 @@ anything else is evaluated before `a` has defined it. `check_forward_refs` walks
 `b` for that. It has to know what is evaluated on import: `Inherit a.C` is, and so are
 default arguments and the blocks of `if`, but not `Class {x = a.C}` or a type specification.
 
+The body of a function counts where the function is called: `z = k()` is an error if `k` uses
+`a.x`. What each function uses is kept in `SharedCompilerResource::function_uses` (by
+`def_loc`, only for modules in a cycle), and `find_undefined_use` follows the calls, through
+other modules as well. `a` itself is checked for calls of `b`'s functions that use what `a`
+defines further down. A function that is passed as an argument is not followed.
+
 ### The transpiler's scopes
 
 A multi-line `if` (a `match`, a lambda of several chunks, a multi-chunk definition) is

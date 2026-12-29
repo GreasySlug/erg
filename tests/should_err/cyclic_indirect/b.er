@@ -1,0 +1,25 @@
+a = import "a"
+c = import "c"
+
+C = Class {.n = Int}
+C.
+    get self = self.n + a.x
+C|<: Add(C)|.
+    Output = Int
+    __add__ self, other: C = self.n + other.n + a.x
+k() = a.x
+l() = k()
+m = l
+p!() =
+    print! a.x
+
+q = l() # ERR
+r = m() # ERR
+s = C.new({.n = 1}).get() # ERR
+t = C.new({.n = 1}) + C.new({.n = 2}) # ERR
+u = a.before() # ERR
+v = c.k() # ERR
+if! True, do!:
+    p!() # ERR
+.sum() = l() + a.x # OK
+.h() = q + r + s + t + u + v

@@ -13,13 +13,16 @@ use erg_common::{Str, switch_lang};
 
 use erg_parser::ast::{self, AST, DefId, VarName};
 use erg_parser::build_ast::ASTBuildable;
+use erg_parser::token::Token;
 
 use crate::context::{Context, ControlKind, ModuleContext};
-use crate::error::{LowerError, LowerErrors};
+use crate::error::{LowerError, LowerErrors, binop_to_dname, unaryop_to_dname};
 use crate::hir;
 use crate::lower::GenericASTLowerer;
-use crate::ty::Type;
+use crate::module::cache::Use;
 use crate::ty::value::GenTypeObj;
+use crate::ty::{HasType, Type};
+use crate::varinfo::AbsLocation;
 
 /// Where a variable is defined
 #[derive(Debug, Clone)]
@@ -34,6 +37,7 @@ enum Owner {
 /// What a module with a cyclic import defines
 #[derive(Debug, Default)]
 pub(crate) struct ForwardDefs {
+    is_cyclic: bool,
     vars: Vec<(Owner, ast::Def)>,
     /// The names of the functions and methods. The type of one is not complete before its
     /// body is checked, and a call would add to it.
@@ -46,13 +50,16 @@ pub(crate) struct ForwardDefs {
 
 impl ForwardDefs {
     pub(crate) fn new(ast: &AST) -> Self {
-        let mut defs = Self::default();
         let is_cyclic = ast.module.iter().any(|chunk| match chunk {
             ast::Expr::Def(def) => {
                 matches!(def.body.block.first(), Some(ast::Expr::InlineModule(_)))
             }
             chunk => matches!(chunk, ast::Expr::InlineModule(_)),
         });
+        let mut defs = Self {
+            is_cyclic,
+            ..Self::default()
+        };
         if !is_cyclic {
             return defs;
         }
@@ -205,24 +212,127 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
         (lowerer.errs.is_empty() && !t.has_unbound_var()).then_some(t)
     }
 
-    /// `a.x` in a function of `b` is fine, as `a` is loaded by the time that is called.
-    /// Elsewhere it is evaluated while `b` is imported, before `a` has defined `x`.
-    pub(crate) fn check_forward_refs(&mut self, module: &hir::Module) {
-        let context = &self.module.context;
-        let mut outer = context.get_outer();
-        while outer.is_some_and(|ctx| ctx.undefined_defs.is_empty()) {
-            outer = outer.and_then(|ctx| ctx.get_outer());
+    fn is_in_cycle(&self) -> bool {
+        let mut outer = self.module.context.get_outer();
+        while let Some(ctx) = outer {
+            if !ctx.undefined_defs.is_empty() {
+                return true;
+            }
+            outer = ctx.get_outer();
         }
-        if outer.is_none() {
+        self.forward_defs.is_cyclic
+    }
+
+    /// `a.x` in a function of `b` is fine, if that is called when `a` is loaded.
+    /// Elsewhere it is evaluated while `b` is imported, before `a` has defined `x`, and so it
+    /// is in a function that is called there.
+    pub(crate) fn check_forward_refs(&mut self, chunk: &hir::Expr) {
+        if !self.is_in_cycle() {
             return;
         }
-        let mut checker = ForwardRefChecker {
-            context,
-            errs: LowerErrors::empty(),
-        };
-        checker.block(module.iter());
-        let errs = checker.errs;
+        let mut evaluated = Evaluated::new(&self.module.context);
+        evaluated.expr(chunk);
+        self.record_function_uses(std::mem::take(&mut evaluated.defs));
+        let context = &self.module.context;
+        let own_undefined = self
+            .forward_defs
+            .undefined()
+            .map(|loc| context.absolutize(loc))
+            .collect::<Set<_>>();
+        let mut errs = LowerErrors::empty();
+        let mut is_reported = false;
+        for (used, loc, is_receiver) in evaluated.uses {
+            // no need to report `a.C` of `a.C.x` too
+            if is_receiver && is_reported {
+                continue;
+            }
+            let err = if self.is_undefined(&used.def_loc) {
+                Some(LowerError::access_in_import_cycle_error(
+                    context.cfg.input.clone(),
+                    line!() as usize,
+                    loc,
+                    context.caused_by(),
+                    &used.name,
+                ))
+            } else if used.is_called {
+                self.find_undefined_use(&used.def_loc, &own_undefined)
+                    .map(|(name, is_own)| {
+                        LowerError::call_in_import_cycle_error(
+                            context.cfg.input.clone(),
+                            line!() as usize,
+                            loc,
+                            context.caused_by(),
+                            &used.name,
+                            &name,
+                            is_own,
+                        )
+                    })
+            } else {
+                None
+            };
+            is_reported = err.is_some();
+            errs.extend(err);
+        }
         self.errs.extend(errs);
+    }
+
+    /// Whether it is defined by another module in the cycle, below the import
+    fn is_undefined(&self, def_loc: &AbsLocation) -> bool {
+        def_loc
+            .module
+            .as_ref()
+            .and_then(|path| self.module.context.get_module_from_stack(path))
+            .is_some_and(|module| module.undefined_defs.contains(def_loc))
+    }
+
+    /// Notes what the functions use, and those defined in them
+    fn record_function_uses<'d>(&'d self, mut defs: Vec<&'d hir::Def>) {
+        let Some(shared) = self.module.context.shared.as_ref() else {
+            return;
+        };
+        while let Some(def) = defs.pop() {
+            let mut evaluated = Evaluated::new(&self.module.context);
+            match (&def.sig, def.body.block.last()) {
+                (hir::Signature::Subr(_), _) => evaluated.block(def.body.block.iter()),
+                (_, Some(hir::Expr::Lambda(lambda))) => evaluated.block(lambda.body.iter()),
+                // another name of a function
+                (_, Some(hir::Expr::Accessor(acc))) => evaluated.callee(acc),
+                _ => continue,
+            }
+            defs.append(&mut evaluated.defs);
+            let uses = evaluated.uses.into_iter().map(|(used, ..)| used).collect();
+            let def_loc = def.sig.ident().vi.def_loc.clone();
+            shared.function_uses.insert(def_loc, uses);
+        }
+    }
+
+    /// Something that is not defined yet and that a call of the function would use, and
+    /// whether this module defines it (which matters if another one uses it).
+    fn find_undefined_use(
+        &self,
+        function: &AbsLocation,
+        own_undefined: &Set<AbsLocation>,
+    ) -> Option<(Str, bool)> {
+        let shared = self.module.context.shared.as_ref()?;
+        let this = self.module.context.absolutize(Location::Unknown).module;
+        let mut visited = Set::default();
+        let mut functions = vec![(function.clone(), function.module != this)];
+        while let Some((function, is_left)) = functions.pop() {
+            if !visited.insert((function.clone(), is_left)) {
+                continue;
+            }
+            for used in shared.function_uses.get(&function).unwrap_or_default() {
+                if self.is_undefined(&used.def_loc) {
+                    return Some((used.name, false));
+                } else if is_left && own_undefined.contains(&used.def_loc) {
+                    return Some((used.name, true));
+                } else if used.is_called {
+                    let is_left = is_left || used.def_loc.module != this;
+                    functions.push((used.def_loc, is_left));
+                }
+            }
+        }
+        None
     }
 
     /// If `attr` is a variable of a module in the cycle whose type is not known
@@ -246,55 +356,102 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
     }
 }
 
-/// Finds what a module evaluates of the others in the cycle while it is imported
-struct ForwardRefChecker<'c> {
-    context: &'c Context,
-    errs: LowerErrors,
+/// Collects what is evaluated along with an expression: not the bodies of functions, which
+/// are when they are called
+struct Evaluated<'e> {
+    context: &'e Context,
+    /// With where it is, and whether it is the receiver of the one before (`a` of `a.x`)
+    uses: Vec<(Use, Location, bool)>,
+    /// The definitions that are evaluated
+    defs: Vec<&'e hir::Def>,
+    is_callee: bool,
+    is_receiver: bool,
 }
 
-impl ForwardRefChecker<'_> {
-    fn is_undefined(&self, ident: &hir::Identifier) -> bool {
-        let def_loc = &ident.vi.def_loc;
-        def_loc
-            .module
-            .as_ref()
-            .and_then(|path| self.context.get_module_from_stack(path))
-            .is_some_and(|module| module.undefined_defs.contains(def_loc))
-    }
-
-    /// Returns whether it is reported: there is no need to for `a.C` of `a.C.x` then
-    fn ident(&mut self, ident: &hir::Identifier) -> bool {
-        let is_undefined = self.is_undefined(ident);
-        if is_undefined {
-            self.errs.push(LowerError::access_in_import_cycle_error(
-                self.context.cfg.input.clone(),
-                line!() as usize,
-                ident.loc(),
-                self.context.caused_by(),
-                ident.inspect(),
-            ));
+impl<'e> Evaluated<'e> {
+    fn new(context: &'e Context) -> Self {
+        Self {
+            context,
+            uses: vec![],
+            defs: vec![],
+            is_callee: false,
+            is_receiver: false,
         }
-        is_undefined
     }
 
-    fn block<'e>(&mut self, chunks: impl IntoIterator<Item = &'e hir::Expr>) {
+    fn ident(&mut self, ident: &hir::Identifier) {
+        let used = Use {
+            def_loc: ident.vi.def_loc.clone(),
+            name: ident.inspect().clone(),
+            is_called: std::mem::take(&mut self.is_callee),
+        };
+        let is_receiver = std::mem::take(&mut self.is_receiver);
+        self.uses.push((used, ident.loc(), is_receiver));
+    }
+
+    fn receiver(&mut self, obj: &'e hir::Expr) {
+        self.is_receiver = true;
+        self.expr(obj);
+        self.is_receiver = false;
+    }
+
+    fn accessor(&mut self, acc: &'e hir::Accessor) {
+        match acc {
+            hir::Accessor::Ident(ident) => self.ident(ident),
+            hir::Accessor::Attr(attr) => {
+                self.ident(&attr.ident);
+                self.receiver(&attr.obj);
+            }
+        }
+    }
+
+    fn callee(&mut self, acc: &'e hir::Accessor) {
+        self.is_callee = true;
+        self.accessor(acc);
+    }
+
+    /// The method of the class of the operand is called
+    fn operator(&mut self, op: &Token, method: Option<&str>, t: &Type, overload: Option<&Str>) {
+        let Some(method) = method else {
+            return;
+        };
+        let classes = self.context.get_nominal_super_type_ctxs(t);
+        let def_loc = classes.into_iter().flatten().find_map(|class| {
+            class.methods_list.iter().find_map(|methods| {
+                let vi = methods.locals.get(method)?;
+                let is_called = overload.is_none() || vi.py_name.as_ref() == overload;
+                is_called.then(|| vi.def_loc.clone())
+            })
+        });
+        if let Some(def_loc) = def_loc {
+            let used = Use {
+                def_loc,
+                name: op.content.clone(),
+                is_called: true,
+            };
+            self.uses.push((used, op.loc(), false));
+        }
+    }
+
+    fn block(&mut self, chunks: impl IntoIterator<Item = &'e hir::Expr>) {
         for chunk in chunks {
             self.expr(chunk);
         }
     }
 
     /// The body is evaluated later
-    fn params(&mut self, params: &hir::Params) {
+    fn params(&mut self, params: &'e hir::Params) {
         for param in params.defaults.iter() {
             self.expr(&param.default_val);
         }
     }
 
-    fn def(&mut self, def: &hir::Def) {
+    fn def(&mut self, def: &'e hir::Def) {
         // the members of a trait are types, which are not evaluated
         if def.def_kind().is_trait() {
             return;
         }
+        self.defs.push(def);
         match &def.sig {
             hir::Signature::Subr(sig) => {
                 self.block(sig.decorators.iter());
@@ -304,7 +461,7 @@ impl ForwardRefChecker<'_> {
         }
     }
 
-    fn args(&mut self, args: &hir::Args) {
+    fn args(&mut self, args: &'e hir::Args) {
         for arg in args.pos_args.iter().chain(args.var_args.as_deref()) {
             self.expr(&arg.expr);
         }
@@ -316,9 +473,15 @@ impl ForwardRefChecker<'_> {
         }
     }
 
-    fn call(&mut self, call: &hir::Call) {
-        if !call.attr_name.as_ref().is_some_and(|attr| self.ident(attr)) {
-            self.expr(&call.obj);
+    fn call(&mut self, call: &'e hir::Call) {
+        match (&call.attr_name, call.obj.as_ref()) {
+            (Some(attr), obj) => {
+                self.is_callee = true;
+                self.ident(attr);
+                self.receiver(obj);
+            }
+            (None, hir::Expr::Accessor(acc)) => self.callee(acc),
+            (None, obj) => self.expr(obj),
         }
         let is_control = call.attr_name.is_none()
             && call
@@ -337,17 +500,10 @@ impl ForwardRefChecker<'_> {
         self.args(&call.args);
     }
 
-    fn expr(&mut self, expr: &hir::Expr) {
+    fn expr(&mut self, expr: &'e hir::Expr) {
         match expr {
             hir::Expr::Literal(_) | hir::Expr::Import(_) => {}
-            hir::Expr::Accessor(hir::Accessor::Ident(ident)) => {
-                self.ident(ident);
-            }
-            hir::Expr::Accessor(hir::Accessor::Attr(attr)) => {
-                if !self.ident(&attr.ident) {
-                    self.expr(&attr.obj);
-                }
-            }
+            hir::Expr::Accessor(acc) => self.accessor(acc),
             hir::Expr::List(hir::List::Normal(list)) => self.args(&list.elems),
             hir::Expr::List(hir::List::WithLength(list)) => {
                 self.expr(&list.elem);
@@ -382,10 +538,16 @@ impl ForwardRefChecker<'_> {
                 }
             }
             hir::Expr::BinOp(bin) => {
+                let method = binop_to_dname(bin.op.inspect());
+                self.operator(&bin.op, method, bin.lhs.ref_t(), bin.overload.as_ref());
                 self.expr(&bin.lhs);
                 self.expr(&bin.rhs);
             }
-            hir::Expr::UnaryOp(unary) => self.expr(&unary.expr),
+            hir::Expr::UnaryOp(unary) => {
+                let method = unaryop_to_dname(unary.op.inspect());
+                self.operator(&unary.op, method, unary.expr.ref_t(), None);
+                self.expr(&unary.expr);
+            }
             hir::Expr::Call(call) => self.call(call),
             hir::Expr::Lambda(lambda) => self.params(&lambda.params),
             hir::Expr::Def(def) => self.def(def),

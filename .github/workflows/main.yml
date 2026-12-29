@@ -33,23 +33,53 @@ jobs:
   test:
     strategy:
       fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-22.04, macos-latest]
-        # the versions Erg supports: `PythonVersion::SUPPORTED_MINORS`
-        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
+      # The Python versions are those Erg supports: `PythonVersion::SUPPORTED_MINORS`.
+      # A pull request runs all of them on Linux and only the newest on Windows and macOS;
+      # a push to main runs every combination. The newest is in all three, as the tests
+      # that need no Python run on that one only (see below).
+      matrix: >-
+        ${{ fromJSON(github.event_name == 'pull_request' && '{
+          "os": ["ubuntu-22.04"],
+          "python-version": ["3.11", "3.12", "3.13", "3.14", "3.15"],
+          "include": [
+            {"os": "windows-latest", "python-version": "3.15"},
+            {"os": "macos-latest", "python-version": "3.15"}
+          ]
+        }' || '{
+          "os": ["windows-latest", "ubuntu-22.04", "macos-latest"],
+          "python-version": ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        }') }}
     runs-on: ${{ matrix.os }}
     env:
       RUST_BACKTRACE: full
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
       - uses: Swatinem/rust-cache@v2
       - run: rustup update stable
       - uses: taiki-e/install-action@nextest
-      - run: cargo test --features backtrace --all --exclude els --verbose -- --include-ignored --nocapture
+      - name: cargo test (all)
+        if: matrix.python-version == '3.15'
+        run: cargo test --features backtrace --all --exclude els --verbose -- --include-ignored --nocapture
+      # Without the tests that never run Python: the crates excluded here, the doctests, and
+      # `version_availability`, which is given its target versions. Cargo cannot exclude
+      # a single test target, so the others are listed from the tree; a new file in
+      # `tests/` is picked up by itself.
+      - name: cargo test (those that depend on the Python version)
+        if: matrix.python-version != '3.15'
+        shell: bash
+        run: |
+          targets=()
+          for file in tests/*.rs crates/{erg_compiler,erg_linter}/tests/*.rs; do
+            name=$(basename "$file" .rs)
+            [ "$name" = version_availability ] || targets+=(--test "$name")
+          done
+          cargo test --features backtrace --all --exclude els \
+            --exclude erg_parser --exclude erg_fmt --exclude erg_pydecl \
+            --lib --bins "${targets[@]}" --verbose -- --include-ignored --nocapture
       # FIXME: Currently, when running ELS tests in the GitHub actions environment,
       # the tests fail probabilistically on Windows and MacOS.
       # This is likely due to a delay in processing timing.
@@ -82,10 +112,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: rustup update stable
       - name: cargo clippy
-        uses: actions-rs/cargo@v1
-        with:
-          command: clippy
-          args: --all --all-targets --verbose -- -D warnings
+        run: cargo clippy --all --all-targets --verbose -- -D warnings
       # The installers are what a new user runs first, and nothing else here ever
       # executes them; a typo in one would be found by the people least able to work
       # around it.

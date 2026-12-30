@@ -603,7 +603,6 @@ impl TypeObj {
 
 #[allow(clippy::derive_ord_xor_partial_ord)]
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
-#[allow(clippy::derive_ord_xor_partial_ord)]
 pub struct Float(f64);
 
 impl fmt::Display for Float {

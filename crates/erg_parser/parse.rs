@@ -874,6 +874,17 @@ impl Parser {
         ParseError::invalid_chunk_error(Self::errno(), loc)
     }
 
+    /// Reports the `)` at the cursor, which no `(` opened, and skips to the next
+    /// statement, so that each statement on the line is reported.
+    #[track_caller]
+    fn skip_unmatched_paren(&mut self) {
+        log!(err "error caused by: {}", std::panic::Location::caller());
+        let loc = self.peek().map(|t| t.loc()).unwrap_or(Location::Unknown);
+        self.errs
+            .push(ParseError::parenthesize_error(Self::errno(), loc, ")"));
+        self.next_expr();
+    }
+
     /// Whether `r` starts exactly where `l` ends (`]!`, not `] !`).
     fn adjacent(l: &impl Locational, r: &impl Locational) -> bool {
         l.ln_end().is_some()
@@ -1157,7 +1168,9 @@ impl Parser {
                         winding: true,
                         ..ExprCtx::CHUNK
                     }) {
-                        if !self.cur_is(EOF) && !self.cur_category_is(TC::Separator) {
+                        if self.cur_is(RParen) {
+                            self.skip_unmatched_paren();
+                        } else if !self.cur_is(EOF) && !self.cur_category_is(TC::Separator) {
                             let err = self.skip_and_throw_invalid_chunk_err(expr.loc());
                             self.errs.push(err);
                         }

@@ -12,7 +12,6 @@ use erg_common::error::ErrorKind;
 use erg_common::python_util::PythonVersion;
 use erg_common::spawn::exec_new_thread;
 use erg_common::style::remove_style;
-use erg_compiler::artifact::Buildable;
 use erg_compiler::build_package::PackageBuilder;
 use erg_compiler::module::SharedCompilerResource;
 
@@ -90,7 +89,7 @@ fn check_all(
             let main = dir.join(format!("main{i}.er"));
             fs::write(&main, code).unwrap();
             let shared = shared.inherit(main.clone());
-            let mut builder = PackageBuilder::inherit(config(main), shared);
+            let mut builder = PackageBuilder::new(config(main), shared);
             let (warns, errs) = match builder.build(code.to_string(), "exec") {
                 Ok(art) => (art.warns, vec![]),
                 Err(art) => (

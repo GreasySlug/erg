@@ -813,10 +813,23 @@ impl OwnershipError {
             "traditional_chinese" => format!("可變物件只有一個擁有者: 賦給另一個變數或作為引數傳入都會轉移所有權，原來的名稱不能再使用。請使用新的擁有者，或傳入副本（串列、集合、字典可用`{name}.copy()`）"),
             "english" => format!("a mutable object has one owner: assigning it to another variable or passing it as an argument hands it over, and the old name can no longer be used. Use the new owner, or give away a copy (`{name}.copy()` for a list, a set or a dict)"),
         );
+        let mut sub_messages = vec![SubMessage::ambiguous_new(name_loc, vec![], Some(hint))];
+        if !moved_loc.is_unknown() {
+            let moved_msg = switch_lang!(
+                "japanese" => "ここで値が移動されました",
+                "simplified_chinese" => "值已在此处移动",
+                "traditional_chinese" => "值已在此處移動",
+                "english" => "value moved here",
+            );
+            sub_messages.insert(
+                0,
+                SubMessage::ambiguous_new(moved_loc, vec![moved_msg.to_string()], None),
+            );
+        }
         let found = StyledString::new(name, Some(ERR), Some(ATTR));
         Self::new(
             ErrorCore::new(
-                vec![SubMessage::ambiguous_new(name_loc, vec![], Some(hint))],
+                sub_messages,
                 switch_lang!(
                     "japanese" => format!(
                         "{found}は{}行目ですでに移動されています",

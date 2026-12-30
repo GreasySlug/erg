@@ -1898,6 +1898,41 @@ fn scratch_file(
     Ok((path, uri))
 }
 
+/// The error is where a moved variable is used; where it was moved is another place,
+/// which the client can show and jump to.
+#[test]
+#[exec_new_thread]
+fn test_move_error_points_at_the_move() -> Result<(), Box<dyn std::error::Error>> {
+    // the `v` that is moved is char 13 of its line, LSP 14
+    let (path, uri) = scratch_file(
+        "moved_value.er",
+        "v = ![1]\nw = (\"𝒳\", 1, v)\nprint! v\ndiscard w\n",
+    )?;
+    let mut client = Server::bind_fake_client();
+    client.request_initialize()?;
+    client.notify_initialized()?;
+    client.notify_open(&path.to_string_lossy())?;
+    let diags = wait_nonempty_diagnostics_for(&mut client, &uri)?;
+    let diag = diags
+        .diagnostics
+        .iter()
+        .find(|diag| diag.message.contains("was moved in line 2"))
+        .ok_or_else(|| format!("no move error: {:?}", diags.diagnostics))?;
+    assert_eq!(diag.range, oneline_range(2, 7, 8));
+    assert!(
+        !diag.message.contains("value moved here"),
+        "{}",
+        diag.message
+    );
+    assert!(diag.message.contains("hint: "), "{}", diag.message);
+    let related = diag.related_information.as_deref().unwrap_or_default();
+    assert_eq!(related.len(), 1, "{related:?}");
+    assert_eq!(related[0].message, "value moved here");
+    assert_eq!(NormalizedUrl::new(related[0].location.uri.clone()), uri);
+    assert_eq!(related[0].location.range, oneline_range(1, 14, 15));
+    Ok(())
+}
+
 /// The position of an unused parameter is inside the definition of its function,
 /// which is used and must not be deleted.
 #[test]

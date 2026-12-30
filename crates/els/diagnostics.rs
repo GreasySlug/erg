@@ -9,14 +9,16 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use lsp_types::{
-    ConfigurationParams, Diagnostic, DiagnosticSeverity, NumberOrString, Position, ProgressParams,
-    ProgressParamsValue, PublishDiagnosticsParams, Range, Url, WorkDoneProgress,
-    WorkDoneProgressBegin, WorkDoneProgressCreateParams, WorkDoneProgressEnd,
+    ConfigurationParams, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
+    NumberOrString, Position, ProgressParams, ProgressParamsValue, PublishDiagnosticsParams, Range,
+    Url, WorkDoneProgress, WorkDoneProgressBegin, WorkDoneProgressCreateParams,
+    WorkDoneProgressEnd,
 };
 use serde_json::json;
 
 use erg_common::consts::PYTHON_MODE;
 use erg_common::dict::Dict;
+use erg_common::error::{Location, SubMessage};
 use erg_common::pathutil::{NormalizedPathBuf, project_entry_dir_of, project_entry_file_of};
 use erg_common::set::Set;
 use erg_common::spawn::spawn_new_thread;
@@ -335,11 +337,37 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
 
     fn error_to_diagnostic(&self, uri: &NormalizedUrl, err: &CompileError) -> Diagnostic {
         let loc = err.core.get_loc_with_fallback();
+        // a synthetic token's line is 0, and the rest of the crate saturates here too
+        let to_range = |loc: Location| {
+            let start = Position::new(
+                loc.ln_begin().unwrap_or(1).saturating_sub(1),
+                loc.col_begin().unwrap_or(0),
+            );
+            let end = Position::new(
+                loc.ln_end().unwrap_or(1).saturating_sub(1),
+                loc.col_end().unwrap_or(0),
+            );
+            // `loc` counts columns in chars; the client wants UTF-16 units
+            self.file_cache.to_lsp_range(uri, Range::new(start, end))
+        };
         let mut message = remove_style(&err.core.main_message);
+        // What is said of another place than the one the diagnostic is on ("value moved
+        // here") goes with that place, not into the message. An error none of whose
+        // sub-messages is on its own place has nowhere else to say them.
+        let is_elsewhere = |sub: &SubMessage| sub.loc.unknown_or(loc) != loc;
+        let all_elsewhere = err.core.sub_messages.iter().all(is_elsewhere);
+        let mut related = vec![];
         for sub in err.core.sub_messages.iter() {
-            for msg in sub.get_msg() {
-                message.push('\n');
-                message.push_str(&remove_style(msg));
+            if is_elsewhere(sub) && !all_elsewhere && !sub.get_msg().is_empty() {
+                related.push(DiagnosticRelatedInformation {
+                    location: lsp_types::Location::new(uri.clone().raw(), to_range(sub.loc)),
+                    message: remove_style(&sub.get_msg().join("\n")),
+                });
+            } else {
+                for msg in sub.get_msg() {
+                    message.push('\n');
+                    message.push_str(&remove_style(msg));
+                }
             }
             if let Some(hint) = sub.get_hint() {
                 message.push('\n');
@@ -347,17 +375,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
                 message.push_str(&remove_style(hint));
             }
         }
-        // a synthetic token's line is 0, and the rest of the crate saturates here too
-        let start = Position::new(
-            loc.ln_begin().unwrap_or(1).saturating_sub(1),
-            loc.col_begin().unwrap_or(0),
-        );
-        let end = Position::new(
-            loc.ln_end().unwrap_or(1).saturating_sub(1),
-            loc.col_end().unwrap_or(0),
-        );
-        // `loc` counts columns in chars; the client wants UTF-16 units
-        let range = self.file_cache.to_lsp_range(uri, Range::new(start, end));
+        let range = to_range(loc);
         let severity = if err.core.kind.is_warning() {
             DiagnosticSeverity::WARNING
         } else {
@@ -370,7 +388,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             Some(NumberOrString::String(format!("E{}", err.core.errno))),
             Some(source.to_string()),
             message,
-            None,
+            (!related.is_empty()).then_some(related),
             None,
         )
     }
@@ -429,6 +447,7 @@ impl<Checker: BuildRunnable, Parser: Parsable> Server<Checker, Parser> {
             e.core.kind.hash(&mut h);
             e.core.main_message.hash(&mut h);
             for sub in e.core.sub_messages.iter() {
+                sub.loc.hash(&mut h);
                 sub.get_msg().hash(&mut h);
                 sub.get_hint().hash(&mut h);
             }

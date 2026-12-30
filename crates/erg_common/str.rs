@@ -36,6 +36,24 @@ impl<'py> IntoPyObject<'py> for Str {
     }
 }
 
+#[cfg(feature = "pylib")]
+impl FromPyObject<'_, '_> for Box<Str> {
+    type Error = PyErr;
+    fn extract(ob: Borrowed<'_, '_, PyAny>) -> Result<Self, Self::Error> {
+        ob.extract::<Str>().map(Box::new)
+    }
+}
+
+#[cfg(feature = "pylib")]
+impl<'py> IntoPyObject<'py> for Box<Str> {
+    type Target = pyo3::types::PyString;
+    type Output = pyo3::Bound<'py, Self::Target>;
+    type Error = std::convert::Infallible;
+    fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
+        (*self).into_pyobject(py)
+    }
+}
+
 impl PartialEq for Str {
     #[inline]
     fn eq(&self, other: &Str) -> bool {

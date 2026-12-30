@@ -2539,8 +2539,15 @@ impl Context {
                     );
                     // for better error locations, point at the inner `Trait {...}` call
                     let req_call = call
-                        .and_then(|call| match call.args.get_left_or_key("Type") {
-                            Some(ast::Expr::Call(inner)) => Some(inner),
+                        .and_then(|call| {
+                            // not `get_left_or_key`, which returns a clone under `pylib`
+                            let args = &call.args;
+                            let kw = |a: &&ast::KwArg| &a.keyword.content[..] == "Type";
+                            let first = args.pos_args.first().map(|a| &a.expr);
+                            first.or_else(|| args.kw_args.iter().find(kw).map(|a| &a.expr))
+                        })
+                        .and_then(|expr| match expr {
+                            ast::Expr::Call(inner) => Some(inner),
                             _ => None,
                         })
                         .or(call);

@@ -4381,7 +4381,7 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
             // well would say it twice; everything else is only seen here, and
             // saying nothing let `Patch [Int, Str]` through with no error.
             let reported_by_const_eval = matches!(
-                base_expr,
+                &base_expr,
                 Some(ast::Expr::UnaryOp(unary)) if unary.op.is(TokenKind::PostfixMutate)
             );
             let base_t = match base_expr.map(|expr| Parser::expr_to_type_spec(expr.clone())) {
@@ -4406,12 +4406,12 @@ impl<A: ASTBuildable> GenericASTLowerer<A> {
                 None => Type::Failure,
             };
             // glue patch: `P = Patch Base, Impl := Trait`
-            let impl_t_expr = call
-                .args
-                .pos_args
-                .get(1)
-                .map(|a| &a.expr)
-                .or_else(|| call.args.get_with_key("Impl"));
+            let impl_t_expr = call.args.pos_args.get(1).map(|a| &a.expr).or_else(|| {
+                // not `get_with_key`, which returns a clone under `pylib`
+                let mut kw_args = call.args.kw_args.iter();
+                let arg = kw_args.find(|a| &a.keyword.content[..] == "Impl");
+                arg.map(|a| &a.expr)
+            });
             let impl_trait = impl_t_expr.and_then(|impl_t_expr| {
                 // Same as `Base` above: saying nothing here let a glue patch with
                 // a non-type `Impl` compile with no diagnostic, and its trait

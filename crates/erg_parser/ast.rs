@@ -1281,7 +1281,7 @@ impl NormalTuple {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TupleComprehension {
     pub l_paren: Token,
@@ -2082,7 +2082,7 @@ impl SetComprehension {
 /// range is as much a type as `Int` is, so `{i <- 1..10 | i <= 5}` would read
 /// as a refinement just as well. What separates them is which of the two was
 /// written, so the parser records it here.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RefinementSet {
     pub l_brace: Token,

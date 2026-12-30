@@ -4278,6 +4278,15 @@ impl PyCodeGenerator {
     /// frame's own class again and it called itself until the stack ran out.
     /// The function parameters must be (self, *args, **kwargs) with LOAD_FAST indices 0, 1, 2.
     fn emit_super_init_bytecode(&mut self, class_ident: Identifier) {
+        // `CALL_FUNCTION_EX` (step 4) takes a NULL next to the callable: below it before
+        // 3.13, above it since. An attribute load leaves only the bound method, so the
+        // NULL is pushed here, or the call pops a slot under the stack of the frame.
+        let null_after = self.opcode_set.features().null_after_callable;
+        if !null_after {
+            self.emit_op(Op::PUSH_NULL, 0);
+            self.stack_inc();
+        }
+
         // Step 1: super(<class>, self)
         // Outer call setup: push super callable
         self.emit_push_null(); // NULL sentinel for 3.11+
@@ -4292,19 +4301,14 @@ impl PyCodeGenerator {
         // Call super(<class>, self) with argc=2
         self.emit_call_instr(2);
         self.stack_dec_n(2); // argc=2 args consumed
-        // Stack: [super_instance]
+        // Stack: [NULL (before 3.13), super_instance]
 
         // Step 2: Load __init__ attribute (NOT method mode — regular attr access)
         // Returns a bound method suitable for CALL_FUNCTION_EX
         let init_ident = Identifier::static_public("__init__");
         self.emit_load_attr_instr(init_ident);
-        // Stack: [bound_init_method]
-        // `CALL_FUNCTION_EX` reserves a slot next to the callable, and 3.13 moved
-        // it from before to after. An attribute load leaves only the bound
-        // method, so fill it here or the argument tuple slides into the callable
-        // slot and the keyword dict is called instead.
-        let null = self.opcode_set.features().null_after_callable;
-        if null {
+        // Stack: [NULL (before 3.13), bound_init_method]
+        if null_after {
             self.emit_op(Op::PUSH_NULL, 0);
             self.stack_inc();
         }
@@ -4314,13 +4318,13 @@ impl PyCodeGenerator {
         self.stack_inc();
         self.emit_op(Op::LOAD_FAST, 2); // kwargs (index 2)
         self.stack_inc();
-        // Stack: [bound_init_method, args_tuple, kwargs_dict]
+        // Stack: [bound_init_method and NULL, args_tuple, kwargs_dict]
 
         // Step 4: CALL_FUNCTION_EX with kwargs (flag=1; 3.14 dropped the flag,
         // where the keyword slot is always present)
         self.emit_call_function_ex_instr(self.opcode_set.features().call_function_ex_flag as usize);
-        // consumes func (+ NULL) + args + kwargs, produces the result
-        self.stack_dec_n(2 + null as usize);
+        // consumes func + NULL + args + kwargs, produces the result
+        self.stack_dec_n(3);
         // Stack: [return_value]
 
         // Step 5: Discard the return value
